@@ -18,9 +18,8 @@ Each pins an Attar release and opens in Colab from the [README](../README.md#qui
 | --- | --- |
 | [timing_driven_colab.ipynb](colab/timing_driven_colab.ipynb) | the timing-driven placement demo of the README, on cva6 |
 | [latte_on_attar.ipynb](colab/latte_on_attar.ipynb) | LATTE (DAC 2026), timing-driven detailed placement, judged after Attar's global routing, on an ICCAD 2025 design |
-| [p11_attar_superblue18.ipynb](colab/p11_attar_superblue18.ipynb) | hybrid net-pin weighting for timing-driven global placement (DAC 2026), on superblue18 |
-| [date25_attar_superblue18.ipynb](colab/date25_attar_superblue18.ipynb) | pin-pair weighting for timing-driven global placement (DATE 2025), on superblue18 |
-| [sroa_on_attar.ipynb](colab/sroa_on_attar.ipynb) | SROA (ICCAD 2025), GPU detailed placement for quality, on ispd19_test1 |
+| [p11_attar_superblue18.ipynb](colab/p11_attar_superblue18.ipynb) | pin-pair weighting (DATE 2025) and hybrid net-pin weighting (DAC 2026) for timing-driven global placement, both papers' claims checked in one run on superblue18 |
+| [sroa_on_attar.ipynb](colab/sroa_on_attar.ipynb) | SROA (ICCAD 2025), GPU detailed placement for quality, from DREAMPlace's placement of ispd19_test1 as in the paper |
 
 More recipes (your own objective in global placement, incremental timing in a loop, netlist edits, routing then
 timing) are in [docs/overview.md](../docs/overview.md#what-you-can-build-on-it) and [docs/api.md](../docs/api.md).
