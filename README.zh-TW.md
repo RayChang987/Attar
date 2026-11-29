@@ -53,9 +53,9 @@ cva6 的 WNS 由 -195 ps 改善至 -75 ps，僅需 2.2 秒。</sub>
 
 無論是你的程式碼或 AI agent 提出的點子，都能在數秒內驗證，不必等一整夜的 P&R；而且數字可信：每項指標都在同一份擺置上，和它所替代的工具比對過。
 
-<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/attar_vs_tools.png" alt="Four cards, accuracy in dark and speed in orange. Global routing: 0.9% wirelength error, 7-22x faster than OpenROAD. Timing with placement parasitics: 0.33% max WNS error, 21-54x faster in a placement loop. Timing on global routes: exact on OpenROAD's routes, 0.2 s per timing run. Pin access: 100% of the DRVs found with none false, 1.75 s without routing" width="860"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/attar_vs_tools.png" alt="Four cards, accuracy in dark and speed in orange. Global routing: 0.9% wirelength error, 7-22x faster than OpenROAD. Timing with placement parasitics: 0.33% max WNS error, 21-54x faster in a placement loop. Timing on global routes: exact on OpenROAD's routes, 7-16x faster in a routing loop. Power: 0.06% max error, 1.4-2.8x faster in a placement loop" width="860"></p>
 
-<p align="center"><sub>深色是精度、橘色是速度，對照 OpenROAD、OpenSTA 與 Innovus；HPWL、合法性、功耗與設計規則也都驗證過。<a href="https://github.com/RayChang987/Attar/blob/main/docs/overview.md">量測方法</a>（英文）。</sub></p>
+<p align="center"><sub>深色是精度、橘色是速度，在較大的設計上對照 OpenROAD 與 OpenSTA；HPWL、合法性、pin access 與設計規則也都驗證過。<a href="https://github.com/RayChang987/Attar/blob/main/docs/overview.md">量測方法</a>（英文）。</sub></p>
 
 - **統一環境。** 來自 24 個基準測試套件（ISPD 2005-2024、ICCAD 2015 與 2025、MCNC、GSRC、IBM-HB+、NS3K、OpenROAD-flow-scripts）的 262 個設計，一個呼叫、一種格式即可載入，支援 LEF/DEF、Bookshelf、YAL 或 GSRC blocks；其中 155 個可做時序分析。演算法就是「張量到位置」的函式：不需資料庫 API，也不用 TCL。
 
@@ -64,7 +64,7 @@ cva6 的 WNS 由 -195 ps 改善至 -75 ps，僅需 2.2 秒。</sub>
 
 ## 內容總覽
 
-<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/roadmap.svg" alt="三張卡片的路線圖。資料：zoo 內 262 個設計。引擎（已完成）：晶片尺寸、區塊緊密排列（packing）、巨集擺置、IO 擺置、全域擺置、合法化、PDN 感知優化、細部擺置、時脈樹合成、全域繞線、閘尺寸調整、緩衝器插入與複製、移除緩衝器；尚未：延遲平衡時脈樹。評估（已完成）：HPWL、Steiner 線長、合法性、位移、密度溢位、RUDY、全域繞線溢位、setup/hold 時序、GR 寄生、傳播時脈與 CRPR、slew／電容／fanout 限制、功耗、被擋 pin 檢查。留給你的 P&R 工具：PDN 合成、細部繞線、繞線 DRC、sign-off" width="100%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/roadmap.svg" alt="三張卡片的路線圖。資料：zoo 內 262 個設計。引擎（已完成）：晶片尺寸、區塊緊密排列（packing）、巨集擺置、IO 擺置、全域擺置、合法化、PDN 感知優化、細部擺置、時脈樹合成、全域繞線、增量重新繞線、閘尺寸調整、緩衝器插入與複製、移除緩衝器；尚未：合法化時考慮 LEF 的 edge spacing 與 row type、延遲平衡時脈樹、maze 繞線階段。評估（已完成）：HPWL、Steiner 線長、合法性（標出未檢查的規則）、位移、密度溢位、RUDY、全域繞線溢位、pin access、setup/hold 時序、GR 寄生、增量重新計算時序、傳播時脈與 CRPR、slew／電容／fanout 限制、功耗。留給你的 P&R 工具：PDN 合成、細部繞線、繞線 DRC、sign-off" width="100%"></p>
 
 所有引擎與評估器，以及它們對比 OpenROAD 與 OpenSTA 的精確度：
 [docs/features.md](https://github.com/RayChang987/Attar/blob/main/docs/features.md).

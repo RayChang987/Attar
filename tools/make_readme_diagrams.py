@@ -123,14 +123,15 @@ def roadmap():
     naive = [('Floorplan', [('Die sizing', 'done'), ('Packing', 'done'), ('Macro placement', 'done'),
                             ('IO placement', 'done')]),
              ('Placement', [('Global placer', 'done'), ('Legalizer', 'done'), ('PDN-aware refinement', 'done'),
-                            ('Detailed placement', 'done')]),
+                            ('Detailed placement', 'done'), ('Edge spacing, row types', 'next')]),
              ('Clock tree', [('Clock tree synthesis', 'done'), ('Delay-balanced trees', 'next')]),
-             ('Routing', [('Global router', 'done')]),
+             ('Routing', [('Global router', 'done'), ('Incremental rerouting', 'done'), ('Maze stage', 'next')]),
              ('Netlist edits', [('Gate sizing', 'done'), ('Buffering and cloning', 'done'), ('Debuffering', 'done')])]
     ev = [('Wirelength', [('HPWL', 'done'), ('Steiner wirelength', 'done')]),
-          ('Placement', [('Legality', 'done'), ('Displacement', 'done'), ('Density overflow', 'done')]),
-          ('Routability', [('RUDY', 'done'), ('Global routing overflow', 'done'), ('Blocked pin checking', 'done')]),
-          ('Timing and power', [('Setup and hold', 'done'), ('GR parasitics', 'done'),
+          ('Placement', [('Legality', 'done'), ('Unchecked rules flagged', 'done'), ('Displacement', 'done'),
+                         ('Density overflow', 'done')]),
+          ('Routability', [('RUDY', 'done'), ('Global routing overflow', 'done'), ('Pin access', 'done')]),
+          ('Timing and power', [('Setup and hold', 'done'), ('GR parasitics', 'done'), ('Incremental re-timing', 'done'),
                                 ('Propagated clocks, CRPR', 'done'), ('Slew, cap, fanout (DRV)', 'done'),
                                 ('Power', 'done')])]
     out = 'PDN synthesis, detailed routing, routing DRC, sign-off'

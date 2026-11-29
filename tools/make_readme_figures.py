@@ -134,10 +134,12 @@ def _dumbbell(ax, t, labels, ref, ours, xlim, ticks):
 def attar_vs_tools(mode):
     """README 'Why Attar': one card per measure, its accuracy against the tool it stands in for and its speed."""
     t = THEME[mode]
+    # speeds: docs/validation (global_routing.md section 2; speed_vs_openroad.md, also its loop tables made by
+    # tools/bench_loop_vs_openroad.py); the larger designs (57k-121k cells and up), as the README says
     cards = [('Global routing', ('0.9%', 'wirelength error'), ('7–22×', 'faster than OpenROAD')),
              ('Timing, placement', ('0.33%', 'max WNS error'), ('21–54×', 'faster in a placement loop')),
-             ('Timing, global routes', ('exact', "on OpenROAD's routes"), ('0.2 s', 'per timing run')),
-             ('Pin access', ('100%', 'DRVs found, 0 false'), ('1.75 s', 'no routing needed'))]
+             ('Timing, global routes', ('exact', "on OpenROAD's routes"), ('7–16×', 'faster in a routing loop')),
+             ('Power', ('0.06%', 'max power error'), ('1.4–2.8×', 'faster in a placement loop'))]
     fig = plt.figure(figsize=(9.6, 5.0), dpi=200)
     fig.patch.set_facecolor(t['surface'])
     W, H, gx, gy, x0, y0 = 0.47, 0.44, 0.02, 0.04, 0.02, 0.04
@@ -149,7 +151,7 @@ def attar_vs_tools(mode):
                                     mutation_aspect=H / W * 9.6 / 5.0))
         ax.text(0.07, 0.82, title, ha='left', va='center', fontsize=15, fontweight='bold', color=t['text'])
         for x, (big, small), c in ((0.07, acc, t['text']), (0.53, spd, t['series'])):
-            ax.text(x, 0.45, big, ha='left', va='center', fontsize=31, fontweight='bold', color=c)
+            ax.text(x, 0.45, big, ha='left', va='center', fontsize=28, fontweight='bold', color=c)
             ax.text(x, 0.17, small, ha='left', va='center', fontsize=10.5, color=t['text2'])
     out = os.path.join(IMG, 'attar_vs_tools.png')
     fig.savefig(out, facecolor=t['surface']); plt.close(fig)

@@ -36,6 +36,41 @@ Attar recomputes the parasitics of the moved nets only; `estimate_parasitics -pl
 Agreement: TNS within 0.13% on superblue, worst slack within 0.002 ps on netcard_fast. OpenROAD's third round in the
 session matches a cold read of the same placement bit for bit.
 
+## In the loop: timing on global routes, and power
+
+The same kind of loop, from ORFS's 3_3_place_gp placement of five ASAP7 designs (`tools/bench_loop_vs_openroad.py`,
+results in `orfs_runs/bench_loop/`). Each round 1% of the movable cells move by up to 1 um (unlegalized); the moves
+are generated once by Attar and replayed in OpenROAD through odb, not timed. One warm-up round, then the median of
+three.
+
+- **Timing on global routes**: route again incrementally, global-routing parasitics, WNS and TNS. OpenROAD:
+  `global_route -start_incremental` (before the moves, untimed), `global_route -end_incremental`,
+  `estimate_parasitics -global_routing`, `sta::worst_slack -max`, `sta::total_negative_slack -max`, with the flow's
+  routing settings. Attar: `d.global_route(previous=routes)`, `d.timing(routes=routes)`. The two routers' routes
+  differ (see [global_routing.md](global_routing.md)), so the slacks differ by a few ps.
+- **Power**: placement parasitics, then total power. OpenROAD: `estimate_parasitics -placement`,
+  `sta::design_power` (as `report_power_metric`). Attar: `d.power()`.
+
+Machine: 20 CPU cores, RTX 3080 Ti; OpenROAD from the ORFS image `26Q4-368-g9ca2a9e76` with 8 threads; Attar 1.0.12
+on the GPU. The machine was shared with other jobs at the time (load about 16 of 20 cores), which slows OpenROAD's
+CPU side more than Attar's GPU side; to be measured again on an idle machine.
+
+| design | cells | moved per round | timing on global routes, OpenROAD | Attar | speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| aes | 12,009 | 120 | 0.62 s | 0.40 s | 1.5x |
+| jpeg | 56,625 | 566 | 5.59 s | 0.86 s | 6.5x |
+| ethmac | 58,137 | 581 | 19.79 s | 1.24 s | 16.0x |
+| cva6 | 121,394 | 1,213 | 16.46 s | 2.40 s | 6.8x |
+| swerv | 100,526 | 1,005 | 35.15 s | 2.95 s | 11.9x |
+
+| design | cells | moved per round | power, OpenROAD | Attar | speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| aes | 12,009 | 120 | 0.30 s | 0.30 s | 1.0x |
+| jpeg | 56,625 | 566 | 1.43 s | 1.06 s | 1.4x |
+| ethmac | 58,137 | 581 | 1.33 s | 0.48 s | 2.8x |
+| cva6 | 121,394 | 1,213 | 4.27 s | 1.58 s | 2.7x |
+| swerv | 100,526 | 1,005 | 2.86 s | 1.42 s | 2.0x |
+
 ## Notes
 
 - Moving instances with `read_def -incremental` instead of odb makes OpenROAD's timing differ from a cold read of the
