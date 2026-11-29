@@ -53,7 +53,9 @@ def pins_from_ir(d, g, lo, hi, pos=None):
 
 
 def _pins_from_ir_center(d, g, lo, hi, pos=None):
-    """pins_from_ir without pin shapes: the gcell of the pin's center, its LEF layer, the lower-left of its LEF box."""
+    """pins_from_ir without pin shapes: the gcell of the pin's center, its LEF layer, the lower-left of its LEF box.
+    For IRs distilled before the routing fact had rm_pin, and for pins the shapes do not cover (masters a resize or a
+    netlist edit added, IO pins an edit added)."""
     a, n = d.raw, d.names
     dbu = d.dbu
     P = len(a['p_cell'])
@@ -443,6 +445,53 @@ def _assemble(d, P, Pl, pid, enet, pt, gp, play, p_net, ok, E, g, lo, changed=No
     return rt, routed
 
 
+def _grid2d(h3, v3, lo0, hi0, dev):
+    """The 2D grid of the routing range: per direction the capacities summed over its layers."""
+    ch = torch.as_tensor(h3[lo0:hi0 + 1].sum(0), dtype=torch.float32)              # [ny][nx - 1]
+    cv = torch.as_tensor(v3[lo0:hi0 + 1].sum(0).T.copy(), dtype=torch.float32)     # [nx][ny - 1]
+    return _Grid2D(ch, cv, dev)
+
+
+def _assign_layers(LA, P, Pl, order, la_batches, la_iterations, first=0):
+    """Layer assignment of the chunks P[first:] (the others keep their layers): in la_batches batches of `order`
+    (their indices, shortest pieces first), then rounds of rip-up and reassignment of those over a full edge, in 8
+    hashed batches. Returns the number of rounds."""
+    n = len(order)
+    nb = max(1, min(la_batches, n))
+    for bi in range(nb):
+        sel = order[bi * n // nb:(bi + 1) * n // nb]
+        if len(sel):
+            LA.assign(P, Pl, sel)
+    mov = torch.arange(first, len(P), device=P.device)
+    hp = torch.as_tensor(_hash(np.arange(first, len(P), dtype=np.int64), 7) % 8, device=P.device)
+    la_rounds = 0
+    for la_rounds in range(la_iterations):
+        ov = LA.overflowing(P, Pl, mov)
+        if not bool(ov.any()):
+            break
+        for b in range(8):                              # rip up and reassign in hashed batches
+            sel = mov[ov & (hp == (b + la_rounds) % 8)]
+            if len(sel):
+                LA.add(P, Pl, sel, -1)
+                LA.assign(P, Pl, sel)
+    return la_rounds
+
+
+def _finish(rt, routed, state, dev, t0, times, B, ov, it, la_rounds, g, incremental, rerouted, n_flute):
+    """Keep the router's state on the routes (global_route(previous=...)) and make the stats. times: (capacity, tree,
+    2D, layers) end times since t0; ov: (initial, 2D, 3D) overflow."""
+    rt._router_state = dict(state, routes=rt)
+    if dev.type == 'cuda':
+        torch.cuda.synchronize(dev)
+    t_cap, t_tree, t_2d, t_la = times
+    return {'wirelength_um': rt.wirelength(g['tile']), 'vias': rt.vias(), 'branches': B,
+            'nets_routed': int(routed.sum()), 'overflow_initial': ov[0], 'overflow_2d': ov[1], 'overflow_3d': ov[2],
+            'iterations': it, 'la_rounds': la_rounds, 'seconds': time.time() - t0, 'seconds_capacity': t_cap,
+            'seconds_tree': t_tree - t_cap, 'seconds_2d': t_2d - t_tree, 'seconds_layers': t_la - t_2d,
+            'tile': g['tile'], 'grid': (g['nx'], g['ny']), 'incremental': incremental, 'nets_rerouted': rerouted,
+            'trees_flute': n_flute}
+
+
 def global_route(d, pos=None, adjustment=None, layers=None, iterations=30, batches=8, margin=10, via=2.0, pres=0.5,
                  pres_grow=1.2, pres_max=100.0, hist=1.0, la_batches=64, la_step=0.5, la_iterations=10, la_chunk=10, device=None, verbose=True,
                  previous=None, max_changed=0.3):
@@ -483,9 +532,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, iterations=30, batch
     t_tree = time.time() - t0
     seg = torch.as_tensor(e, device=dev)
     B = len(seg)
-    ch = torch.as_tensor(h3[lo0:hi0 + 1].sum(0), dtype=torch.float32)              # [ny][nx - 1]
-    cv = torch.as_tensor(v3[lo0:hi0 + 1].sum(0).T.copy(), dtype=torch.float32)     # [nx][ny - 1]
-    G = _Grid2D(ch, cv, dev)
+    G = _grid2d(h3, v3, lo0, hi0, dev)
     typ = torch.zeros(B, dtype=torch.long, device=dev); mid = seg[:, 2].clone()      # L: horizontal first
     G.usage(_pieces(seg, typ, mid)); G.costs(pres)
     ov0, _ = G.overflow()
@@ -519,37 +566,15 @@ def global_route(d, pos=None, adjustment=None, layers=None, iterations=30, batch
     P, pid, plen0 = _chunks(P0, la_chunk, dev)
     Pl = torch.zeros(len(P), dtype=torch.long, device=dev)
     LA = _Layers(h3, v3, lo0, hi0, horiz, dev, la_step)
-    length = plen0[pid]                                 # shortest pieces first (a chunk ranks as its piece)
-    order = torch.argsort(length, stable=True)
-    nb = max(1, min(la_batches, len(P)))
-    for bi in range(nb):
-        sel = order[bi * len(P) // nb:(bi + 1) * len(P) // nb]
-        if len(sel):
-            LA.assign(P, Pl, sel)
-    la_rounds = 0
-    hp = torch.as_tensor(_hash(np.arange(len(P), dtype=np.int64), 7) % 8, device=dev)
-    for la_rounds in range(la_iterations):
-        ov = LA.overflowing(P, Pl)
-        if not bool(ov.any()):
-            break
-        for b in range(8):                              # rip up and reassign in hashed batches
-            sel = torch.nonzero(ov & (hp == (b + la_rounds) % 8)).flatten()
-            if len(sel):
-                LA.add(P, Pl, sel, -1)
-                LA.assign(P, Pl, sel)
+    order = torch.argsort(plen0[pid], stable=True)      # shortest pieces first (a chunk ranks as its piece)
+    la_rounds = _assign_layers(LA, P, Pl, order, la_batches, la_iterations)
     ov3d = LA.overflow()
     t_la = time.time() - t0
     rt, routed = _assemble(d, P, Pl, pid, enet, pt, gp, play, p_net, ok, E, g, lo)
-    rt._router_state = {'params': params, 'grid': (nx, ny, tile, lo0, hi0), 'gp': gp, 'play': play, 'seg': seg,
-                        'enet': enet, 'typ': typ, 'mid': mid, 'hh': G.hh, 'hv': G.hv, 'P': P, 'pid': pid, 'Pl': Pl,
-                        'routes': rt}
-    if dev.type == 'cuda':
-        torch.cuda.synchronize(dev)
-    stats = {'wirelength_um': rt.wirelength(tile), 'vias': rt.vias(), 'branches': B, 'nets_routed': int(routed.sum()),
-             'overflow_initial': ov0, 'overflow_2d': ov2d, 'overflow_3d': ov3d, 'iterations': it, 'la_rounds': la_rounds,
-             'seconds': time.time() - t0, 'seconds_capacity': t_cap, 'seconds_tree': t_tree - t_cap,
-             'seconds_2d': t_2d - t_tree, 'seconds_layers': t_la - t_2d, 'tile': tile, 'grid': (nx, ny),
-             'incremental': False, 'nets_rerouted': int((deg >= 2).sum()), 'trees_flute': n_flute}
+    state = {'params': params, 'grid': (nx, ny, tile, lo0, hi0), 'gp': gp, 'play': play, 'seg': seg, 'enet': enet,
+             'typ': typ, 'mid': mid, 'hh': G.hh, 'hv': G.hv, 'P': P, 'pid': pid, 'Pl': Pl}
+    stats = _finish(rt, routed, state, dev, t0, (t_cap, t_tree, t_2d, t_la), B, (ov0, ov2d, ov3d), it, la_rounds, g,
+                    False, int((deg >= 2).sum()), n_flute)
     if verbose:
         print('  gr: %d nets, %d branches, WL %d um, %d vias, overflow 2D %d / 3D %d, %.2fs'
               % (stats['nets_routed'], B, stats['wirelength_um'], stats['vias'], ov2d, ov3d, stats['seconds']))
@@ -558,8 +583,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, iterations=30, batch
 
 def _reroute(d, st, changed, g, h3, v3, pt, gp, play, p_net, deg, ok, E, params, t0, t_cap, verbose):
     """global_route(previous=...): the nets in `changed` ripped up and routed again against the others' routes."""
-    (adjustment, layers, iterations, batches, margin, via, pres, pres_grow, pres_max, hist, la_batches, la_step,
-     la_iterations, la_chunk, devname) = params
+    (_, _, iterations, batches, margin, via, pres, pres_grow, pres_max, hist, la_batches, la_step, la_iterations,
+     la_chunk, devname) = params
     dev = torch.device(devname)
     lo0, hi0 = g['layers']
     lo = lo0 + 1
@@ -577,9 +602,7 @@ def _reroute(d, st, changed, g, h3, v3, pt, gp, play, p_net, deg, ok, E, params,
     enet = np.concatenate([st['enet'][keep_np], enet_n])
     B = len(seg)
     t_tree = time.time() - t0
-    ch = torch.as_tensor(h3[lo0:hi0 + 1].sum(0), dtype=torch.float32)
-    cv = torch.as_tensor(v3[lo0:hi0 + 1].sum(0).T.copy(), dtype=torch.float32)
-    G = _Grid2D(ch, cv, dev)
+    G = _grid2d(h3, v3, lo0, hi0, dev)
     if st['hh'].shape == G.hh.shape:
         G.hh, G.hv = st['hh'].clone(), st['hv'].clone()     # the congestion history so far
     typ = torch.cat([st['typ'][keep], torch.zeros(len(seg_n), dtype=torch.long, device=dev)])
@@ -635,37 +658,15 @@ def _reroute(d, st, changed, g, h3, v3, pt, gp, play, p_net, deg, ok, E, params,
         LA.add(P, Pl, torch.arange(len(P_k), device=dev), 1)
     K = len(P_k)
     order = torch.argsort(plen_n[pid_n], stable=True) + K
-    nb = max(1, min(la_batches, len(P_n)))
-    for bi in range(nb):
-        sel = order[bi * len(P_n) // nb:(bi + 1) * len(P_n) // nb]
-        if len(sel):
-            LA.assign(P, Pl, sel)
-    la_rounds = 0
-    mov_c = torch.arange(K, len(P), device=dev)
-    hp = torch.as_tensor(_hash(np.arange(K, len(P), dtype=np.int64), 7) % 8, device=dev)
-    for la_rounds in range(la_iterations):
-        ov = LA.overflowing(P, Pl, mov_c)
-        if not bool(ov.any()):
-            break
-        for b in range(8):
-            sel = mov_c[ov & (hp == (b + la_rounds) % 8)]
-            if len(sel):
-                LA.add(P, Pl, sel, -1)
-                LA.assign(P, Pl, sel)
+    la_rounds = _assign_layers(LA, P, Pl, order, la_batches, la_iterations, first=K)
     ov3d = LA.overflow()
     t_la = time.time() - t0
     rt, routed = _assemble(d, P[K:], Pl[K:], pid[K:], enet, pt, gp, play, p_net, ok, E, g, lo, changed=changed,
                            prev=st['routes'])
-    rt._router_state = {'params': params, 'grid': (nx, ny, tile, lo0, hi0), 'gp': gp, 'play': play, 'seg': seg,
-                        'enet': enet, 'typ': typ, 'mid': mid, 'hh': G.hh, 'hv': G.hv, 'P': P, 'pid': pid, 'Pl': Pl,
-                        'routes': rt}
-    if dev.type == 'cuda':
-        torch.cuda.synchronize(dev)
-    stats = {'wirelength_um': rt.wirelength(tile), 'vias': rt.vias(), 'branches': B, 'nets_routed': int(routed.sum()),
-             'overflow_initial': ov0, 'overflow_2d': tot, 'overflow_3d': ov3d, 'iterations': it, 'la_rounds': la_rounds,
-             'seconds': time.time() - t0, 'seconds_capacity': t_cap, 'seconds_tree': t_tree - t_cap,
-             'seconds_2d': t_2d - t_tree, 'seconds_layers': t_la - t_2d, 'tile': tile, 'grid': (nx, ny),
-             'incremental': True, 'nets_rerouted': int(changed.sum()), 'trees_flute': n_flute}
+    state = {'params': params, 'grid': (nx, ny, tile, lo0, hi0), 'gp': gp, 'play': play, 'seg': seg, 'enet': enet,
+             'typ': typ, 'mid': mid, 'hh': G.hh, 'hv': G.hv, 'P': P, 'pid': pid, 'Pl': Pl}
+    stats = _finish(rt, routed, state, dev, t0, (t_cap, t_tree, t_2d, t_la), B, (ov0, tot, ov3d), it, la_rounds, g,
+                    True, int(changed.sum()), n_flute)
     if verbose:
         print('  gr (incremental): %d of %d nets rerouted, WL %d um, %d vias, overflow 2D %d / 3D %d, %.2fs'
               % (stats['nets_rerouted'], E, stats['wirelength_um'], stats['vias'], tot, ov3d, stats['seconds']))

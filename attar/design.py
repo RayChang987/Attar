@@ -790,14 +790,23 @@ class Design:
     # arcs: TimingResult.library() and graph().
     def pin_names(self, pins=None):
         """Pin names as OpenROAD and OpenSTA print them: 'instance/PIN' for a cell pin, the port name for an IO pin (DEF
-        escapes removed). pins: pin indices (default: every pin). A list of str."""
+        escapes removed). Formats without pin names (Bookshelf, YAL, GSRC blocks): 'instance/k', the cell's k-th pin in
+        pin order. pins: pin indices (default: every pin). A list of str."""
         a, n = self.raw, self.names
         key = (len(a['p_cell']), len(n['cells']))
         if getattr(self, '_pin_names', None) is None or self._pin_names[0] != key:
-            mp = [x for ps in n['master_pins'] for x in ps]
             cells = [c.replace('\\', '') for c in n['cells']]
-            self._pin_names = (key, [cells[c] if m < 0 else '%s/%s' % (cells[c], mp[m])
-                                     for c, m in zip(a['p_cell'].tolist(), a['p_mpin'].tolist())], None)
+            pc = a['p_cell'].astype(np.int64)
+            if n.get('master_pins') is not None:
+                mp = [x for ps in n['master_pins'] for x in ps]
+                tag = [mp[m] if m >= 0 else None for m in a['p_mpin'].tolist()]
+            else:
+                order = np.argsort(pc, kind='stable')
+                start = np.concatenate([[0], np.cumsum(np.bincount(pc, minlength=len(cells)))[:-1]])
+                rank = np.empty(len(pc), np.int64); rank[order] = np.arange(len(pc)) - start[pc[order]]
+                tag = [str(r) if m >= 0 else None for r, m in zip(rank.tolist(), a['p_mpin'].tolist())]
+            self._pin_names = (key, [cells[c] if t is None else '%s/%s' % (cells[c], t)
+                                     for c, t in zip(pc.tolist(), tag)], None)
         names = self._pin_names[1]
         if pins is None:
             return list(names)

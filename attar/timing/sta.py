@@ -100,8 +100,9 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
     def _limit(self, msg):
         """A way this timer differs from OpenSTA on the design's inputs: warned, and listed in TimingResult.limitations
         (summary()['exact'] is False)."""
-        self.limitations.append(msg)
-        warnings.warn('attar.timing.sta: ' + msg, stacklevel=3)
+        if msg not in self.limitations:                 # once, however often the timer is prepared again
+            self.limitations.append(msg)
+            warnings.warn('attar.timing.sta: ' + msg, stacklevel=3)
 
     def release(self, why):
         """Drop everything the timer holds (tables, buffers, CUDA graphs: their GPU memory goes back before the next

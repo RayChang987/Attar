@@ -307,8 +307,8 @@ def _io_shapes(d, pos):
         return out
     key = '_grt_io_frame'
     cached = getattr(d, key, None)
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0] == len(d.names['cells']):       # (netlist edits append cells)
+        return cached[1]
     with gzip.open(os.path.join(d.path, 'frame.def.gz'), 'rt') as f:
         text = f.read()
     i0 = text.find('\nPINS '); i1 = text.find('\nEND PINS', i0)
@@ -335,7 +335,7 @@ def _io_shapes(d, pos):
                 port = []
         if bx:
             out[c] = bx
-    setattr(d, key, out)
+    setattr(d, key, (len(d.names['cells']), out))
     return out
 
 
@@ -446,7 +446,12 @@ def pins_from_ir_shapes(d, g, max_layer, pos=None):
         mv = (u1 | u2) & ((ngx != bgx) | (ngy != bgy)) & np.where(hz, ngy != bgy, ngx != bgx)
         bgx = np.where(mv, ngx, bgx); bgy = np.where(mv, ngy, bgy)
         gc[ps] = np.stack([bgx, bgy], 1); layer[ps] = cl; ok[ps] = True
-    # macro / pad pins and IO pins: one by one
+    # macro / pad pins and IO pins: one by one (_pin_on_grid, the rule the batch above vectorizes)
+    def put(p, r):
+        if r is not None:
+            pt[p], best, layer[p] = r
+            gc[p] = ((best[0] - x0d) // tile, (best[1] - y0d) // tile); ok[p] = True
+
     for p in np.nonzero((mp >= 0) & ~std)[0].tolist():
         c = int(pc[p]); m = int(mp[p]); mi = int(cm[c])
         s0, s1 = int(sptr[m]), int(sptr[m + 1])
@@ -456,19 +461,13 @@ def pins_from_ir_shapes(d, g, max_layer, pos=None):
         w, h, x, y = int(msz[mi, 0]), int(msz[mi, 1]), int(cpos[c, 0]), int(cpos[c, 1])
         bx = [(l,) + place_rect(A, B, C, D, w, h, x, y, r) for l, r in zip(rl[s0:s1].tolist(), rr[s0:s1].tolist())]
         bounds = placed_box(A, w, h, x, y)
-        r = _pin_on_grid(bx, sorted({b[0] for b in bx if b[0] <= max_layer}), True, bounds, on_grid, tile, tracks,
-                         horizontal)
-        if r is not None:
-            pt[p], best, layer[p] = r
-            gc[p] = ((best[0] - x0d) // tile, (best[1] - y0d) // tile); ok[p] = True
+        put(p, _pin_on_grid(bx, sorted({b[0] for b in bx if b[0] <= max_layer}), True, bounds, on_grid, tile, tracks,
+                            horizontal))
     io = _io_shapes(d, pos)
     for p in np.nonzero(mp < 0)[0].tolist():
         bx = io.get(int(pc[p]))
         if not bx:
             continue
         bx = [(l, max(x0, die[0]), max(y0, die[1]), min(x1, die[2]), min(y1, die[3])) for l, x0, y0, x1, y1 in bx]
-        r = _pin_on_grid(bx, sorted({b[0] for b in bx}), True, die, on_grid, tile, tracks, horizontal)
-        if r is not None:
-            pt[p], best, layer[p] = r
-            gc[p] = ((best[0] - x0d) // tile, (best[1] - y0d) // tile); ok[p] = True
+        put(p, _pin_on_grid(bx, sorted({b[0] for b in bx}), True, die, on_grid, tile, tracks, horizontal))
     return pt, gc, layer, ok

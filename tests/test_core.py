@@ -95,6 +95,17 @@ class DesignTest(unittest.TestCase):
         p[d.movable] += 1.0  # moving every movable cell by the same amount changes only nets with fixed pins
         self.assertNotAlmostEqual(d.hpwl(p).item(), d.hpwl().item(), places=3)
 
+class PinNameTest(unittest.TestCase):
+    def test_pin_names_round_trip_with_and_without_pin_names(self):
+        # LEF/DEF: 'instance/PIN' and ports; YAL (no pin names): 'instance/k', the cell's k-th pin
+        for name in (SMALL, 'before_fp/mcnc/apte'):
+            d = need(name)
+            names = d.pin_names()
+            self.assertEqual(len(set(names)), len(names))
+            idx = d.pin_index(names[:50]).tolist()
+            self.assertEqual(idx, list(range(min(50, len(names)))))
+
+
 class CapabilityTest(unittest.TestCase):
     def test_what_a_design_can_do_follows_from_its_facts(self):
         d = need(MEDIUM)                               # unplaced: the ORFS GP is kept as the 'reference' snapshot

@@ -1,14 +1,30 @@
 """OpenSTA semantics the timer replays on small synthetic inputs: where levelization breaks a combinational loop
 (Levelize::findBackEdges) and the latch setup cycle accounting (CycleAccting, TimingRole::latchSetup)."""
 import unittest
+import warnings
 
 import numpy as np
 import torch
 
-from common import attar  # (puts the checkout on the path)
+from common import SMALL, attar, need  # (attar: puts the checkout on the path)
 from attar.timing.ir import T_COMB
 from attar.timing.sta import Timer, _latch_relationships
 
+
+
+class PathDelayLimitTest(unittest.TestCase):
+    def test_unmodeled_path_delays_are_listed(self):
+        # set_min_delay (and set_max_delay without both -from and -to) are not modeled: summary()['exact'] says so
+        d = need(SMALL)
+        d.load_reference()
+        self.assertTrue(d.timing().summary()['exact'])
+        d.set_timing(path_delays=[{'kind': 'min', 'value': 10.0, 'from': [0], 'to': [1], 'ignore_clock_latency': False}])
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            r = d.timing()
+        self.assertFalse(r.summary()['exact'])
+        self.assertTrue(any('set_min_delay' in x for x in r.limitations))
+        d.reset_timing()
 
 class LoopEdgesTest(unittest.TestCase):
     def test_the_back_edge_of_the_search_from_the_root(self):

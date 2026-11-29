@@ -16,7 +16,12 @@ class PrepareMixin:
         dev, P = self.dev, self.P
         C = len(self.clocks)
         # set_max_delay -from / -to: one extra tag each (paths from its startpoints, checked at its endpoints only)
-        self.ex = [e for e in self.info.get('path_delays', []) if e['kind'] == 'max' and e['from'] and e['to']]
+        pds = self.info.get('path_delays', [])
+        self.ex = [e for e in pds if e['kind'] == 'max' and e['from'] and e['to']]
+        for e in pds:
+            if not (e['kind'] == 'max' and e['from'] and e['to']):
+                self._limit('set_%s_delay %s not applied (only set_max_delay with both -from and -to is modeled)'
+                            % (e['kind'], ' '.join(o for o in ('-from', '-to') if e.get(o[1:])) or 'without -from / -to'))
         X = len(self.ex)
         self.NT = NT = max(1, 2 * C + X)
         cell_of = self.p_cell_np

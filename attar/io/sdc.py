@@ -3,7 +3,8 @@ lsearch, loops all work), with the SDC commands bound to Python recorders.
 
 Kept: clocks (period, waveform, source ports), ideal clock latency, uncertainty and transition, input / output delays,
 input transitions, port loads, clock groups, set_propagated_clock (clocks or their source ports), set_max_delay /
-set_min_delay with -from / -to (no -through), and the
+set_min_delay with -from / -to (no -through; the timer models set_max_delay with both -from and -to and lists the
+others in TimingResult.limitations), and the
 design rule limits set_max_transition / set_max_capacitance / set_max_fanout on the design, ports and (transition)
 clocks. Recorded but not modeled (listed in 'unsupported'): set_false_path, set_multicycle_path, path delays with
 -through or rise/fall qualifiers, driving cells, derates, limits on cells or with -min. Ignored: group_path,
