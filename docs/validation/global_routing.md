@@ -74,20 +74,20 @@ riscv32i-mock-sram 9.6 ps apart; nangate45 tinyRocket's endpoint MAE is 11.5 ps,
 
 ## 3. Ranking placements as OpenROAD's router does
 
-Measured with Attar 1.0.10's router (pins at their centers, alpha 0 trees), before the pins and trees were made
-OpenROAD's (section 2).
-
 `tools/rank_router.py`: 7 placements of the same netlist per design: ORFS's global placement, the same with 10% of
 the cells moved, and Attar's `place()` at target density 0.60 / 0.75 (two seeds) / 0.90 / 0.95. OpenROAD and Attar
 route each. 7 designs (asap7 aes, jpeg, dynamic_node, picorv32, riscv32i-mock-sram; nangate45 ibex, picorv32), 147
 pairs. A pair agrees when a predictor orders the two placements as OpenROAD's wirelength does. Pairs are binned by
-how far apart OpenROAD puts them.
+how far apart OpenROAD puts them. Attar 1.0.11 (OpenROAD's pins and trees); the placements and OpenROAD's routes are
+those of the 1.0.10 measurement, routed again by Attar (`rank_router.py --reroute`).
 
 | OpenROAD GR wirelength difference | pairs | HPWL agrees | Attar's router agrees |
 |---|---|---|---|
-| under 1% | 22 | 72.7% | **90.9%** |
+| under 1% | 22 | 72.7% | **95.5%** (1.0.10: 90.9%) |
 | 1-2% | 19 | 73.7% | **100%** |
 | 2-5% | 49 | 87.8% | **100%** |
 | 5% and more | 57 | 100% | **100%** |
 
-Attar's wirelength is 0.5-3.6% below OpenROAD's on all 49 placements; the offset is steady, so the order holds.
+Attar's wirelength is within -2.4% / +0.5% of OpenROAD's on the 49 placements (1.0.10: 0.5-3.6% below): within
+1.3% on six designs; on riscv32i-mock-sram, the one with macros, 0.9-2.4% below. The one pair Attar orders the other
+way is under 1% apart.

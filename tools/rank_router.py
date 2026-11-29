@@ -10,7 +10,9 @@ flow's settings (tools/gr_truth.py: platform fastroute.tcl, routing layers from 
 -congestion_iterations 30 -allow_congestion) and reports its wirelength and overflow. Predictors: HPWL, Attar's
 global_route wirelength. Pairwise agreement over all pairs of placements of a design: does the predictor order the
 pair as OpenROAD's wirelength does, binned by how far apart OpenROAD puts them.
-Cached in orfs_runs/gr_rank/<run key>/. usage: rank_router.py <design | platform/design> ... [--device cuda:1]"""
+Cached in orfs_runs/gr_rank/<run key>/. --reroute: keep the cached placements (DEFs) and OpenROAD's results, route
+them again with the current Attar router (after a router change).
+usage: rank_router.py <design | platform/design> ... [--device cuda:1] [--reroute] [--json out]"""
 import argparse
 import json
 import os
@@ -111,6 +113,7 @@ def main():
     ap.add_argument('designs', nargs='+')
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     ap.add_argument('--json')
+    ap.add_argument('--reroute', action='store_true')
     a = ap.parse_args()
     rows = {}
     for key in a.designs:
@@ -121,7 +124,18 @@ def main():
         for v in VARIANTS:
             cache = os.path.join(out, v + '.attar.json')
             dp = os.path.join(out, v + '.def')
-            if os.path.exists(cache) and os.path.exists(dp):
+            if os.path.exists(cache) and os.path.exists(dp) and a.reroute:
+                old = json.load(open(cache))
+                d.load_reference()
+                d.read_placement(dp)
+                hp = float(d.hpwl())
+                assert abs(hp - old['hpwl']) <= 1e-6 * old['hpwl'], (key, v, hp, old['hpwl'])   # the same placement
+                route.global_route(d, verbose=False)            # warm-up
+                rt, st = route.global_route(d, verbose=False)
+                r = {'hpwl': hp, 'attar_wl': st['wirelength_um'], 'attar_overflow': st['overflow_3d'],
+                     'attar_s': st['seconds']}
+                json.dump(r, open(cache, 'w'))
+            elif os.path.exists(cache) and os.path.exists(dp):
                 r = json.load(open(cache))
             else:
                 placement(d, v)
