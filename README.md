@@ -9,7 +9,7 @@ Evolve VLSI placement, timing-optimization and routing algorithms in minutes, no
 [![PyTorch](https://img.shields.io/badge/PyTorch-CUDA-d99a1e?style=flat-square)](https://pytorch.org)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/attar?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/attar)
 [![Validated](https://img.shields.io/badge/validated%20against-OpenROAD-8f6a3f?style=flat-square)](https://github.com/RayChang987/Attar/blob/main/docs/features.md#evaluators)
-[![Tests](https://img.shields.io/badge/tests-212%20passing-5f7f1e?style=flat-square)](https://github.com/RayChang987/Attar/tree/main/tests)
+[![Tests](https://img.shields.io/badge/tests-217%20passing-5f7f1e?style=flat-square)](https://github.com/RayChang987/Attar/tree/main/tests)
 [![License](https://img.shields.io/badge/license-MIT-a8946f?style=flat-square)](https://github.com/RayChang987/Attar/blob/main/LICENSE)
 
 **English** &nbsp;·&nbsp; [繁體中文](README.zh-TW.md) &nbsp;·&nbsp; [简体中文](README.zh-CN.md)
@@ -40,10 +40,10 @@ the examples in Colab:
 
 | notebook | what it runs |
 | --- | --- |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/timing_driven_colab.ipynb) | Timing-driven placement in fifteen lines, the demo below: place cva6 for wirelength, time it, weight nets by slack as OpenROAD does, place again |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/latte_on_attar.ipynb) | **[DAC 2026]** LATTE, timing-driven detailed placement, step by step: a differentiable timer anchored on Attar's, independent sets, Adam with CAWP, judged after Attar's global routing, on an ICCAD 2025 contest design from Attar's own placement, the paper's claims checked at the end |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/p11_attar_superblue18.ipynb) | **[DAC 2026 + DATE 2025]** Timing-driven global placement by weighting, step by step: DATE 2025's pin pairs, then P11's net weights derived from a delay model, built on Attar's timer and placer; superblue18 (745k cells) placed four ways in one run (wirelength only, net weights by slack, DATE25, P11) and each paper's claim checked against it |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/sroa_on_attar.ipynb) | **[ICCAD 2025]** SROA, GPU detailed placement for quality, step by step: every permutation of a few neighbouring cells, a DP over the rows, HPWL then MST wirelength; on ispd19_test1 from Attar's own placement, against Attar's detailed placer, judged by Attar's global routing, the paper's claim checked at the end |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/timing_driven_colab.ipynb) | Timing-driven placement in fifteen lines: the demo below |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/latte_on_attar.ipynb) | **[DAC 2026] LATTE**: timing-driven detailed placement, step by step, the paper's claims checked |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/p11_attar_superblue18.ipynb) | **[DAC 2026] P11 + [DATE 2025] DATE25**: timing-driven global placement, both papers' claims checked in one run |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/sroa_on_attar.ipynb) | **[ICCAD 2025] SROA**: GPU detailed placement for quality, step by step, the paper's claims checked |
 
 <div align="center">
 <img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/demo_placement.gif" alt="Timing-driven placement written in fifteen lines of Python, run on cva6 and swerv: place for wirelength, time it, weight the nets by their slack as OpenROAD's global placement does, place again, time it" width="920">
@@ -54,21 +54,16 @@ cva6 WNS -195 → -75 ps, in 2.2 s.</sub>
 
 ## Why Attar
 
-- **Fast.** Timing inside the placement loop 21-54x faster than OpenROAD kept warm; a full timing run of a
-  1M-cell design in 1.4 s, a re-time after a move in tens of milliseconds; a 1.9M-cell superblue re-placed to a
-  legal placement in under a minute. An idea, from your code or an AI agent's, is tested in seconds, not in an
-  overnight P&R run.
+An idea, from your code or an AI agent's, is tested in seconds instead of an overnight P&R run, and the numbers can be trusted:
+each measure is checked against the tool it stands in for, on the same placement.
 
-<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/speed_vs_openroad.png" alt="Seconds per timing update in global placement, OpenROAD kept warm vs Attar on the GPU: netcard_fast 7.2 vs 0.34 s, superblue18 13.0 vs 0.56 s, superblue1 19.6 vs 0.83 s, superblue7 33.6 vs 1.2 s; Attar is 21-27 times faster per GP update and 21-54 times faster per DP round" width="860"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/attar_vs_tools.png" alt="Four cards, accuracy in dark and speed in orange. Global routing: 0.9% wirelength error, 7-22x faster than OpenROAD. Timing with placement parasitics: 0.33% max WNS error, 21-54x faster in a placement loop. Timing on global routes: exact on OpenROAD's routes, 0.2 s per timing run. Pin access: 100% of the DRVs found with none false, 1.75 s without routing" width="860"></p>
 
-<p align="center"><sub>Timing after every move, as a timing-driven placer needs it, against OpenROAD with the design already loaded: same machine, same rounds, TNS within 0.13%. <a href="https://github.com/RayChang987/Attar/blob/main/docs/validation/speed_vs_openroad.md">How it was measured</a>.</sub></p>
+<p align="center"><sub>Accuracy in dark, speed in orange, against OpenROAD, OpenSTA and Innovus; HPWL, legality, power and design rules are checked too. <a href="https://github.com/RayChang987/Attar/blob/main/docs/overview.md">How each was measured</a>.</sub></p>
 
 - **One environment.** 262 designs from 24 benchmark suites (ISPD 2005-2024, ICCAD 2015 and 2025, MCNC, GSRC,
   IBM-HB+, NS3K, OpenROAD-flow-scripts) load with one call, in one format, from LEF/DEF, Bookshelf, YAL or GSRC
   blocks; 155 of them with timing. An algorithm is a function from tensors to positions: no database API, no TCL.
-- **Faithful.** Against OpenROAD and OpenSTA on the same placement: HPWL within 0.00002%, timing (WNS) within
-  0.33% on 52 designs up to 1.9M cells, power within 0.06%, global routing on OpenROAD's own pins and Steiner
-  trees with wirelength within 0.9%.
 
 What it supports, how exact and how fast it is, and what it leaves to your P&R tool, on one page:
 [docs/overview.md](https://github.com/RayChang987/Attar/blob/main/docs/overview.md).
@@ -120,11 +115,11 @@ Docs: [at a glance](https://github.com/RayChang987/Attar/blob/main/docs/overview
 </tr>
 <tr>
 <td width="50%"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/gallery/eval_grov.png" alt="cva6 after placement, colored by global-routing load on OpenROAD's gcells"></td>
-<td width="50%"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/gallery/eval_pin_access.png" alt="ariane136 legalized with OpenROAD dpl's PDN rule only: 1,254 signal pins the router cannot reach past the PDN, spread over the standard-cell area"></td>
+<td width="50%"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/gallery/eval_timing.png" alt="cva6 after placement: each tile colored by the worst setup slack of its cells, from pale (above 0) to deep red (WNS -179 ps)"></td>
 </tr>
 <tr>
 <td><sub><b>Routing congestion</b> cva6, placed in 2.4 s.</sub></td>
-<td><sub><b>Pin access</b> ariane136 legalized with OpenROAD dpl's PDN rule only: 1,254 pins the router cannot reach past the power grid (signal-to-PG DRVs after Innovus routing). Attar's legalizer leaves none.</sub></td>
+<td><sub><b>Timing</b> cva6: setup slack after placement, the worst in deep red; placed and timed in 4.4 s.</sub></td>
 </tr>
 <tr>
 <td><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/gallery/eval_placed.png" alt="ariane136 legalized: legal, rails and PDN included"></td>

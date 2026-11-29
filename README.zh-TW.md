@@ -9,7 +9,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-CUDA-d99a1e?style=flat-square)](https://pytorch.org)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/attar?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/attar)
 [![Validated](https://img.shields.io/badge/validated%20against-OpenROAD-8f6a3f?style=flat-square)](https://github.com/RayChang987/Attar/blob/main/docs/features.md#evaluators)
-[![Tests](https://img.shields.io/badge/tests-212%20passing-5f7f1e?style=flat-square)](https://github.com/RayChang987/Attar/tree/main/tests)
+[![Tests](https://img.shields.io/badge/tests-217%20passing-5f7f1e?style=flat-square)](https://github.com/RayChang987/Attar/tree/main/tests)
 [![License](https://img.shields.io/badge/license-MIT-a8946f?style=flat-square)](https://github.com/RayChang987/Attar/blob/main/LICENSE)
 
 [English](README.md) &nbsp;·&nbsp; **繁體中文** &nbsp;·&nbsp; [简体中文](README.zh-CN.md)
@@ -37,10 +37,10 @@ d.export('aes.def')                                         # 匯出回 OpenROAD
 
 | notebook | 內容 |
 | --- | --- |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/timing_driven_colab.ipynb) | 十五行的時序驅動擺置，即下方示範：先為線長擺置 cva6、做時序分析、如 OpenROAD 依 slack 為 net 加權、再擺置一次 |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/latte_on_attar.ipynb) | **[DAC 2026]** LATTE 時序驅動 detailed placement，逐步拆解：錨定在 Attar timer 上的可微分 timer、獨立集、Adam 加 CAWP，以 Attar global routing 後的時序評估，在 ICCAD 2025 競賽設計上，從 Attar 自己的 placement 出發，最後對照論文主張（英文） |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/p11_attar_superblue18.ipynb) | **[DAC 2026 + DATE 2025]** 以加權做時序驅動 global placement，逐步拆解：DATE 2025 的 pin 對，再加上 P11 由延遲模型推導的 net 權重，建在 Attar 的 timer 與 placer 上；同一次執行把 superblue18（74.5 萬 cells）擺四種（只看線長、依 slack 加權 net、DATE25、P11），逐項對照兩篇論文的主張（英文） |
-| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/sroa_on_attar.ipynb) | **[ICCAD 2025]** SROA：用 GPU 換品質的 detailed placement，逐步拆解：窮舉相鄰幾個 cell 的所有排列、跨列的 DP、先 HPWL 再 MST 線長；在 ispd19_test1 上從 Attar 自己的 placement 出發，對照 Attar 的 detailed placer，以 Attar global routing 評估，最後對照論文主張（英文） |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/timing_driven_colab.ipynb) | 十五行的時序驅動擺置：即下方示範 |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/latte_on_attar.ipynb) | **[DAC 2026] LATTE**：時序驅動 detailed placement，逐步拆解並對照論文主張（英文） |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/p11_attar_superblue18.ipynb) | **[DAC 2026] P11 + [DATE 2025] DATE25**：時序驅動 global placement，一次執行對照兩篇論文的主張（英文） |
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/RayChang987/Attar/blob/main/examples/colab/sroa_on_attar.ipynb) | **[ICCAD 2025] SROA**：用 GPU 換品質的 detailed placement，逐步拆解並對照論文主張（英文） |
 
 <div align="center">
 <img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/demo_placement.gif" alt="以十五行 Python 寫成的時序驅動擺置，在 cva6 與 swerv 上執行：先為線長擺置、做時序分析、依 slack 為 net 加權（如 OpenROAD 的全域擺置）、再擺置一次、再做時序分析" width="920">
@@ -51,14 +51,13 @@ cva6 的 WNS 由 -195 ps 改善至 -75 ps，僅需 2.2 秒。</sub>
 
 ## 為什麼選 Attar
 
-- **快。** 在擺置迴圈內做時序分析，比保持熱啟動的 OpenROAD 快 21-54 倍；100 萬 cell 設計的完整時序分析 1.4 秒，移動後重新分析只要數十毫秒；190 萬 cell 的 superblue 重新擺置到合法不到一分鐘。無論是你的程式碼或 AI agent 提出的點子，都能在數秒內驗證，不必等一整夜的 P&R。
+無論是你的程式碼或 AI agent 提出的點子，都能在數秒內驗證，不必等一整夜的 P&R；而且數字可信：每項指標都在同一份擺置上，和它所替代的工具比對過。
 
-<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/speed_vs_openroad.png" alt="Seconds per timing update in global placement, OpenROAD kept warm vs Attar on the GPU: netcard_fast 7.2 vs 0.34 s, superblue18 13.0 vs 0.56 s, superblue1 19.6 vs 0.83 s, superblue7 33.6 vs 1.2 s; Attar is 21-27 times faster per GP update and 21-54 times faster per DP round" width="860"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/attar_vs_tools.png" alt="Four cards, accuracy in dark and speed in orange. Global routing: 0.9% wirelength error, 7-22x faster than OpenROAD. Timing with placement parasitics: 0.33% max WNS error, 21-54x faster in a placement loop. Timing on global routes: exact on OpenROAD's routes, 0.2 s per timing run. Pin access: 100% of the DRVs found with none false, 1.75 s without routing" width="860"></p>
 
-<p align="center"><sub>每次移動後的時序分析（時序驅動擺置每一輪都需要），對比已載入設計、保持熱啟動的 OpenROAD：同一台機器、同一組移動，TNS 差距 0.13% 以內。<a href="https://github.com/RayChang987/Attar/blob/main/docs/validation/speed_vs_openroad.md">量測方法</a>。</sub></p>
+<p align="center"><sub>深色是精度、橘色是速度，對照 OpenROAD、OpenSTA 與 Innovus；HPWL、合法性、功耗與設計規則也都驗證過。<a href="https://github.com/RayChang987/Attar/blob/main/docs/overview.md">量測方法</a>（英文）。</sub></p>
 
 - **統一環境。** 來自 24 個基準測試套件（ISPD 2005-2024、ICCAD 2015 與 2025、MCNC、GSRC、IBM-HB+、NS3K、OpenROAD-flow-scripts）的 262 個設計，一個呼叫、一種格式即可載入，支援 LEF/DEF、Bookshelf、YAL 或 GSRC blocks；其中 155 個可做時序分析。演算法就是「張量到位置」的函式：不需資料庫 API，也不用 TCL。
-- **忠實。** 在同一份擺置上對比 OpenROAD 與 OpenSTA：HPWL 誤差 0.00002% 以內；時序（WNS）在 52 個、最大 190 萬 cell 的設計上誤差 0.33% 以內；功耗 0.06% 以內；全域繞線使用與 OpenROAD 完全相同的 pin 位置與 Steiner 樹，線長誤差 0.9% 以內。
 
 支援哪些功能、多精確、多快，以及哪些要留給你的 P&R 工具，整理在一頁：
 [docs/overview.md](https://github.com/RayChang987/Attar/blob/main/docs/overview.md)（英文）。
@@ -109,11 +108,11 @@ Attar 如同量產流程，在電源網格（power grid）處將實體設計一�
 </tr>
 <tr>
 <td width="50%"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/gallery/eval_grov.png" alt="cva6 擺置後，依 OpenROAD gcell 的全域繞線負載著色"></td>
-<td width="50%"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/gallery/eval_pin_access.png" alt="ariane136 只用 OpenROAD dpl 的 PDN 規則合法化：1,254 個 router 接不到的訊號 pin，散布在標準元件區"></td>
+<td width="50%"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/gallery/eval_timing.png" alt="cva6 after placement: each tile colored by the worst setup slack of its cells, from pale (above 0) to deep red (WNS -179 ps)"></td>
 </tr>
 <tr>
 <td><sub><b>繞線壅塞</b> cva6，2.4 秒完成擺置。</sub></td>
-<td><sub><b>Pin access</b> ariane136 只用 OpenROAD dpl 的 PDN 規則合法化：1,254 個 router 被電源網格擋住、接不到的 pin（Innovus 繞線後的 signal 對 PG DRV）。Attar 的合法化一個都不留。</sub></td>
+<td><sub><b>時序</b> cva6：擺置後的 setup slack，顏色越深越差；擺置加時序分析 4.4 秒。</sub></td>
 </tr>
 <tr>
 <td><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/gallery/eval_placed.png" alt="ariane136 合法化後：合法，含 rail 與 PDN"></td>

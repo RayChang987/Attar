@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Figures for README.md (docs/images):
+  attar_vs_tools.png                README 'Why Attar': global routing, timing on routes, timing in the placement loop
+                                    and pin access against the tools they stand in for (docs/validation)
   proxy_agreement.png               how often routed WL moves the same way as HPWL, by HPWL gap (pa_pdn, spec 7.1)
   speed_vs_openroad.png             timing in the placement loop, Attar GPU vs OpenROAD kept warm
                                     (docs/validation/speed_vs_openroad.md)
@@ -94,6 +96,66 @@ def speed_vs_openroad(mode):
     print('wrote', out)
 
 
+# Global routing against OpenROAD's global_route on the same placement (docs/validation/global_routing.md, section 2):
+# design, OpenROAD s (4 threads), Attar s (RTX 3080 Ti, warm), WNS on Attar's routes, OpenSTA's WNS on OpenROAD's
+# routes (ps). On OpenROAD's own routes Attar's WNS equals OpenSTA's on all 14 (section 1).
+GR = [('asap7 swerv', 31.91, 1.47, -110.2, -110.5), ('asap7 cva6', 18.56, 1.67, -64.2, -62.8),
+      ('asap7 ethmac', 13.41, 0.85, -83.3, -84.9), ('nangate45 jpeg', 6.33, 0.95, -84.4, -82.9),
+      ('asap7 jpeg', 5.32, 0.78, -97.3, -95.5), ('nangate45 tinyRocket', 4.95, 1.04, -118.6, -117.3),
+      ('asap7 picorv32', 1.93, 0.53, -136.1, -136.2), ('nangate45 ibex', 1.92, 0.88, 29.8, 29.6),
+      ('nangate45 picorv32', 1.84, 0.84, -309.8, -311.2), ('asap7 dynamic_node', 1.28, 0.56, -34.8, -35.2),
+      ('asap7 riscv32i-mock-sram', 1.15, 0.87, -74.1, -64.5), ('asap7 aes', 1.01, 0.59, -8.6, -9.4),
+      ('nangate45 gcd', 0.14, 0.19, -154.3, -153.9), ('asap7 gcd', 0.05, 0.16, -34.9, -34.9)]
+
+
+def _dumbbell(ax, t, labels, ref, ours, xlim, ticks):
+    """One row per design: the reference tool's seconds and Attar's on a log axis, joined; the speedup at the right."""
+    n = len(labels)
+    ax.set_xscale('log'); ax.set_xlim(*xlim); ax.set_ylim(-0.7, n - 0.3)
+    for i, (r, a) in enumerate(zip(ref, ours)):
+        y = n - 1 - i
+        ax.plot([a, r], [y, y], color=t['grid'], lw=2.2, solid_capstyle='round', zorder=1)
+        ax.plot(r, y, 'o', ms=7, color=t['base'], mec=t['surface'], mew=1.5, zorder=2)
+        ax.plot(a, y, 'o', ms=8, color=t['series'], mec=t['surface'], mew=1.5, zorder=3)
+        s = r / a
+        ax.text(1.02, y, ('%.0f×' % s) if s >= 1.95 else ('%.1f×' % s), transform=ax.get_yaxis_transform(),
+                ha='left', va='center', fontsize=10, fontweight='bold' if s > 1 else 'normal',
+                color=t['series'] if s > 1 else t['text2'])
+    y0 = n - 1                                             # direct labels on the top row
+    ax.text(ref[0] * 1.15, y0 + 0.42, 'OpenROAD', ha='center', va='bottom', fontsize=9, color=t['text2'])
+    ax.text(ours[0] / 1.15, y0 + 0.42, 'Attar', ha='center', va='bottom', fontsize=9, color=t['series'],
+            fontweight='bold')
+    ax.set_yticks(range(n)); ax.set_yticklabels(labels[::-1], fontsize=9.5, color=t['text'])
+    ax.set_xticks(ticks); ax.set_xticklabels([('%g s' % v) for v in ticks], fontsize=9, color=t['text2'])
+    ax.minorticks_off()
+    ax.xaxis.grid(True, color=t['grid'], lw=0.6); ax.set_axisbelow(True)
+
+
+def attar_vs_tools(mode):
+    """README 'Why Attar': one card per measure, its accuracy against the tool it stands in for and its speed."""
+    t = THEME[mode]
+    cards = [('Global routing', ('0.9%', 'wirelength error'), ('7–22×', 'faster than OpenROAD')),
+             ('Timing, placement', ('0.33%', 'max WNS error'), ('21–54×', 'faster in a placement loop')),
+             ('Timing, global routes', ('exact', "on OpenROAD's routes"), ('0.2 s', 'per timing run')),
+             ('Pin access', ('100%', 'DRVs found, 0 false'), ('1.75 s', 'no routing needed'))]
+    fig = plt.figure(figsize=(9.6, 5.0), dpi=200)
+    fig.patch.set_facecolor(t['surface'])
+    W, H, gx, gy, x0, y0 = 0.47, 0.44, 0.02, 0.04, 0.02, 0.04
+    for k, (title, acc, spd) in enumerate(cards):
+        col, row = k % 2, 1 - k // 2
+        ax = fig.add_axes([x0 + col * (W + gx), y0 + row * (H + gy), W, H])
+        ax.set_xlim(0, 1); ax.set_ylim(0, 1); ax.axis('off')
+        ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle='round,pad=0,rounding_size=0.05', fc='white', ec='none',
+                                    mutation_aspect=H / W * 9.6 / 5.0))
+        ax.text(0.07, 0.82, title, ha='left', va='center', fontsize=15, fontweight='bold', color=t['text'])
+        for x, (big, small), c in ((0.07, acc, t['text']), (0.53, spd, t['series'])):
+            ax.text(x, 0.45, big, ha='left', va='center', fontsize=31, fontweight='bold', color=c)
+            ax.text(x, 0.17, small, ha='left', va='center', fontsize=10.5, color=t['text2'])
+    out = os.path.join(IMG, 'attar_vs_tools.png')
+    fig.savefig(out, facecolor=t['surface']); plt.close(fig)
+    print('wrote', out)
+
+
 def proxy_agreement(mode):
     t = THEME[mode]
     fig, ax = plt.subplots(figsize=(8, 4.2), dpi=150)
@@ -124,11 +186,65 @@ def proxy_agreement(mode):
     print('wrote', out)
 
 
+def timing_map(d, path, title, sec, bins=180):
+    """A slack map: per tile the worst setup slack of its cells (negative: amber to deep red; only non-negative: a
+    pale tint; no cell: the surface), macros on top. Theme and title block as attar.viz's plots."""
+    import numpy as np
+    import torch
+    from matplotlib.colors import LinearSegmentedColormap, Normalize
+    from attar.io.distill import MACRO, TERMINAL
+    from attar.viz import THEME as V
+    res = d.timing()
+    sm = res.summary()
+    ps = res.pin_slack()
+    C = len(d.flags)
+    cs = torch.full((C,), float('inf'), device=ps.device).scatter_reduce_(0, d.p_cell, ps, 'amin').cpu().numpy()
+    pos = d.pos.detach().cpu().numpy(); size = d.size.detach().cpu().numpy()
+    flags = d.flags.cpu().numpy()
+    std = (flags & (MACRO | TERMINAL)) == 0
+    cen = pos + size / 2
+    die = d.die_box[0].tolist()
+    ix = np.clip(((cen[:, 0] - die[0]) / (die[2] - die[0]) * bins).astype(int), 0, bins - 1)
+    iy = np.clip(((cen[:, 1] - die[1]) / (die[3] - die[1]) * bins).astype(int), 0, bins - 1)
+    worst = np.full((bins, bins), np.inf); occ = np.zeros((bins, bins), bool)
+    np.minimum.at(worst, (iy[std], ix[std]), np.where(np.isfinite(cs[std]), cs[std], np.inf))
+    occ[iy[std], ix[std]] = True
+    wns = min(sm['wns'], -1e-9)
+    cmap = LinearSegmentedColormap.from_list('slack', ['#5a2015', '#c4402c', '#f1803f', '#ffd27a'])   # worst darkest
+    norm = Normalize(vmin=wns, vmax=0)
+    img = np.zeros((bins, bins, 4))
+    img[occ] = matplotlib.colors.to_rgba('#efe2cf')
+    neg = occ & (worst < 0)
+    img[neg] = cmap(norm(worst[neg]))
+
+    fig = plt.figure(figsize=(8.0, 8.0), dpi=160)
+    fig.patch.set_facecolor(V['surface'])
+    ax = fig.add_axes([0.07, 0.03, 0.76, 0.80])
+    ax.set_facecolor(V['surface']); ax.set_aspect('equal'); ax.axis('off')
+    ax.imshow(img, origin='lower', extent=(die[0], die[2], die[1], die[3]), interpolation='nearest', zorder=1)
+    for i in np.flatnonzero((flags & MACRO) != 0):
+        ax.add_patch(Rectangle(pos[i], size[i, 0], size[i, 1], fc=V['macro'], ec=V['macro_edge'], lw=0.6, zorder=2))
+    ax.add_patch(Rectangle((die[0], die[1]), die[2] - die[0], die[3] - die[1], fc='none', ec=V['die'], lw=1.2, zorder=3))
+    ax.set_xlim(die[0], die[2]); ax.set_ylim(die[1], die[3])
+    cax = fig.add_axes([0.86, 0.2, 0.025, 0.42])
+    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax)
+    cb.outline.set_visible(False); cb.ax.tick_params(length=0, labelsize=9, colors=V['text2'])
+    cb.set_ticks([wns, wns / 2, 0]); cb.set_ticklabels(['%.0f ps' % wns, '%.0f' % (wns / 2), '0'])
+    cax.set_title('worst\nslack', fontsize=9, color=V['text2'], loc='left', pad=8)
+    fig.text(0.07, 0.955, title, fontsize=17, fontweight='bold', color=V['text'], va='center')
+    fig.text(0.07, 0.912, 'WNS %.0f ps  ·  TNS %s ps  ·  %s of %s endpoints violate  ·  placed and timed in %.1f s'
+             % (sm['wns'], '{:,.0f}'.format(sm['tns']), '{:,}'.format(sm['setup_violations']),
+                '{:,}'.format(sm['endpoints']), sec), fontsize=9.5, color=V['text2'], va='center')
+    fig.text(0.07, 0.878, 'each tile colored by the worst setup slack of its cells', fontsize=9.5, color=V['text2'],
+             va='center')
+    fig.savefig(path, facecolor=V['surface']); plt.close(fig)
+    print('wrote', path, '| WNS %.1f TNS %.0f' % (sm['wns'], sm['tns']))
+
+
 def gallery(only=()):
     """What the Evaluator sees, one view per figure (attar.viz tiles), from real runs of attar.naive:
       eval_grov         cva6 (ASAP7) placed: global-routing load on OpenROAD's gcells (d.gr_overflow)
-      eval_pin_access   ariane136 (NS3K) legalized with OpenROAD dpl's PDN rule only: the signal pins the router
-                        cannot reach past the PDN (Evaluator.pin_access; signal-to-PG DRVs in Innovus)
+      eval_timing       cva6 (ASAP7) placed: the worst setup slack per tile (d.timing().pin_slack())
       eval_placed       the same global placement legalized by attar (default: pins kept reachable): legal, rails and
                         PDN included
       fp_n300           GSRC n300 floorplanned by B*-tree packing: legality and the macro / IO connections"""
@@ -156,15 +272,20 @@ def gallery(only=()):
         save(d, 'eval_grov', 'cva6    global-routing overflow after placement (%.1f s)' % sec, tiles='gr_overflow')
         print('   GROV %.2f%%' % g['grov_%'])
         del d
-    if not only or {'eval_pin_access', 'eval_placed'} & set(only):
+    if not only or 'eval_timing' in only:
+        d = attar.load('after_fp/orfs_asap7/cva6', 'cuda')
+        d.timing()                                         # Triton kernels compiled before the clock starts
+        d = attar.load('after_fp/orfs_asap7/cva6', 'cuda')
+        _, sec = quiet(lambda: (d.place(), d.timing()))
+        timing_map(d, os.path.join(out, 'eval_timing.png'), 'cva6    setup slack after placement', sec)
+        del d
+    if not only or 'eval_placed' in only:
         d = attar.load('after_fp/ns3k_pl_u80/ariane136', 'cuda')
         ev = attar.Evaluator(d)
         _, gp_sec = quiet(lambda: naive.global_place(d))
         p0, o0 = d.pos.clone(), d.orient.clone()
         _, sec = quiet(lambda: naive.legalize(d, pin_access=False))
         n = ev.pin_access()['blocked_pins']
-        save(d, 'eval_pin_access', "ariane136    unreachable pins, dpl's PDN rule only",
-             tiles='unreachable_pins')
         d.pos, d.orient = p0, o0
         d.update_orient()
         _, sec = quiet(lambda: naive.legalize(d))
@@ -184,5 +305,6 @@ if __name__ == '__main__':
     os.makedirs(IMG, exist_ok=True)
     proxy_agreement('light')
     speed_vs_openroad('light')
+    attar_vs_tools('light')
     if '--gallery' in sys.argv:
         gallery(sys.argv[sys.argv.index('--gallery') + 1:])
