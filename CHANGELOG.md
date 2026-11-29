@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.13
 
 **Upgrading.** `Evaluator.legality()['legal']` can now be `None`: every rule Attar checks holds, but the design states
 placement rules it does not check, so the placement's legality is unknown. Code that needs Attar's own verdict reads
@@ -20,11 +20,16 @@ Changes
   called; `d.plot()`'s badge reads "legality unknown"; `naive.place` prints it; `naive.legalize` and
   `naive.detailed_place` warn once per design that they keep only the rules Attar checks (their own pre- and
   post-conditions use `legal_checked`).
-- On a TSMC JDP half-row-extended benchmark (ASAP7 with `_UP` / `_DN` cells), `d.place()` used to report legal while
+- On a half-row-extended benchmark (ASAP7 with `_UP` / `_DN` cells), `d.place()` used to report legal while
   67% of the `_UP` / `_DN` cells sat on the wrong row type, 988 of 1007 extensions overlapped another cell and 1041
   pairs broke the edge spacing; it now reports legality unknown and names the three rules.
 - In the zoo: the fence regions and hard blockages of 11 ISPD 2015 designs and ispd19_test5, and the soft blocks of
   the 26 IBM-HB+ designs (heights off the row grid), now report legality unknown.
+- README: "Why Attar" is four cards, each measure's accuracy against the tool it stands in for and its speed
+  (global routing, timing on placement parasitics, timing on global routes, power); the gallery shows a setup-slack
+  map; the roadmap lists what is done and what is not yet. `tools/bench_loop_vs_openroad.py` measures the loops
+  behind the timing-on-routes and power speedups (docs/validation/speed_vs_openroad.md).
+- Colab notebooks pin 1.0.13.
 ## 1.0.12
 
 No change to the package's code: this release carries the README and the Colab notebooks as they are now to PyPI.
