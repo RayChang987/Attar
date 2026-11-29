@@ -32,10 +32,6 @@ import torch
 
 from .groutes import GlobalRoutes
 
-_ORI = ((1, 0, 0, 1), (-1, 0, 0, -1), (0, -1, 1, 0), (0, 1, -1, 0), (-1, 0, 0, 1), (1, 0, 0, -1), (0, -1, -1, 0),
-        (0, 1, 1, 0))       # attar.io.deffile.ORIENTS order: N S W E FN FS FW FE
-
-
 GRT_ALPHA = 0.3       # stt::SteinerTreeBuilder's default alpha_ (ORFS sets no routing alpha)
 
 

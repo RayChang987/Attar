@@ -1,8 +1,8 @@
-"""Facts, capabilities and provenance (spec 5.1).
+"""Facts, capabilities and provenance.
 
 A Design holds a set of facts; each capability (an algorithm or evaluator) requires a set of facts. What a design can
-do follows from what it has. Missing facts are never filled in silently: deriving them is an explicit operation of the
-future `attar.derive` package (TODO), and derived facts carry the provenance 'derived:<method>'.
+do follows from what it has. Missing facts are never filled in silently: an engine that makes one (e.g. naive.place_io
+makes floorplan.io) records its provenance ('naive:<engine>').
 """
 
 # problem facts (the "question"); 'placement' is solution state and is tracked by the Design itself
@@ -83,7 +83,7 @@ BLOCKED = {
 }
 # the steps of 'place', each an engine of its own: status() shows only 'place'
 PLACE_STEPS = ('global_place', 'legalize', 'detailed_place')
-DEFAULT_HINT = 'load a source that provides it (deriving it, attar.derive, is not implemented yet)'
+DEFAULT_HINT = 'load a source that provides it, or run an engine that makes it'
 
 
 class MissingFacts(RuntimeError):

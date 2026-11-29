@@ -686,7 +686,6 @@ class Power:
         wf = [c['waveform'] for c in T.clocks]
         self.clk_period = Tt([c['period'] for c in T.clocks] or [INF], ACT)
         self.clk_duty = Tt([(w[1] - w[0]) / c['period'] for w, c in zip(wf, T.clocks)] or [0.0], ACT)
-        self.debug = 0
         self.frontier = True                       # register passes by _graphs' frontier (False: its sweep)
 
     # ------------------------------------------------------------------------------------------------------------

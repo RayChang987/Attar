@@ -6,9 +6,9 @@ Every pair of macros must be apart along x or along y. Starting from a (global) 
    smaller move), in the order of its centers on that axis. This gives a horizontal and a vertical constraint graph,
    both acyclic (edges follow a strict order of the centers), together covering every pair.
 2. Fit. On each axis, the earliest start of every macro is the longest path to it; the graph fits in the region iff
-   no macro must start later than its upper bound. While one axis does not fit, an edge of its critical path moves
-   to the other axis, where it fits (the lower macro ends before the latest start of the upper one); the edge with
-   the largest gap on the other axis goes first.
+   no macro must start later than its upper bound. While one axis does not fit, an edge of a critical path (to the
+   latest macro, then to any late one) moves to the other axis: the move that leaves the least total overflow over
+   both axes (evaluated exactly), the larger gap on the other axis breaking ties; a pair moves at most 3 times.
 3. Positions. Each axis is a linear program on the grid: minimize the total distance to the start positions subject
    to x_j >= x_i + w_i (edges), lo <= x_i <= hi - w_i. Its constraint matrix is a network matrix and the data are
    integers (grid units), so the simplex vertex the solver returns is on the grid. Only the edges of pairs that
@@ -24,21 +24,16 @@ import time
 import numpy as np
 
 
-def _longest(adj, order, k, ub):
-    """Earliest starts (longest paths, >= 0) and latest starts (<= ub) on a DAG given as a dense bool matrix
-    adj[i, j] (i before j, start_j >= start_i + k_i), topological order `order`."""
+def _longest(adj, order, k):
+    """Earliest starts (longest paths, >= 0) on a DAG given as a dense bool matrix adj[i, j] (i before j,
+    start_j >= start_i + k_i), topological order `order`."""
     n = len(k)
     est = np.zeros(n)
     for j in order:
         p = adj[:, j]
         if p.any():
             est[j] = max(0.0, float((est[p] + k[p]).max()))
-    lst = ub.astype(np.float64).copy()
-    for i in order[::-1]:
-        s = adj[i]
-        if s.any():
-            lst[i] = min(lst[i], float((lst[s] - k[i]).min()))
-    return est, lst
+    return est
 
 
 def _critical_edges(adj, est, k, v):
@@ -120,11 +115,9 @@ def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, 
     order = [np.lexsort((np.arange(n), c[:, a])) for a in (0, 1)]
 
     def state():
-        est, lst = [None, None], [None, None]
-        for a in (0, 1):
-            est[a], lst[a] = _longest(adj[a], order[a], k[:, a], ub[:, a])
+        est = [_longest(adj[a], order[a], k[:, a]) for a in (0, 1)]
         over = [float(np.maximum(est[a] - ub[:, a], 0).sum()) / span[a] for a in (0, 1)]   # every late macro counts
-        return est, lst, over
+        return est, over
 
     # local search over the edge directions: move one edge of a critical path to the other axis, the move that
     # leaves the least total overflow (both axes evaluated exactly); a pair moves at most 3 times
@@ -140,14 +133,14 @@ def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, 
             b = 1 - a
             lower, upper = (i, j) if (c[i, b], i) < (c[j, b], j) else (j, i)
             adj[a][i, j] = False; adj[b][lower, upper] = True
-            e2, l2, o2 = state()
+            e2, o2 = state()
             adj[a][i, j] = True; adj[b][lower, upper] = False
             key = (sum(o2), -d[i, j, b])
             if best is None or key < best[0]:
-                best = (key, a, i, j, lower, upper, (e2, l2, o2))
+                best = (key, a, i, j, lower, upper, (e2, o2))
         return best
 
-    est, lst, over = state()
+    est, over = state()
     why = None
     while sum(over) > 0:
         if flips >= max_flips:
@@ -172,7 +165,7 @@ def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, 
         _, a, i, j, lower, upper, st = best
         adj[a][i, j] = False; adj[1 - a][lower, upper] = True
         moved[(min(i, j), max(i, j))] = moved.get((min(i, j), max(i, j)), 0) + 1
-        est, lst, over = st
+        est, over = st
         flips += 1
     # best effort: the region grows on each axis to what the longest chain needs (then every macro has room)
     fits = sum(over) == 0 and bool((sz / step <= np.floor((hi_ - lo_) / step + 1e-6) + 1e-6).all())

@@ -1,7 +1,5 @@
-"""DEF reader (header, ROWS, TRACKS, COMPONENTS, PINS, NETS connectivity), the netlist fingerprint, and placement
-write-back.
-
-Routing in NETS and all of SPECIALNETS are skipped: the distillation never needs them.
+"""DEF reader (header, ROWS, TRACKS, COMPONENTS, PINS, NETS connectivity), the netlist fingerprint, the frame (what
+export writes the design into) and the PDN shapes of SPECIALNETS (pg_shapes). Routing in NETS is skipped.
 """
 import re
 
@@ -146,12 +144,6 @@ def _read_nets(f, nets):
                 break
             else:
                 i += 1
-
-
-def write_placement(src, dst, place):
-    """Copy DEF src to dst, replacing the location of the components in place {name: (x, y, orient)} (PLACED; FIXED
-    components keep theirs). Returns the number of components rewritten. See write_def for the rest of a floorplan."""
-    return write_def(src, dst, comps={k: (x, y, o, 'PLACED') for k, (x, y, o) in place.items()})['components']
 
 
 def _status_sub(line, new, force):

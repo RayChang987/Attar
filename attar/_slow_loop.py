@@ -36,7 +36,7 @@ def tier(d):
 
 def handoff_command(d, out_def, run_dir=None):
     """The command that hands an exported DEF to an ORFS run of this design (run_dir: its WORK_HOME) and finishes the
-    flow there (spec 7.2). A floorplan (from ORFS 2_1) goes to ORFS only when it is legal (Design.floorplan_legal)."""
+    flow there. A floorplan (from ORFS 2_1) goes to ORFS only when it is legal (Design.floorplan_legal)."""
     o = d.manifest.get('orfs')
     fp = (o or {}).get('stage') == '2_1_floorplan'
     cap = 'orfs_floorplan_handoff' if fp else 'orfs_handoff'

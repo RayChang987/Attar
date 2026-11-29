@@ -26,7 +26,7 @@ def star(p, net, deg, E):
     return torch.zeros(E, device=p.device).index_add_(0, net, (p - c[net]).abs().sum(1))
 
 
-def _sorted_within_nets(v, net, ptr):
+def _sorted_within_nets(v, net):
     """Values of v sorted inside each net (pins of a net stay in its CSR range)."""
     lo, hi = v.min(), v.max()
     key = net.double() + 0.999 * ((v - lo) / (hi - lo + 1e-12)).double()
@@ -38,7 +38,7 @@ def stt(p, net, deg, ptr, E, lo, hi):
     out = []
     for a in (0, 1):                                  # trunk along axis a at the median of the other axis
         b = 1 - a
-        sv = _sorted_within_nets(p[:, b], net, ptr)
+        sv = _sorted_within_nets(p[:, b], net)
         med = sv[mid.clamp(max=len(sv) - 1)]
         branch = torch.zeros(E, device=p.device).index_add_(0, net, (p[:, b] - med[net]).abs())
         out.append((hi[:, a] - lo[:, a]) + branch)

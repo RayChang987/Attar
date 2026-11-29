@@ -1,16 +1,17 @@
-"""Naive: the basic set of engines that makes a Design move (spec 5.1: what a design can do follows from its facts).
+"""Naive: the basic set of engines that makes a Design move (what a design can do follows from its facts).
 
 Each engine requires facts, works on the tensors, and writes its answer back into the Design.
   floorplan      die for a utilization (make_die), then IO pins and macros (attar/naive/flow.py)
   place          global_place + legalize (attar/naive/flow.py)
   make_die       a die and rows for a utilization (attar/naive/floorplan.py)
   place_io       IO pins on the die boundary (attar/naive/floorplan.py)
-  place_macros   mixed-size GP + macro legalization on the pin-track grid: sweep line or parallel push
-                 (attar/naive/floorplan.py)
-  global_place   ePlace-style electrostatic placement (attar/naive/gp.py)
-  legalize       multi-row-height and rail aware, tensorized; incremental on a placement to repair (attar/naive/lg.py)
-  detailed_place wirelength improvement of a legal placement: batched ports of OpenROAD dpo's global swap and local
-                 reordering (attar/naive/dp.py)
+  place_macros   mixed-size GP, then macro legalization on the pin-track grid (constraint graphs + LP by default;
+                 sweep line or parallel push), or B*-tree packing for block designs (attar/naive/floorplan.py)
+  global_place   ePlace / DREAMPlace-style electrostatic placement (attar/naive/gp.py)
+  legalize       multi-row-height and rail aware: Abacus on the host (default) or batched columns; incremental on a
+                 placement to repair; PDN-aware (attar/naive/lg.py)
+  detailed_place wirelength improvement of a legal placement: batched ports of OpenROAD dpo's global swap, vertical
+                 swap, reordering and flips, on any device (attar/naive/dp.py)
   cts            buffered clock trees, balanced on the propagated-clock timer (attar/naive/cts.py)
 """
 from .floorplan import make_die, place_io, place_macros

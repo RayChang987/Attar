@@ -1,7 +1,7 @@
 """Distill a DEF + LEF design into the Attar Core IR: a folder of core.safetensors, names.json.gz,
 tech_profile.safetensors and manifest.json.
 
-Disk conventions (spec 5.1): integer DBU; cell location = lower-left corner (as in DEF); pin geometry stored
+Disk conventions: integer DBU; cell location = lower-left corner (as in DEF); pin geometry stored
 per master in its original (N) orientation, relative to the master's lower-left; the effective offset is computed
 on load. Numbers and strings are separated: names only go to names.json.gz.
 """
@@ -71,7 +71,7 @@ def _sparse(values):
 
 def _check_frame(d, frame, comps, owned_idx, cell_attrs, net_attrs, net_names, core, cell_names, mpin_flat, n_comps, out_dir):
     """Reassemble the source DEF from the frame and the IR (owned components at their source placement) and compare
-    it with the source: '' if it is the same design, else what differs (then export needs a template)."""
+    it with the source: '' if it is the same design, else what differs (then the IR gets no def_frame: no export)."""
     import tempfile
     from .deffile import comp_statement, net_statements, same_design
     ca = lambda i: cell_attrs['except'].get(str(i), cell_attrs['default'])
@@ -93,7 +93,7 @@ def save_arrays(out_dir, core, tp=None):
 
 def source_ref(path):
     """How a manifest records a source file: its name and sha256, never a path (the IR is self-contained; a file
-    is handed over again only where it is used, e.g. the DEF Design.export stamps the design onto)."""
+    is handed over again only where it is used)."""
     return {'name': os.path.basename(path), 'sha256': _sha256(path)}
 
 
@@ -281,7 +281,7 @@ def distill(def_path, lef_paths, out_dir, lib_paths=(), extra=None, reference=No
         'netlist_sha256': netlist_fingerprint(d),
         'dbu': dbu,
         'dies': [{'name': 'die0', 'tech_profile': 'tech_profile.safetensors'}],
-        # facts this source provides, with provenance (spec 5.1); missing facts are absent, never filled in.
+        # facts this source provides, with provenance; missing facts are absent, never filled in.
         # Placement blockages are counted but not stored yet, so 'constraints' is not claimed.
         'facts': dict([('netlist', 'def'), ('cell_geometry', 'lef'), ('pin_offsets', 'lef'), ('floorplan.die', 'def'),
                        ('cell_library', 'lef')] + ([('rows', 'def')] if rows else [])

@@ -154,7 +154,7 @@ def update(T, e):
 
 def light_ok(T):
     """Why the CPU engine cannot follow edits for this timer ('' when it can: it is then made here if needed)."""
-    if T.dev.type != 'cuda' or T.triton is None or not T.fused or T.precision != 'double':
+    if T.dev.type != 'cuda' or T.triton is None or T.precision != 'double':
         return 'no fused float64 GPU kernels'
     if not T.__dict__.get('_timed'):
         return 'not timed yet'

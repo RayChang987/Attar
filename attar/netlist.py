@@ -13,13 +13,14 @@ Edits are collected and applied together when the `with` block ends (or by e.app
   - pins stay in net order (the CSR n_ptr): new pins are appended and all pins put back in net order by one stable
     sort, so pin indices change; e.pin_map[old] is the new index of a pin of before the edit (and of a pin handle
     connect() returned);
-  - the timer is released (rebuilt by the next timing()); a TimingResult of before the edit is stale and says so
-    when asked for a path or pin slacks;
+  - the timer follows the edit in place where it can (attar.timing.inplace; the next timing() re-times the edited
+    nets' cone, bit for bit a new timer), else the next timing() builds a new one; a TimingResult of before the edit
+    is stale and says so when asked for a path or pin slacks;
   - a new cell is placed where given (insert_buffer: centered on its loads; clone: on the original), not legalized;
   - a removed cell stays as a tombstone (flags ASIDE | REMOVED: engines, metrics and export skip it; its pins are
     gone, so no index moves); a net an edit empties is flagged N_REMOVED and not exported.
-Masters the design does not have yet come from its cell library (as Design.resize). Clock nets are not edited: clocks
-are ideal (pre-CTS), so a buffer there would mean nothing to the timer."""
+Masters the design does not have yet come from its cell library (as Design.resize). insert_buffer and clone leave
+clock nets alone (Edit.clock_nets); clock trees are built by attar.naive.cts."""
 import numpy as np
 import torch
 
@@ -391,7 +392,7 @@ class Edit:
         d = self.d
         k = self.net(net)
         if k in self.clock_nets():
-            raise ValueError('net %s is a clock net: clocks are ideal (pre-CTS), buffering them is not modeled'
+            raise ValueError('net %s is a clock net: insert_buffer leaves clock nets alone (attar.naive.cts builds clock trees)'
                              % self._net_name(k))
         on = self._net_pins(k)
         if loads is None:
@@ -437,7 +438,7 @@ class Edit:
             raise ValueError('%s has %d outputs; clone() takes one-output cells' % (d.names['cells'][c0], len(outs)))
         k = self._pin_net(outs[0])
         if k in self.clock_nets():
-            raise ValueError('%s drives a clock net: clocks are ideal (pre-CTS)' % d.names['cells'][c0])
+            raise ValueError('%s drives a clock net: clone() leaves clock nets alone' % d.names['cells'][c0])
         loads = [self.pin(p) for p in ([loads] if isinstance(loads, (int, np.integer, str)) else loads)]
         on = self._net_pins(k)
         bad = [p for p in loads if p not in on or self._pin_dir(p) == D_OUT]
@@ -711,7 +712,7 @@ def debuffer(d, buffers=True, inverters=True):
     buffer's output net joins its input net and the buffer goes; an inverter whose input an inverter drives has its
     output net join that inverter's input net and goes, and an inverter left without loads goes too (repeated: an even
     chain of inverters goes whole, an odd one keeps one). The joined net keeps the name of the one with an IO pin, else
-    of the one with the remaining driver. Left alone: cells on clock nets (clocks are ideal), fixed cells, nets with
+    of the one with the remaining driver. Left alone: cells on clock nets (Edit.clock_nets), fixed cells, nets with
     several or no drivers, and joins that would put two IO pins on one net (a feedthrough).
     Returns counts: {'buffers', 'inverters', 'nets_joined', 'kept_ports', 'kept_clock'}."""
     e = Edit(d)

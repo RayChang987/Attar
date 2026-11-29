@@ -1,19 +1,26 @@
-"""Static timing analysis on the GPU: the 'sta' capability (needs the 'timing' fact, see attar.timing.ir).
+"""Static timing analysis on the GPU or the CPU: the 'sta' capability (needs the 'timing' fact, see attar.timing.ir).
+A port of OpenSTA's algorithms: the same numbers as OpenSTA after OpenROAD's estimate_parasitics, bit for bit on the
+CPU and the GPU (docs/validation).
 
 Graph: a node per pin and transition (rise, fall); net arcs (driver -> sink) and cell arcs (one per Liberty timing arc
-and instance). Clocks are ideal (pre-CTS): a register clock pin sees its clock's edge plus the ideal latency, slew 0
-Arrivals are kept per tag (launching clock, launching edge), so setup and hold
-use OpenSTA's edge relationships between any two clocks. Delays: NLDM tables, bilinear with linear extrapolation
-(OpenSTA's rule), at the effective capacitance of the driver's pi model (OpenSTA's DmpCeff, attar.timing.dmp). Wires
-(parasitics='placement'): OpenROAD's estimate_parasitics -placement: per net its Steiner tree (pdr::primDijkstra,
-alpha 0.3), a pi segment per branch (set_wire_rc -signal), each pin at OpenROAD's location (the mean of its LEF
-rectangles' centers, _pin_setup) behind its via resistance; reduced as OpenSTA does to the driver's pi model and
-every sink's Elmore delay.
+and instance); constants (tie cells, `when` conditions) propagated; combinational loops broken where OpenSTA's
+levelization breaks them. Arrivals are kept per tag (launching clock, launching edge), so setup and hold use OpenSTA's
+edge relationships between any two clocks.
+Clocks: ideal (a register clock pin sees its clock's edge plus the ideal latency; slew set_clock_transition, else 0)
+or propagated through the clock network (Design.propagate_clocks), with CRPR (attar.timing.crpr).
+Delays: NLDM tables, bilinear with linear extrapolation (OpenSTA's rule), at the effective capacitance of the driver's
+pi model (OpenSTA's DmpCeff: attar.timing.dmp; on the GPU the fused kernels of dmp_triton, on the CPU the C++ of
+csrc/dmp_core.h).
+Wires: parasitics='placement' is OpenROAD's estimate_parasitics -placement: per net its Steiner tree (pdr::primDijkstra,
+alpha 0.3), a pi segment per branch (set_wire_rc -signal / -clock), each pin at OpenROAD's location (the mean of its
+LEF rectangles' centers, _pin_setup) behind its via resistance; reduced as OpenSTA does to the driver's pi model and
+every sink's Elmore delay. parasitics='global_routing': the RC of global routes (attar.timing.grpar), as
+estimate_parasitics -global_routing.
 Path delays: set_max_delay -from / -to. Recovery / removal checks are setup / hold checks (as OpenSTA's). Latches: data
 passes D -> Q while the enable is open (time borrowing, OpenSTA's Latches) in the max analysis, and a latch D's setup
 required time is OpenSTA's (the opening, the arrival while borrowing, or the closing less max borrow); the min analysis
-passes nothing through a latch. Combinational loops are broken where OpenSTA's levelization breaks them. Not
-modeled: other path exceptions (set_false_path, ...), clock gating checks.
+passes nothing through a latch. What an SDC asks that is not modeled (other path exceptions, generated clocks, ...) is
+listed by TimingResult.limitations and makes summary()['exact'] False.
 """
 import re
 import math
@@ -211,19 +218,6 @@ def _first_compile_notice():
         print('attar.timing: first GPU timing run on this machine: compiling its Triton kernels (a couple of minutes, '
               'once; cached in %s; a fresh machine such as a new Colab runtime compiles again unless TRITON_CACHE_DIR '
               'and TORCHINDUCTOR_CACHE_DIR point to a folder it keeps)' % cache, flush=True)
-
-
-def compile_fn(fn):
-    """torch.compile with dynamic shapes (Triton fuses a step into a few kernels); fn itself if unavailable."""
-    try:
-        import logging
-        import triton  # noqa: F401
-        import torch._inductor.config as icfg
-        icfg.fx_graph_cache = True                       # reuse compiled kernels across processes
-        logging.getLogger('torch.fx.experimental.symbolic_shapes').setLevel(logging.ERROR)
-        return torch.compile(fn, dynamic=True)
-    except Exception:  # noqa: BLE001
-        return fn
 
 
 TREE_BUCKETS = ((2, 2), (3, 3), (4, 4), (5, 8), (9, 16), (17, 32), (33, 64), (65, 128), (129, 256))
@@ -529,7 +523,6 @@ class Timer:
         self.__init__(d, **args)
         self.__dict__.update(keep)
         self._state_ver = keep.get('_state_ver', 0) + 1
-        self._materialized = self.__dict__.get('_materialized', 0) + 1
         if run and timed:
             self.run(pos)
 
@@ -766,7 +759,6 @@ class Timer:
             if dmp_host.available():
                 self.host = dmp_host
                 self.host_tables = dmp_host.Tables(self.t_ix1, self.t_ix2, self.t_val, self.t_n)
-        self.fused = True                       # with Triton: one gate + one load kernel per level (False: per-op path)
         if self.dev.type == 'cuda':
             try:
                 from . import dmp_triton
@@ -1349,7 +1341,6 @@ class Timer:
         elif big is not None and not steiner_big.available():
             self._limit('%d nets above %d pins use a lumped wire model (%s)'
                         % (len(big), TREE_BUCKETS[-1][1], steiner_big.error()))
-        self.big_steiner = ev.deg > M.RMST_MAX_DEGREE
         self._iclk_pi = None
         if self.net_iclk.any():
             from .drv import SegSum
@@ -1661,11 +1652,10 @@ class Timer:
             sl_p.append(p); sl_v.append(self.in_slew.get(p, 0.0)); sl_n.append(self.in_slew_min.get(p, 0.0))
         # propagated clocks: the source's rise at the rising edge, its fall at the falling edge (+ source latency),
         # its slew the port's (set_input_transition)
-        cell_of_pin = self.p_cell_np
         for ci, c in enumerate(self.clocks):
             if not prop[ci]:
                 continue
-            for p in np.nonzero(np.isin(cell_of_pin, c['sources']) & (self.d.raw['p_mpin'] < 0))[0].tolist():
+            for p in np.nonzero(np.isin(self.p_cell_np, c['sources']) & (self.d.raw['p_mpin'] < 0))[0].tolist():
                 for rf in (0, 1):
                     k = (p * 2 + rf) * NT + 2 * ci + rf
                     v = float(wf[ci, rf]) + float(c.get('source_latency', 0.0))
@@ -2364,9 +2354,7 @@ class Timer:
             c2_ = lambda v: torch.cat([v, v])  # noqa: E731
             args = (lib2, c2_(orf), torch.cat([sx, sn]), torch.cat([px[:, 0] + px[:, 2], pn[:, 0] + pn[:, 2]]),
                     torch.cat([px[:, 2], pn[:, 2]]), torch.cat([px[:, 1], pn[:, 1]]), thr)
-            if self.triton is not None:
-                dd, ds, stt = self.triton.gate(self.t_ix1, self.t_ix2, self.t_val, self.t_n32, *args)
-            elif self.host is not None:
+            if self.host is not None:
                 dd, ds, stt = self.host.gate(self.host_tables, *args)
             else:
                 dd, ds, stt = arc_eval(self.t_ix1, self.t_ix2, self.t_val, self.t_n, *args, self.steps)
@@ -2389,9 +2377,7 @@ class Timer:
                 m = len(ea)
                 oe = orf[ea]
                 largs = (torch.cat([stx[ea], stn[ea]]), torch.cat([elm[en, oe], elm[en, 2 + oe]]), rise.repeat(2), lt.repeat(2, 1))
-                if self.triton is not None:
-                    w_, l_ = self.triton.load(*largs)
-                elif self.host is not None:
+                if self.host is not None:
                     w_, l_ = self.host.load(*largs)
                 else:
                     w_, l_ = load_eval(*largs, self.steps)
@@ -2405,7 +2391,7 @@ class Timer:
                 self._load_arr(amax, amin, ld, wx, wn)
             z0 = torch.zeros(0, device=dev)
             rec.append((dmax.float(), wx.float() if len(ea) else z0, dmin.float(), wn.float() if len(ea) else z0))
-        if self.triton is not None and self.fused:               # one fused kernel per level
+        if self.triton is not None:                              # one fused kernel per level
             pic, elc = pi.contiguous(), elm.contiguous()
             self._rec = []
             for lv, k in zip(self.tri_lev, self._tri_k):

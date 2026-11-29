@@ -136,7 +136,7 @@ class Grid:
         g = R.view(K, -1)[:, idx]                       # (K, N, 16)
         return (g * w[None]).sum(2).T
 
-    def accumulate(self, x0, y0, x1, y1, value, out=None, deterministic=False):
+    def accumulate(self, x0, y0, x1, y1, value, deterministic=False):
         """map[i, j] = sum_r value_r * overlap_area(rect_r, bin_ij). value: per unit area (e.g. 1 for cell area).
         deterministic: sum on the host in float64, in a fixed order (the same map every call; float atomics on the GPU
         add in any order); the map comes back in float64."""
@@ -156,21 +156,8 @@ class Grid:
         else:
             D.index_add_(0, torch.cat(idx), torch.cat(val))
             m = cumsum(cumsum(D.view(self.nx + 1, W), 0), 1)[:self.nx, :self.ny]
-        return m if out is None else out.add_(m)
+        return m
 
-    def integrate(self, field, x0, y0, x1, y1):
-        """sum_ij overlap_area(rect_r, bin_ij) * field[i, j] for every rectangle r."""
-        R = torch.zeros(self.nx + 1, self.ny + 1, device=self.device, dtype=field.dtype)
-        R[:self.nx, :self.ny] = cumsum(cumsum(field.flip(0).flip(1), 0), 1).flip(0).flip(1)   # suffix sums
-        Rf = R.view(-1); W = self.ny + 1
-        X, Y = self._corners(x0, y0, x1, y1)
-        tot = torch.zeros_like(x0)
-        for kx, ax, bx, sx in X:
-            for ky, ay, by, sy in Y:
-                for dx, wx in ((0, ax), (1, bx)):
-                    for dy, wy in ((0, ay), (1, by)):
-                        tot = tot + (sx * sy) * wx * wy * Rf[(kx + dx) * W + (ky + dy)]
-        return tot
 
 
 def default_bins(n_objects, lo=16, hi=1024):

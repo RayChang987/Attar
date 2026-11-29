@@ -1,4 +1,4 @@
-"""The 'timing' fact: Liberty, SDC and wire RC distilled into an IR (spec 5.1: the fast loop reads only the IR).
+"""The 'timing' fact: Liberty, SDC and wire RC distilled into an IR (the fast loop reads only the IR).
 
 attach(ir_dir, lib_paths, sdc_path, rc_tcl) writes two files next to core.safetensors:
   timing.safetensors  per master pin (aligned with the IR's m_pin_* arrays): rise / fall capacitance (and the lower

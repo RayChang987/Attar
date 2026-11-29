@@ -1,6 +1,5 @@
 """Where the zoo of distilled designs lives. No environment variables: a design is self-contained (its IR holds
-everything the fast loop reads), and a raw file is handed over explicitly where it is used (Design.export takes
-the DEF to stamp onto).
+everything the fast loop reads, export included: the source DEF's frame is part of the IR).
 
 The zoo is <repo>/zoo in a source checkout (when that folder exists), else ~/.cache/attar/zoo. Every function that
 reads or writes the zoo takes `root=` to use another folder.

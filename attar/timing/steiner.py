@@ -3,8 +3,11 @@ pdr::primDijkstra, OpenROAD src/stt/src/pdr/src/pd.cpp and neighbors.cpp), batch
 
   1. nearest neighbors: two points are neighbors when the closed box spanned by them holds no other point
      (getNearestNeighbors' sweep); coincident points link to the first one at their location;
-  2. Prim-Dijkstra over those edges from the driver: weight = edge length + alpha x the parent's path length, heap
-     order (weight, parent id, node id), a node's entry replaced when a new weight is <= (buildSpanningTree);
+  2. Prim-Dijkstra over those edges from the driver: weight = edge length + alpha x the parent's path length, the
+     smallest (weight, parent id, node id) next, a node's entry replaced when a new weight is <= (buildSpanningTree).
+     OpenROAD's boost heap only sifts a changed entry up, so on an equal weight with a larger parent id it can pop
+     another node (attar/timing/csrc/pdtree.cpp follows the heap); in dbu coordinates that tie did not occur on the
+     designs checked (no tree differs); in gcell coordinates (global routing, which uses pdtree.cpp) it does;
   3. steinerize: repeatedly the node and pair of its edges whose corner point saves the most wire, a new Steiner
      point there (or the edge's other end if it is that point), edges rewired (steinerize, best_steiner_for_node);
   4. degree-4 nodes are not split (splitDegree4Nodes adds zero-length edges: electrically nothing).

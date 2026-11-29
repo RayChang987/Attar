@@ -267,10 +267,10 @@ def cts(d, leaf_size=20, fanout=8, target_slew=None, buffers=None, balance_round
         pins = np.arange(n_ptr[k], n_ptr[k + 1])
         loads = pins[(pdir[pins] != 1) & (pins != drv[k])]
         thru = ccell[T.p_cell_np[loads]]
-        for part, kind, size in ((loads[~thru], 'seq', leaf_size), (loads[thru], 'thru', leaf_size)):
+        for part, kind in ((loads[~thru], 'seq'), (loads[thru], 'thru')):
             if len(part) < min_sinks:
                 continue
-            nodes, root, level = build(part, size)
+            nodes, root, level = build(part, leaf_size)
             plan.append((k, nodes, root, kind))
             stats['nets'] += 1
             stats['buffers'] += len(nodes)
@@ -278,7 +278,7 @@ def cts(d, leaf_size=20, fanout=8, target_slew=None, buffers=None, balance_round
     if not plan:
         return dict(stats, seconds=time.time() - t0, note='no clock net to build')
     # netlist edit: a buffer per node; the net's driver keeps the original net, which now drives the root buffer
-    new_cells, new_nets, leaf_cells = [], [], []
+    new_cells, new_nets = [], []
     tree = []                                         # (cell, level, child cells, clock, kind) per tree buffer
     domains = []                                      # (root cell, leaf cells, clock, net) per register tree
     net_names = set(names['nets'])
@@ -316,8 +316,6 @@ def cts(d, leaf_size=20, fanout=8, target_slew=None, buffers=None, balance_round
                 e.connect(c, table[m][1], n)
                 cid[i], nid[i] = c, n
                 new_cells.append(c); new_nets.append(n)
-                if lev == 0:
-                    leaf_cells.append(c)
             # level-synchronous repeaters: every edge into a level gets as many as its longest edge needs, so that
             # every branch keeps the same number of stages (the balance resizes buffers, it cannot remove a stage)
             per_lev = {}
@@ -361,7 +359,7 @@ def cts(d, leaf_size=20, fanout=8, target_slew=None, buffers=None, balance_round
     hist, best, li = [], None, 0
     for rnd in range(rounds + 1):
         res = d.timing(crpr=False)                          # clock latencies only
-        lat, skew, _ = _latencies(d, res, [])
+        lat, skew = _latencies(d, res)
         hist.append({'round': rnd, 'latency_max': lat[1], 'latency_min': lat[0], 'skew': skew})
         if best is None or skew < best[0]:
             best = (skew, [names['masters'][int(m)] for m in d.raw['c_master'][tcells]])
@@ -382,7 +380,7 @@ def cts(d, leaf_size=20, fanout=8, target_slew=None, buffers=None, balance_round
         hist.append({'round': 'best', 'skew': best[0]})
     res = d.timing()
     drv_ = res.drv()
-    lat, skew, _ = _latencies(d, res, [])
+    lat, skew = _latencies(d, res)
     stats.update({'balance': hist, 'latency': lat[1], 'latency_min': lat[0], 'skew': skew,
                   'wns': res.wns, 'tns': res.tns, 'whs': res.whs, 'slew_violations': drv_.slew_violations,
                   'cap_violations': drv_.cap_violations, 'seconds': time.time() - t0})
@@ -613,28 +611,16 @@ def _pad(d, domains, table, pad, target_slew, stats, passes=3):
     return sum(len(c) for c in chains.values())
 
 
-def _latencies(d, res, leaf_cells):
-    """(min, max) clock arrival over the register clock pins (rising), their spread, and per leaf buffer the mean
-    arrival of its loads."""
+def _latencies(d, res):
+    """(min, max) clock arrival over the register clock pins (rising) and their spread."""
     T = res.timer
     if not len(T.k_lib):
-        return (0.0, 0.0), 0.0, {}
+        return (0.0, 0.0), 0.0
     ck = torch.unique(T.k_fr)
     arr = T.amax[ck, 0].amax(1)                      # latest rise over tags
-    ok = torch.isfinite(arr)
-    ck, arr = ck[ok], arr[ok]
+    arr = arr[torch.isfinite(arr)]
     lat = (float(arr.min()), float(arr.max()))
-    per = {}
-    if leaf_cells:
-        drv_cell = torch.as_tensor(T.p_cell_np, device=d.device)[torch.as_tensor(T.net_driver, device=d.device)
-                                                                    .clamp(min=0)[d.p_net[ck]]]
-        lc = torch.as_tensor(leaf_cells, device=d.device)
-        for c in leaf_cells:
-            m = drv_cell == c
-            if bool(m.any()):
-                per[c] = float(arr[m].mean())
-        del lc
-    return lat, lat[1] - lat[0], per
+    return lat, lat[1] - lat[0]
 
 
 def _legalize_new(d, cells, verbose=False):

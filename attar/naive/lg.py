@@ -1,17 +1,21 @@
-"""Naive legalization: tensorized, multi-row-height aware. Every cell is k = height / row height rows tall, and every
+"""Naive legalization, multi-row-height and rail aware. Every cell is k = height / row height rows tall, and every
 height class goes through the same path (k = 1 is the special case), tallest first.
 
-  bands      for height k, a band is k consecutive base rows starting at a multiple of k (keeps even-height cells on
-             one rail parity); its free segments are the intersection of its rows' free stretches, all in site units
-  obstacles  fixed objects, then the cells of the classes already legalized
-  per class  (1) vertical balancing: the chip is cut into columns; in each column the bands' capacities form one
-                 line and the cells, ordered by y, are spread on it by isotonic regression (PAVA): no band of the
-                 column overfull, least vertical movement;
-             (2) each cell goes to the segment of its band nearest its x; overfull segments spill their farthest
-                 cells to nearby segments (candidates over bands x columns, evaluated in parallel);
-             (3) inside each segment, isotonic regression of x in GP order (the Abacus objective), rounded to sites.
-Every step is a batched tensor operation; no loop over cells or rows. Not optimal in displacement (no cell
-reordering, no detailed placement). Movable macros are not handled.
+  global mode       every movable cell is placed again from its current (e.g. global placement) position, onto bands:
+                    for height k, a band is k consecutive base rows starting at a multiple of k (keeps even-height cells
+                    on one rail parity); its free segments are the intersection of its rows' free stretches, in sites.
+                    Obstacles: fixed objects, then the cells of the classes already legalized. Per class, method:
+      'abacus'      (default) Abacus (Spindler et al., ISPD 2008; csrc/abacus.cpp on the host): cells in x order, each
+                    to the band and segment where its own displacement is least, segments packed by cluster collapse
+      'columns'     batched on the device: (1) the chip is cut into columns; in each column the bands' capacities form
+                    one line and the cells, ordered by y, are spread on it by isotonic regression (PAVA); (2) each cell
+                    goes to the segment of its band nearest its x, overfull segments spill their farthest cells to
+                    nearby segments; (3) isotonic regression of x in each segment (the Abacus objective), to sites
+                    then fill and improve passes, then the PDN-aware row DP and repair (signal pins off the PDN stripes
+                    as OpenROAD dpl requires, and reachable past them: Evaluator.pin_access)
+  incremental mode  as OpenROAD's dpl -incremental: legal cells stay; the others go to the nearest free spot their
+                    rails allow, then move nearer to where they were while a free spot is closer
+Movable macros are not handled.
 """
 import time
 
@@ -797,7 +801,7 @@ def _pdn_repair(d, space, mv, cur_x, cur_r, k_mv, wg, allowed_rows, rorient, ys,
         moved = list(new)
         return moved, [new[m] for m in moved]
 
-    shifted = farther = mirrored = 0; failed = []
+    shifted = farther = mirrored = 0
     new_orient = d.orient.clone()
     m_sym = (d.raw['m_sym'][d.raw['c_master'].clip(0)] if 'm_sym' in d.raw else np.zeros(len(d.pos), np.uint8))
     todo = torch.nonzero(conf).flatten().tolist()
@@ -832,8 +836,8 @@ def _pdn_repair(d, space, mv, cur_x, cur_r, k_mv, wg, allowed_rows, rorient, ys,
                     orient_np[c] = o0; new_orient[c] = o0; mirrored += 1
                 done = True; shifted += 1
             if not done:                                         # 2. a free spot elsewhere
-                found = _free_clear_spot(d, j, mvl, cx_, cr_, kk, ww, rows, allowed_rows, rorient, ys, gx0, sw, R, S, pos,
-                                         pins_of, rel, layer, orient, index, max_window * (ms // max_shift),
+                found = _free_clear_spot(d, j, mvl, cx_, cr_, kk, ww, rows, allowed_rows, rorient, ys, gx0, sw, R,
+                                         pins_of, orient, index, max_window * (ms // max_shift),
                                          orients=[int(orient_np[c])] + ([om] if om is not None else []))
                 if found is not None:                     # occupancy check, with the cell in its new rows
                     r, x, o_new = found
@@ -871,8 +875,8 @@ def _pdn_repair(d, space, mv, cur_x, cur_r, k_mv, wg, allowed_rows, rorient, ys,
             'left': left}
 
 
-def _free_clear_spot(d, j, mvl, cx_, cr_, kk, ww, rows, allowed_rows, rorient, ys, gx0, sw, R, S, pos, pins_of, rel,
-                     layer, orient, index, max_window, orients=None):
+def _free_clear_spot(d, j, mvl, cx_, cr_, kk, ww, rows, allowed_rows, rorient, ys, gx0, sw, R, pins_of, orient, index,
+                     max_window, orients=None):
     """(row, start site, orientation) of the nearest free spot for cell j in rows of its orientation that its rails
     allow, where its pins are clear of the blockages in one of `orients` (default: its own; tried in order); None if
     none within max_window sites."""

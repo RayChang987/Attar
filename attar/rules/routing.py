@@ -3,7 +3,8 @@
 attach(ir_dir, lefs) distills what OpenROAD's GlobalRouter blocks capacity with into routing.safetensors:
   rm_master, rm_layer, rm_rect   every master's pin and OBS rectangles on the routing layers (dbu, master frame, N),
                                  in LEF order (= odb's)
-  rm_obs, rm_pin                 OBS or pin shape; the pin's index into m_pin_* (-1: OBS), for grt's pin model
+  rm_obs, rm_pin                 OBS or pin shape; the pin's index into m_pin_* (-1: OBS, or a pin the names do not
+                                 list), for grt's pin model
   sn_layer, sn_rect              the special nets' wires and vias on the routing layers (dbu, absolute; from the
                                  design's DEF frame, vias from its VIAS section and the LEF)
 and records the routing layer range and the layer adjustment (manifest 'routing': ORFS's MIN / MAX_ROUTING_LAYER and
@@ -278,7 +279,8 @@ def attach(ir_dir, lef_paths, layers=None, adjustment=None, layer_adjustments=No
     r.setdefault('source', 'default')
     m['routing'] = r
     m.setdefault('facts', {})['routing'] = 'lef+def'
-    json.dump(m, open(mf, 'w'), indent=1)
+    with open(mf, 'w') as f:
+        json.dump(m, f, indent=1)
     return {'master_shapes': len(rm_master), 'special_net_rects': len(sn_a), 'routing': r}
 
 

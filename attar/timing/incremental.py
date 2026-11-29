@@ -7,7 +7,8 @@ run's. Timer.run uses it after a full run (Timer.incremental) and after a netlis
 stages stays on the device (a stage's arcs are gathered there). A small cone is swept on the CPU instead (attar.timing.cpu_inc:
 a worklist in level order with the C++ twin of the kernels, the same bits), a larger one on the GPU.
 
-Not covered (a full run instead): the CPU path, global-routing parasitics, latch time borrowing, pin clock latencies,
+Not covered (a full run instead): the CPU timer (it re-times fully; attar.timing.cpu_inc only sweeps cones the GPU
+timer hands it), global-routing parasitics, latch time borrowing, pin clock latencies,
 a resize (the arcs' tables change), a change on a propagated clock network (its cone is the design), and a cone over
 MAX_SHARE of the arcs (a full run is then faster). Timer.run also keeps the average time of both kinds of run and
 re-times incrementally only while that is the faster one."""
@@ -25,7 +26,7 @@ class Incremental:
     def __init__(self, T):
         self.T = T
         self.last = {}
-        why = [w for w, bad in (('no fused GPU kernels', T.triton is None or not T.fused),
+        why = [w for w, bad in (('no fused GPU kernels', T.triton is None),
                                 ('global-routing parasitics', T.parasitics != 'placement'),
                                 ('latch time borrowing', bool(T._lq_n or T._lq_at)),
                                 ('pin clock latencies', bool(T._lat_at)),

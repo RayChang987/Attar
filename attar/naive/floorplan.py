@@ -9,11 +9,11 @@ place_io      The die boundary minus the corners becomes one line (bottom, right
               pins onto slots `pitch` apart with the least movement; slots map back to (x, y).
 place_macros  Mixed-size global placement (macros move with the cells, attar.naive.gp), then macro legalization on
               the macro grid (Design.macro_grid: positions that put the macro pins on their routing tracks), with a
-              halo between macros and to the core edge. Legalizers: 'sweep' (sweep line from the center out, keeps
-              the GP order), 'push' (all pairs at once, pushed apart in parallel), 'auto' (both, the better one).
-              Macros still too close go, largest first, to the nearest free spot of an occupancy grid (2D prefix
-              sums give every free position at once). Then frozen. legalizer='lp': constraint graphs + LP
-              (attar/naive/macro_lp.py).
+              halo between macros and to the core edge. Legalizers: 'lp' (the default, 'auto' is 'lp': constraint
+              graphs + LP, attar/naive/macro_lp.py), 'sweep' (sweep line from the center out, keeps the GP order),
+              'push' (all pairs at once, pushed apart in parallel). Macros still too close go, largest first, to the
+              nearest free spot of an occupancy grid (2D prefix sums give every free position at once). Then
+              frozen.
 bstar         (place_macros(packing=True)) B*-tree packing + annealing, block-level designs: attar/naive/bstar.py.
 All write their answer into the Design (floorplan.die / rows / floorplan.io / floorplan.macros become facts).
 attar/naive/flow.py runs them in order (floorplan) and places the cells (place).
@@ -378,13 +378,12 @@ def place_macros(d, halo=None, target_density=0.9, legalizer='auto', packing=Fal
     p, how, it, moved, failed = tried[best]
     if len(tried) > 1:
         how = '%s (auto: %s)' % (how, ', '.join('%s %d close pairs, HPWL %.4g' % ((k,) + score(v[0], h)) for k, v in tried.items()))
-    it2 = 0
     pos = d.pos.clone(); pos[mac] = p
     d._pos = pos
     outside = int(((p < core[:2] - 1e-3) | (p + size > core[2:] + 1e-3)).any(1).sum())
     d.fix_macros('naive:place_macros' + (' (%d stick out of the core)' % outside if outside else ''))
     ov = _overlapping(p, size)
-    res = {'macros': len(mac), 'legalizer': how, 'halo': res_halo, 'gp_iterations': gp['iterations'], 'legalize_iterations': it + it2,
+    res = {'macros': len(mac), 'legalizer': how, 'halo': res_halo, 'gp_iterations': gp['iterations'], 'legalize_iterations': it,
            'displacement': float((p - mixed_pos).abs().sum(1).mean()),
            'grid': d.macro_grid_source, 'grid_placed': moved, 'no_spot': len(failed), 'overlapping_pairs': int(ov.sum()) // 2,
            'outside_core': outside, 'fits_outline': outside == 0, 'seconds': time.time() - t0}

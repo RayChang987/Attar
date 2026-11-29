@@ -4,8 +4,8 @@
   density     cell area spread exactly over bins (attar.kernels.Grid.accumulate); cells smaller than sqrt(2) bins
               are expanded to that size with proportionally lower density, as in ePlace
   field       Poisson equation solved with the DCT, written as matrix products with cos/sin bases (cuBLAS)
-  gradient    WA by autograd; density gradient = -(charge density) x integral of the field over the cell
-              (attar.kernels.Grid.integrate), exact for the piecewise-constant field
+  gradient    WA wirelength: analytic (attar.metrics.wa_value_grad); density gradient = -(charge density) x integral
+              of the field over the cell (attar.kernels.Grid.integrate_c), exact for the piecewise-constant field
   optimizer   Nesterov with Lipschitz step estimation and backtracking; per-cell preconditioner
   schedule    lambda grows by mu each iteration (DREAMPlace rule), WA gamma follows the overflow, stop at overflow
               below `stop_overflow`
@@ -178,11 +178,19 @@ def global_place(d, target_density=0.9, stop_overflow=0.07, max_iters=2000, bins
       add in any order, and timing feedback can amplify the difference into a different placement); slower
       (kernels.deterministic_algorithms). On the CPU every run with the same number of threads (torch.set_num_threads)
       is the same already; another thread count sums in another order."""
+    args = dict(target_density=target_density, stop_overflow=stop_overflow, max_iters=max_iters, bins=bins, seed=seed,
+                verbose=verbose, log_every=log_every, snapshot=snapshot, graphs=graphs, movable=movable,
+                macro_halo=macro_halo, routability=routability, route_args=route_args, extra=extra, callback=callback,
+                callback_every=callback_every, precond=precond)
     if deterministic and torch.device(d.device).type == 'cuda':
-        args = {k: v for k, v in locals().items() if k != 'deterministic'}
         from ..kernels import deterministic_algorithms
         with deterministic_algorithms():
-            return global_place(**args)
+            return _global_place(d, **args)
+    return _global_place(d, **args)
+
+
+def _global_place(d, target_density, stop_overflow, max_iters, bins, seed, verbose, log_every, snapshot, graphs, movable,
+                  macro_halo, routability, route_args, extra, callback, callback_every, precond):
     from ..evaluator import Evaluator
     if precond not in ('net_weight', 'pins'):
         raise ValueError("precond: 'net_weight' or 'pins', not %r" % (precond,))
@@ -410,9 +418,9 @@ def global_place(d, target_density=0.9, stop_overflow=0.07, max_iters=2000, bins
     # Nesterov (ePlace Algorithm 2) with Lipschitz step estimation and backtracking
     u = x.clone()
     v = x.clone()
-    f_v, g_v = [t.clone() for t in og(v)]
+    g_v = og(v)[1].clone()
     v1 = torch.maximum(torch.minimum(v - 0.01 * min(g.bw, g.bh) * g_v / g_v.norm().clamp(min=1e-30) * math.sqrt(len(v)), hi), lo)
-    _, g_v1 = [t.clone() for t in og(v1)]
+    g_v1 = og(v1)[1].clone()
     alpha = ((v - v1).norm() / (g_v - g_v1).norm().clamp(min=1e-30)).item()
     a_k = 1.0
     hist = {'iter': [], 'hpwl': [], 'overflow': [], 'lambda': [], 'gamma': []}
@@ -427,7 +435,7 @@ def global_place(d, target_density=0.9, stop_overflow=0.07, max_iters=2000, bins
         for _tries in range(10):                               # backtracking on the Lipschitz estimate
             u1 = torch.maximum(torch.minimum(v - alpha * g_v, hi), lo)
             v_new = torch.maximum(torch.minimum(u1 + beta * (u1 - u), hi), lo)
-            f_new, g_new = [t.clone() for t in og(v_new)]
+            g_new = og(v_new)[1].clone()
             alpha_new = ((v_new - v).norm() / (g_new - g_v).norm().clamp(min=1e-30)).item()
             if alpha_new > 0.95 * alpha:
                 break
@@ -438,7 +446,7 @@ def global_place(d, target_density=0.9, stop_overflow=0.07, max_iters=2000, bins
             alpha = alpha0
             u1 = torch.maximum(torch.minimum(v - alpha * g_v, hi), lo)
             v_new = torch.maximum(torch.minimum(u1 + beta * (u1 - u), hi), lo)
-            f_new, g_new = [t.clone() for t in og(v_new)]
+            g_new = og(v_new)[1].clone()
             alpha_new = ((v_new - v).norm() / (g_new - g_v).norm().clamp(min=1e-30)).item()
         u, v, g_v, alpha, a_k = u1, v_new, g_new, alpha_new, a_k1
 
@@ -456,11 +464,13 @@ def global_place(d, target_density=0.9, stop_overflow=0.07, max_iters=2000, bins
         if routability and ra['active'] and ov < ra['node_area_adjust_overflow'] and ra['done'] < ra['max_num_area_adjust']:
             if inflate(u):                                   # cells grew: restart the momentum from u
                 u, v = u.clone(), u.clone()
-                f_v, g_v = [t.clone() for t in og(v)]
+                g_v = og(v)[1].clone()
                 a_k = 1.0
                 best = None
                 prev_hpwl = None
                 continue
+        if best is None or ov < best[0]:
+            best = (ov, hp, it, u.clone())
         if callback is not None and it % max(1, int(callback_every)) == 0:
             args = (it, full_pos(u[:n_mov]).detach())
             if cb_info:
@@ -469,11 +479,7 @@ def global_place(d, target_density=0.9, stop_overflow=0.07, max_iters=2000, bins
             refresh_weights()
             if stop:
                 hist['stopped_by_callback'] = it
-                if best is None or ov < best[0]:
-                    best = (ov, hp, it, u.clone())
                 break
-        if best is None or ov < best[0]:
-            best = (ov, hp, it, u.clone())
         if ov < stop_overflow and it > 20:
             break
         if _diverged(hist, best):                          # roll back to the best solution (DREAMPlace)

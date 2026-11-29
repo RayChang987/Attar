@@ -1,5 +1,5 @@
 // OpenROAD's estimate-parasitics Steiner tree (stt::SteinerTreeBuilder, alpha 0.3 -> pdr::primDijkstra) for nets of
-// any size, and the RC moments of the tree of pi segments OpenSTA reduces it with (attar.sta.tree_elmore), on the CPU.
+// any size, and the RC moments of the tree of pi segments OpenSTA reduces it with (attar.timing.sta.tree_elmore), on the CPU.
 //
 // Exact port of OpenROAD src/stt/src/pdr/src/neighbors.cpp and pd.cpp, including what decides ties:
 //   - getNearestNeighbors: the column sweep with a row max-tree;
@@ -9,8 +9,9 @@
 //     new node's list, NodeIt newest first) and boost::heap::d_ary_heap<arity 2, mutable> sift rules, so candidates
 //     with equal (gain, x, y) pop in OpenROAD's order;
 //   - splitDegree4Nodes adds zero-length edges: electrically nothing, skipped.
-// Pins are sorted by (x, y) first (EstimateParasitics::makeSteinerTree; equal locations keep their input order).
-// Built by attar/steiner_big.py with g++ -O3 -fopenmp -shared; a C ABI for ctypes.
+// Pins are sorted by (x, y) first (EstimateParasitics::makeSteinerTree; equal locations keep their input order),
+// except in attar_pd_edges with sort = 0 (global routing passes its pins unsorted).
+// Built by attar/timing/steiner_big.py with g++ -O3 -fopenmp -shared; a C ABI for ctypes.
 #include <algorithm>
 #include <array>
 #include <cmath>

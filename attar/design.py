@@ -1,4 +1,4 @@
-"""Design: a distilled design on the GPU, as a state (spec 5.1).
+"""Design: a distilled design on a device (CPU or GPU), as a state.
 
 Problem facts (netlist, geometry, floorplan, rows, ...) come from the IR and may be missing; the solution state
 (positions, orientations) is changed by algorithms and can be saved as named snapshots. What a Design can do follows
@@ -6,9 +6,9 @@ from the facts it has: capabilities(), missing(capability), require(capability).
 Coordinates in microns (float32); `scale` = 1 / dbu.
 
 The Design holds the state and answers questions about it; the larger jobs live in their own modules and are reached
-through its methods: status.py (status, summary), export.py (DEF write-back), sizing.py (resize), netlist.py
-(edit: buffers, clones, nets), sta.py
-(timing), routing.py (GROV), viz.py (plot), naive (engines)."""
+through its methods: status.py (status, summary), io/export.py (DEF write-back), timing/ (sta.py timing, sizing.py
+resize, drv.py, power.py), netlist.py (edit: buffers, clones, nets), rules/routing.py (GROV), route/ (global
+routing), viz.py (plot), naive/ (engines)."""
 import copy
 import difflib
 import gzip
@@ -22,7 +22,7 @@ from .io import export as _export, st
 from . import metrics as M, paths
 from .gpu import explain_oom
 from .timing import sizing as _sizing
-from .io.distill import ASIDE, FIXED, MACRO, PLACED, TERMINAL, PHYSICAL  # noqa: F401
+from .io.distill import ASIDE, FIXED, MACRO, N_CLOCK, PLACED, TERMINAL, PHYSICAL  # noqa: F401
 from .facts import BLOCKED, CAPABILITIES, FACTS, MissingFacts, infer_facts, upgrade_facts
 from .kernels import overlapping_pairs
 
@@ -587,7 +587,7 @@ class Design:
         w = (hi - lo).sum(1)
         if weighted:
             w = w * self.n_weight
-        mask = self.n_mask & ((self.n_flags & 1) == 0) if exclude_clock else self.n_mask
+        mask = self.n_mask & ((self.n_flags & N_CLOCK) == 0) if exclude_clock else self.n_mask
         w = torch.where(mask, w, torch.zeros_like(w))
         return w if per_net else w.sum()
 

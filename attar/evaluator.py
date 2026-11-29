@@ -1,13 +1,14 @@
-"""Evaluator: measures a Design (spec 5.1 facts, spec 7 proxies).
+"""Evaluator: measures a Design.
 
 The Evaluator is the second main object next to Design. Each metric declares the facts it needs; what can be measured
 follows from what the design has, as for capabilities. Implemented:
   hpwl, star_wirelength, steiner_wirelength (RSMT estimate, see attar/metrics.py), rudy (congestion map),
   density_overflow (ePlace overflow), legality (rows, sites, overlaps; multi-row aware), timing (attar.timing.sta: WNS,
-  TNS, hold, on placement parasitics), gr_overflow (GROV: RUDY demand against OpenROAD's gcell capacities),
+  TNS, hold, on placement parasitics; Design.timing(routes=) times global routes), gr_overflow (GROV: RUDY demand
+  against OpenROAD's gcell capacities),
   displacement (between two placements, as OpenROAD dpl reports it), pin_access (signal pins the router cannot reach
   past the PDN: attar.rules.pin_access).
-Listed for later: global-route wirelength (gr_wirelength), thermal.
+Not metrics here: global-route wirelength (Design.global_route returns it), thermal (not implemented).
 
 Speed: one HPWL call is ~0.15 ms up to ~1M pins (launch-bound). Exact speed-ups:
   fast=True     CUDA graph for hpwl (0.22 -> 0.05 ms on 43k pins)

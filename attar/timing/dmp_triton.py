@@ -1,6 +1,6 @@
-"""attar.timing.dmp as two Triton kernels: one thread lane per arc (gate) or per load (wire), every iteration in registers, one
-launch per batch. The math is attar.timing.dmp's, which follows OpenSTA's DmpCeff.cc line by line; attar.timing.dmp stays the
-reference (CPU, tests). The delay model runs in float64 by default (OpenSTA's precision), arrivals in float32. The kernels
+"""attar.timing.dmp as the GPU timer's fused per-level kernels (stage: stage_gate_kernel, then stage_load_kernel): one
+thread lane per arc (gate) or per load (wire), every iteration in registers. The math is attar.timing.dmp's, which
+follows OpenSTA's DmpCeff.cc line by line; attar.timing.dmp stays the PyTorch reference (tests). The delay model runs in float64 by default (OpenSTA's precision), arrivals in float32. The kernels
 are compiled without FMA contraction (as OpenSTA on x86): the C++ of attar/timing/csrc/dmp_core.h, line for line the same
 math, then gives the same bits on the CPU (the CPU timer, the incremental re-timing).
 """
@@ -370,37 +370,6 @@ def _gate_dev(ix1, ix2, val, nn, lib, orf, slew, ctot, c1, rpi, vth, vl, vh, der
     return delay, dslew, ok, k0, k1, k2, k3, k4, p1, p2, t0, dt, vo, ub
 
 
-@triton.jit(do_not_specialize=['N', 'K'])
-def dmp_gate_kernel(ix1, ix2, val, nn, lib_p, orf_p, slew_p, ctot_p, cfar_p, rpi_p, thr_p,
-                    delay_o, dslew_o, state_o, N,
-                    K, NIT: tl.constexpr, RIT: tl.constexpr, BLOCK: tl.constexpr):
-    """attar.timing.dmp.gate for N arcs. thr: (N, 4) output threshold, slew lower, slew upper, slew derate."""
-    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    mask = i < N
-    lib = tl.load(lib_p + i, mask=mask, other=0)
-    orf = tl.load(orf_p + i, mask=mask, other=0)
-    slew = tl.load(slew_p + i, mask=mask, other=0.0)
-    ctot = tl.load(ctot_p + i, mask=mask, other=1.0)
-    c1 = tl.load(cfar_p + i, mask=mask, other=0.0)
-    rpi = tl.load(rpi_p + i, mask=mask, other=0.0)
-    vth = tl.load(thr_p + i * 4, mask=mask, other=0.5)
-    vl = tl.load(thr_p + i * 4 + 1, mask=mask, other=0.2)
-    vh = tl.load(thr_p + i * 4 + 2, mask=mask, other=0.8)
-    der = tl.load(thr_p + i * 4 + 3, mask=mask, other=1.0)
-    delay, dslew, wave_ok, k0, k1, k2, k3, k4, p1, p2, t0, dt, vo_d, ub = _gate_dev(
-        ix1, ix2, val, nn, lib, orf, slew, ctot, c1, rpi, vth, vl, vh, der, mask, K, NIT, RIT)
-    tl.store(delay_o + i, delay, mask=mask)
-    tl.store(dslew_o + i, dslew, mask=mask)
-    so = state_o + i * 17
-    tl.store(so + 0, wave_ok.to(tl.float32), mask=mask)
-    tl.store(so + 1, k0, mask=mask); tl.store(so + 2, k1, mask=mask); tl.store(so + 3, k2, mask=mask)
-    tl.store(so + 4, k3, mask=mask); tl.store(so + 5, k4, mask=mask); tl.store(so + 6, p1, mask=mask)
-    tl.store(so + 7, p2, mask=mask); tl.store(so + 8, t0, mask=mask); tl.store(so + 9, dt, mask=mask)
-    tl.store(so + 10, vo_d, mask=mask); tl.store(so + 11, ub, mask=mask); tl.store(so + 12, dslew, mask=mask)
-    tl.store(so + 13, vth, mask=mask); tl.store(so + 14, vl, mask=mask); tl.store(so + 15, vh, mask=mask)
-    tl.store(so + 16, der, mask=mask)
-
-
 @triton.jit
 def _load_dev(valid, k0, k1, k2, k3, k4, p1, p2, t0, dt, vo_d, ub, ds, vth, vl, vh, der, elm, rise,
               lvth, lvl, lvh, lder, RIT: tl.constexpr, MODE: tl.constexpr = 1):
@@ -450,31 +419,6 @@ def _load_core(valid, k0, k1, k2, k3, k4, p1, p2, t0, dt, vo_d, ub, ds, vth, vl,
     w = w + tl.where(rise, delta, -delta)
     s = s * (((lvh - lvl) / lder) / (dd / der))
     return w, s, ~small & fail
-
-
-@triton.jit(do_not_specialize=['N'])
-def dmp_load_kernel(state_p, elm_p, rise_p, lthr_p, wire_o, slew_o, N, RIT: tl.constexpr, BLOCK: tl.constexpr):
-    """attar.timing.dmp.load + threshold_adjust for N loads (state: (N, 17) rows of their arcs)."""
-    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    mask = i < N
-    so = state_p + i * 17
-    valid = tl.load(so + 0, mask=mask, other=0.0) > 0.5
-    k0 = tl.load(so + 1, mask=mask, other=1.0); k1 = tl.load(so + 2, mask=mask, other=0.0)
-    k2 = tl.load(so + 3, mask=mask, other=0.0); k3 = tl.load(so + 4, mask=mask, other=0.0)
-    k4 = tl.load(so + 5, mask=mask, other=0.0); p1 = tl.load(so + 6, mask=mask, other=1.0)
-    p2 = tl.load(so + 7, mask=mask, other=1.0); t0 = tl.load(so + 8, mask=mask, other=0.0)
-    dt = tl.load(so + 9, mask=mask, other=1.0); vo_d = tl.load(so + 10, mask=mask, other=0.0)
-    ub = tl.load(so + 11, mask=mask, other=1.0); ds = tl.load(so + 12, mask=mask, other=0.0)
-    vth = tl.load(so + 13, mask=mask, other=0.5); vl = tl.load(so + 14, mask=mask, other=0.2)
-    vh = tl.load(so + 15, mask=mask, other=0.8); der = tl.load(so + 16, mask=mask, other=1.0)
-    elm = tl.load(elm_p + i, mask=mask, other=0.0)
-    rise = tl.load(rise_p + i, mask=mask, other=0) != 0
-    lvth = tl.load(lthr_p + i * 4, mask=mask, other=0.5); lvl = tl.load(lthr_p + i * 4 + 1, mask=mask, other=0.2)
-    lvh = tl.load(lthr_p + i * 4 + 2, mask=mask, other=0.8); lder = tl.load(lthr_p + i * 4 + 3, mask=mask, other=1.0)
-    w, s = _load_dev(valid, k0, k1, k2, k3, k4, p1, p2, t0, dt, vo_d, ub, ds, vth, vl, vh, der, elm, rise,
-                     lvth, lvl, lvh, lder, RIT)
-    tl.store(wire_o + i, w, mask=mask)
-    tl.store(slew_o + i, s, mask=mask)
 
 
 @triton.jit(do_not_specialize=['N', 'NT', 'K'])
@@ -580,32 +524,6 @@ BLOCK = 128
 # the delay model's precision (attar.timing.sta.Timer precision=): 'double' (OpenSTA's), 'retry' (float32, the lanes whose
 # waveform fails recomputed in float64), 'single'
 MODES = {'single': 0, 'retry': 1, 'double': 2}
-
-
-def gate(ix1, ix2, val, tn, lib, orf, slew, ctot, c_far, rpi, thr):
-    """Same as attar.timing.sta.arc_eval: (delay, driver slew, state (N, 17))."""
-    N = len(lib)
-    dev = slew.device
-    delay = torch.empty(N, device=dev); dslew = torch.empty(N, device=dev); state = torch.empty(N, NSTATE, device=dev)
-    if N:
-        K = ix1.shape[-1]
-        dmp_gate_kernel[(triton.cdiv(N, BLOCK),)](
-            ix1, ix2, val, tn.to(torch.int32) if tn.dtype != torch.int32 else tn, lib.to(torch.int32), orf.to(torch.int32),
-            slew.contiguous(), ctot.contiguous(), c_far.contiguous(), rpi.contiguous(), thr.contiguous(),
-            delay, dslew, state, N, K=K, NIT=NEWTON_MAX_ITER, RIT=ROOT_N, BLOCK=BLOCK, enable_fp_fusion=False)
-    return delay, dslew, state
-
-
-def load(state, elmore, rise, lthr):
-    """Same as attar.timing.sta.load_eval: (wire delay, load slew)."""
-    N = len(elmore)
-    dev = elmore.device
-    w = torch.empty(N, device=dev); s = torch.empty(N, device=dev)
-    if N:
-        dmp_load_kernel[(triton.cdiv(N, BLOCK),)](state.contiguous(), elmore.contiguous(), rise.to(torch.int32),
-                                                  lthr.contiguous(), w, s, N, RIT=ROOT_N, BLOCK=BLOCK,
-                                                  enable_fp_fusion=False)
-    return w, s
 
 
 def stage(tables, lev, sthr, pi, elm, nto, amax, amin, smax, smin, precision='double', lmin=0):
