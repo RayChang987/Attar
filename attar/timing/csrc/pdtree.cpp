@@ -3,7 +3,8 @@
 //
 // Exact port of OpenROAD src/stt/src/pdr/src/neighbors.cpp and pd.cpp, including what decides ties:
 //   - getNearestNeighbors: the column sweep with a row max-tree;
-//   - buildSpanningTree: heap key (weight, parent id, node id), a node's entry replaced when a new weight is <=;
+//   - buildSpanningTree: boost's mutable d_ary_heap on (weight, parent id, node id), a queued node's entry changed in
+//     place when a new weight is <= and sifted up only (boost increase());
 //   - steinerize: lemon::ListGraph incidence order (new arcs first, changeU / changeV move an arc to the front of the
 //     new node's list, NodeIt newest first) and boost::heap::d_ary_heap<arity 2, mutable> sift rules, so candidates
 //     with equal (gain, x, y) pop in OpenROAD's order;
@@ -11,11 +12,11 @@
 // Pins are sorted by (x, y) first (EstimateParasitics::makeSteinerTree; equal locations keep their input order).
 // Built by attar/steiner_big.py with g++ -O3 -fopenmp -shared; a C ABI for ctypes.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <numeric>
-#include <set>
 #include <tuple>
 #include <vector>
 
@@ -200,14 +201,14 @@ Cand best_steiner_for_node(const Graph& g, int node, const vector<int>& PX, cons
   return best;
 }
 
-// boost::heap::d_ary_heap<Cand, arity<2>, mutable_<true>, compare<CmpCandidate>>: a max-heap on (gain, x, y)
-struct CandHeap {
-  vector<Cand> ent;       // entries by handle
+// boost::heap::d_ary_heap<T, arity<2>, mutable_<true>, compare<Less>> (boost/heap/d_ary_heap.hpp): a max-heap under
+// Less with boost's sift rules (siftup on strictly less, siftdown on not less, the first largest child), so entries
+// that compare equal, and keys changed in place, come out in OpenROAD's order.
+template <class T, class Less>
+struct MutHeap {
+  vector<T> ent;          // entries by handle
   vector<int> q, pos;     // heap of handles; handle -> heap index
-  static bool less(const Cand& a, const Cand& b) {
-    return std::make_tuple(a.gain, a.sx, a.sy) < std::make_tuple(b.gain, b.sx, b.sy);
-  }
-  bool lt(int i, int j) const { return less(ent[q[i]], ent[q[j]]); }
+  bool lt(int i, int j) const { return Less()(ent[q[i]], ent[q[j]]); }
   void swp(int i, int j) { std::swap(q[i], q[j]); pos[q[i]] = i; pos[q[j]] = j; }
   void siftup(int i) {
     while (i != 0) {
@@ -223,13 +224,13 @@ struct CandHeap {
       if (!lt(c, i)) { swp(c, i); i = c; } else return;
     }
   }
-  int push(const Cand& c) {
+  int push(const T& c) {
     int h = ent.size();
     ent.push_back(c); pos.push_back(q.size()); q.push_back(h);
     siftup(q.size() - 1);
     return h;
   }
-  const Cand& top() const { return ent[q[0]]; }
+  const T& top() const { return ent[q[0]]; }
   void pop() {
     swp(0, q.size() - 1);
     pos[q.back()] = -1; q.pop_back();
@@ -241,7 +242,27 @@ struct CandHeap {
     if (i == 0) { siftdown(0); return; }
     if (lt((i - 1) / 2, i)) siftup(i); else siftdown(i);
   }
+  void increase(int h) { siftup(pos[h]); }   // boost: siftup only, whatever the change
   bool empty() const { return q.empty(); }
+};
+
+// steinerize's CmpCandidate: (gain, x, y)
+struct CandLess {
+  bool operator()(const Cand& a, const Cand& b) const {
+    return std::make_tuple(a.gain, a.sx, a.sy) < std::make_tuple(b.gain, b.sx, b.sy);
+  }
+};
+using CandHeap = MutHeap<Cand, CandLess>;
+
+// buildSpanningTree's SearchEdge and CmpEdge: a min-heap on (weight, parent id, node id), INVALID parent = -1
+struct SearchEdge {
+  float weight;
+  int path_length, parent, node;
+};
+struct EdgeLess {
+  bool operator()(const SearchEdge& a, const SearchEdge& b) const {
+    return std::tie(a.weight, a.parent, a.node) > std::tie(b.weight, b.parent, b.node);
+  }
 };
 
 // The tree: graph and node points after buildSpanningTree and steinerize. Pins are nodes 0..n-1.
@@ -251,33 +272,32 @@ void pd_tree(const vector<int>& X, const vector<int>& Y, int driver, float alpha
   PX = X; PY = Y;
   for (int i = 0; i < n; ++i) g.addNode();
   const auto nn = nearest_neighbors(X, Y);
-  // buildSpanningTree: the heap's order is its key (weight, parent, node): unique, so a set reproduces it
-  vector<char> visited(n, 0), inheap(n, 0);
-  vector<float> w(n, 0.f);
-  vector<int> pl(n, 0), par(n, -1);
-  std::set<std::tuple<float, int, int>> heap;
-  heap.insert({0.f, -1, driver}); inheap[driver] = 1;
+  // buildSpanningTree. A queued node's key changes in place (weight <= its old one, a new parent) and only sifts up,
+  // as boost's increase(): with an equal weight and a larger parent id the heap is no longer ordered by its key, and
+  // what pops next is the heap's, not the smallest key's (a sorted set differs on ~3% of grt's nets).
+  vector<char> visited(n, 0);
+  vector<int> sh(n, -1);
+  MutHeap<SearchEdge, EdgeLess> heap;
+  sh[driver] = heap.push({0.f, 0, -1, driver});
   int num_visited = 0;
   while (!heap.empty()) {
-    auto [ew, eparent, enode] = *heap.begin();
-    heap.erase(heap.begin());
-    visited[enode] = 1;
+    const SearchEdge e = heap.top();
+    heap.pop();
+    visited[e.node] = 1;
     ++num_visited;
-    if (eparent != -1) g.addEdge(eparent, enode);
+    if (e.parent != -1) g.addEdge(e.parent, e.node);
     if (num_visited == n) break;
-    const int epl = pl[enode];
-    for (int nb : nn[enode]) {
+    for (int nb : nn[e.node]) {
       if (visited[nb]) continue;
-      const int len = std::abs(X[nb] - X[enode]) + std::abs(Y[nb] - Y[enode]);
-      const int npl = len + epl;
-      const float nw = len + alpha * epl;
-      if (!inheap[nb]) {
-        inheap[nb] = 1; w[nb] = nw; pl[nb] = npl; par[nb] = enode;
-        heap.insert({nw, enode, nb});
-      } else if (nw <= w[nb]) {
-        heap.erase({w[nb], par[nb], nb});
-        w[nb] = nw; pl[nb] = npl; par[nb] = enode;
-        heap.insert({nw, enode, nb});
+      const int len = std::abs(X[nb] - X[e.node]) + std::abs(Y[nb] - Y[e.node]);
+      const int npl = len + e.path_length;
+      const float nw = len + alpha * e.path_length;
+      if (sh[nb] < 0) {
+        sh[nb] = heap.push({nw, npl, e.node, nb});
+      } else if (nw <= heap.ent[sh[nb]].weight) {
+        SearchEdge& h = heap.ent[sh[nb]];
+        h.weight = nw; h.path_length = npl; h.parent = e.node;
+        heap.increase(sh[nb]);
       }
     }
   }
@@ -401,20 +421,26 @@ int attar_pd_rc(int n_nets, const int64_t* ptr, const int64_t* drv, const int32_
 
 // Per net (CSR ptr over points): the Prim-Dijkstra tree's edges (steinerized, alpha) between the points and its
 // Steiner points, as (x0, y0, x1, y1), from the root outward: the net's point drv[k] (attar_pd_rc's driver: the same
-// tree), or its first point when drv is null. Pass 1 (out == nullptr): counts per net into cnt; pass 2: writes the
-// edges at the offsets the caller made from cnt. Zero-length edges are dropped.
+// tree), or its first point when drv is null. sort: the points sorted by (x, y) first as estimate-parasitics does
+// (attar_pd_rc's order); 0 keeps the given order, as global routing (FastRoute -> SteinerTreeBuilder) passes its pins.
+// Pass 1 (out == nullptr): counts per net into cnt; pass 2: writes the edges at the offsets the caller made from cnt.
+// Zero-length edges are dropped.
+// check (pass 1, nullable): per net 1 where stt::SteinerTreeBuilder::checkTree rejects the tree (two non-adjacent edges
+// whose boxes intersect without sharing a corner; trees over more than 100 points pass), on which OpenROAD's
+// makeSteinerTree falls back to FLUTE.
 int attar_pd_edges(int n_nets, const int64_t* ptr, const int32_t* x, const int32_t* y, float alpha, int64_t* cnt,
-                   const int64_t* off, int32_t* out, int threads, const int64_t* drv) {
+                   const int64_t* off, int32_t* out, int threads, const int64_t* drv, int sort, int8_t* check) {
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
   for (int k = 0; k < n_nets; ++k) {
     const int64_t b = ptr[k];
     const int n = (int)(ptr[k + 1] - b);
-    if (n < 2) { if (!out) cnt[k] = 0; continue; }
+    if (n < 2) { if (!out) cnt[k] = 0; if (check) check[k] = 0; continue; }
     vector<int> ord(n);
     std::iota(ord.begin(), ord.end(), 0);
-    std::stable_sort(ord.begin(), ord.end(), [&](int i, int j) {
-      return std::make_pair(x[b + i], y[b + i]) < std::make_pair(x[b + j], y[b + j]);
-    });
+    if (sort)
+      std::stable_sort(ord.begin(), ord.end(), [&](int i, int j) {
+        return std::make_pair(x[b + i], y[b + i]) < std::make_pair(x[b + j], y[b + j]);
+      });
     vector<int> X(n), Y(n);
     int root = 0;
     const int64_t want = drv ? drv[k] : 0;
@@ -427,9 +453,9 @@ int attar_pd_edges(int n_nets, const int64_t* ptr, const int32_t* x, const int32
     pd_tree(X, Y, root, alpha, g, PX, PY);
     const int N = g.nodes.size();
     vector<char> seen(N, 0);
-    vector<int> order;
+    vector<int> order, seen_at(N, N);
     order.reserve(N);
-    order.push_back(root); seen[root] = 1;
+    order.push_back(root); seen[root] = 1; seen_at[root] = 0;
     int64_t m = 0;
     int32_t* o = out ? out + 4 * off[k] : nullptr;
     for (size_t h = 0; h < order.size(); ++h) {
@@ -437,13 +463,42 @@ int attar_pd_edges(int n_nets, const int64_t* ptr, const int32_t* x, const int32
       for (int a = g.nodes[u].first_out; a != -1; a = g.arcs[a].next_out) {
         const int w = g.running(a);
         if (seen[w]) continue;
-        seen[w] = 1; order.push_back(w);
+        seen[w] = 1; seen_at[w] = order.size(); order.push_back(w);
         if (PX[w] == PX[u] && PY[w] == PY[u]) continue;
         if (o) { o[4 * m] = PX[u]; o[4 * m + 1] = PY[u]; o[4 * m + 2] = PX[w]; o[4 * m + 3] = PY[w]; }
         ++m;
       }
     }
     if (!out) cnt[k] = m;
+    if (check && !out) {
+      // checkTree over the tree's branches (zero-length ones are points: never a failure)
+      int8_t bad = 0;
+      if (n <= 100) {
+        vector<std::array<int, 4>> R;
+        for (size_t h = 1; h < order.size(); ++h) {
+          const int w = order[h];
+          int u = -1;
+          for (int a = g.nodes[w].first_out; a != -1; a = g.arcs[a].next_out) {
+            const int v = g.running(a);
+            if (seen_at[v] < seen_at[w]) { u = v; break; }
+          }
+          R.push_back({std::min(PX[u], PX[w]), std::min(PY[u], PY[w]), std::max(PX[u], PX[w]), std::max(PY[u], PY[w])});
+        }
+        auto point = [](const std::array<int, 4>& r) { return r[0] == r[2] && r[1] == r[3]; };
+        auto corner = [](const std::array<int, 4>& r, int cx, int cy) {
+          return (cx == r[0] || cx == r[2]) && (cy == r[1] || cy == r[3]);
+        };
+        for (size_t i = 0; i < R.size() && !bad; ++i)
+          for (size_t j = i + 1; j < R.size() && !bad; ++j) {
+            const auto &a = R[i], &b = R[j];
+            if (point(a) || point(b)) continue;
+            if (a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3] &&
+                !(corner(a, b[0], b[1]) || corner(a, b[0], b[3]) || corner(a, b[2], b[1]) || corner(a, b[2], b[3])))
+              bad = 1;
+          }
+      }
+      check[k] = bad;
+    }
   }
   return 0;
 }

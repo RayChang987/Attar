@@ -1,11 +1,15 @@
 """A global router on OpenROAD's gcell grid and edge capacities (attar.rules.routing.capacity), in PyTorch (any device).
 
-1. Pins (pins_from_ir): each pin's gcell is that of its center (Design.pin_pos; GlobalRouter's on-grid position is
-   the most common gcell of its connection-layer shapes' middles: the same for one-shape pins), its connection layer
-   its LEF layer (an IO pin: its DEF layer, timing.json 'io_layer', else Design.pin_layers by its die edge), its
-   position the lower-left of its LEF bounding box at the placement (GlobalRouter: of its last shape).
-2. Topology: per net, OpenROAD's Prim-Dijkstra tree (alpha 0: a rectilinear MST, steinerized; attar.timing.steiner_big)
-   over the gcells of its pins; each tree edge is a branch.
+1. Pins (pins_from_ir): OpenROAD's (GlobalRouter without access points; groutes.pins_from_ir_shapes, from the routing
+   fact's pin shapes and the frame DEF's IO pins): on-grid position the most common gcell of the connection-layer
+   shapes' middles (moved to a single track the pin overlaps), connection layer the highest shape layer in the range,
+   position the lower-left of the last shape. Checked equal to OpenROAD's write_pin_locations on 14 ORFS designs. IRs
+   without pin shapes: the gcell of the pin's center and its LEF layer.
+2. Topology: per net, the tree OpenROAD's router builds (FastRoute -> stt::SteinerTreeBuilder -> pdr::primDijkstra,
+   alpha 0.3, steinerized; attar.timing.steiner_big) over its pins as findFastRoutePins passes them (instance pins
+   then IO pins, deduplicated by gcell and layer, rooted at the driver, unsorted); each non-zero tree edge is a branch.
+   The same trees as stt::report_pd_tree on that input (orfs_runs/tree_check). Not modeled: the FLUTE fallback when
+   checkTree rejects a tree (not seen on the designs checked), nets with a routing alpha of 0.
 3. 2D routing (as gsta's ggr): every branch an L, then negotiated rip-up and reroute: branches over an overflowing edge,
    in hashed batches, take the cheapest Z / L pattern (HVH with any middle column, VHV with any middle row, up to
    `margin` gcells beyond their box); an edge costs 1 + history + pres x (excess with one more wire); history grows on
@@ -16,8 +20,8 @@
    over a full edge; consecutive chunks of a piece on one layer are merged back into one segment.
 5. Routes: per piece a planar segment between gcell centers; at every tree point a via stack over the layers of the
    pieces and pins there; a net within one gcell: a stack from its pins' layers to the lowest routing layer.
-Not a port of FastRoute: no FLUTE, no maze stage, no 3D layer-assignment DP; its numbers are checked against
-OpenROAD's (tools/validate_router.py), not claimed equal.
+Steps 1-2 are OpenROAD's; steps 3-5 are not a port of FastRoute (no maze stage, no 3D layer-assignment DP): their
+numbers are checked against OpenROAD's (tools/validate_router.py), not claimed equal.
 """
 import json
 import os
@@ -32,6 +36,9 @@ _ORI = ((1, 0, 0, 1), (-1, 0, 0, -1), (0, -1, 1, 0), (0, 1, -1, 0), (-1, 0, 0, 1
         (0, 1, 1, 0))       # attar.io.deffile.ORIENTS order: N S W E FN FS FW FE
 
 
+GRT_ALPHA = 0.3       # stt::SteinerTreeBuilder's default alpha_ (ORFS sets no routing alpha)
+
+
 def _orient_table():
     from ..io.deffile import ORIENTS
     m = {'N': (1, 0, 0, 1), 'S': (-1, 0, 0, -1), 'W': (0, -1, 1, 0), 'E': (0, 1, -1, 0), 'FN': (-1, 0, 0, 1),
@@ -40,7 +47,23 @@ def _orient_table():
 
 
 def pins_from_ir(d, g, lo, hi, pos=None):
-    """Per pin: pt (P, 2) dbu, grid (P, 2) gcell index, layer (P,) routing level, from the IR (see the module doc)."""
+    """Per pin: pt (P, 2) dbu, grid (P, 2) gcell index, layer (P,) routing level (at most hi), from the IR: grt's pin
+    model (groutes.pins_from_ir_shapes: the pin's shapes, OpenROAD's on-grid position and connection layer) where the
+    routing fact has the pins' shapes; otherwise (older IRs, pins without shapes) the pin's center and its LEF layer."""
+    from .groutes import pins_from_ir_shapes
+    pt_s, gp_s, la_s, ok = pins_from_ir_shapes(d, g, hi, pos)
+    if ok.all():
+        pt, gp, layer = pt_s, gp_s, np.minimum(la_s, hi)
+    else:
+        pt, gp, layer = _pins_from_ir_center(d, g, lo, hi, pos)
+        pt[ok] = pt_s[ok]; gp[ok] = gp_s[ok]; layer[ok] = np.minimum(la_s[ok], hi)
+    # a pin outside the grid (off the die: an illegal placement) goes to the nearest gcell; grt leaves it unrouted
+    gp[:, 0] = np.clip(gp[:, 0], 0, g['nx'] - 1); gp[:, 1] = np.clip(gp[:, 1], 0, g['ny'] - 1)
+    return pt, gp, layer
+
+
+def _pins_from_ir_center(d, g, lo, hi, pos=None):
+    """pins_from_ir without pin shapes: the gcell of the pin's center, its LEF layer, the lower-left of its LEF box."""
     a, n = d.raw, d.names
     dbu = d.dbu
     P = len(a['p_cell'])
@@ -313,27 +336,62 @@ def _chunks(P0, la_chunk, dev):
     return P, pid, plen0
 
 
-def _net_branches(gp, p_net, deg, E, nx, ny, nets=None):
-    """Per net with pins in two or more gcells, OpenROAD's Prim-Dijkstra tree (alpha 0) over the distinct gcells of
-    its pins (first pin's first): its edges, left end first (B, 4), and their nets. nets: a mask (E,) to build only
-    those (a net's tree depends on its own pins only)."""
+def _net_branches(gp, p_net, deg, E, nx, ny, nets=None, play=None, iterm=None, drv=None, check=False):
+    """Per net with pins in two or more gcells, the Steiner tree OpenROAD's global router builds (FastRoute ->
+    stt::SteinerTreeBuilder: pdr::primDijkstra, alpha 0.3) over its pins as GlobalRouter::findFastRoutePins passes them:
+    instance pins in net order then IO pins (makeItermPins, makeBtermPins), deduplicated by (gcell, connection layer),
+    rooted at the last driver kept; points in that order, unsorted (the tree's ties follow it). Its non-zero edges, left
+    end first (B, 4), and their nets. play / iterm / drv: per pin its connection layer, instance pin (vs IO pin) and
+    grt driver (Pin::isDriver); without them, distinct gcells in pin order rooted at the first. nets: a mask (E,) to
+    build only those (a net's tree depends on its own pins only). check: also return the number of trees stt's
+    checkTree rejects (OpenROAD builds those with FLUTE; Attar keeps the Prim-Dijkstra tree)."""
     from ..timing import steiner_big
-    key = p_net * (nx * ny) + gp[:, 1] * nx + gp[:, 0]
+    P = len(gp)
     ok = deg[p_net] >= 2
     if nets is not None:
         ok = ok & nets[p_net]
-    uk, first = np.unique(key[ok], return_index=True)
-    src = np.nonzero(ok)[0][first]
-    o = np.lexsort((src, p_net[src]))                   # per net, in pin order
-    src = src[o]
+    lay = np.zeros(P, np.int64) if play is None else np.asarray(play, np.int64)
+    L = int(lay.max()) + 1
+    key = (p_net * (nx * ny) + gp[:, 1] * nx + gp[:, 0]) * L + lay
+    idx = np.nonzero(ok)[0]
+    io = np.zeros(P, bool) if iterm is None else ~np.asarray(iterm, bool)
+    o = np.lexsort((idx, io[idx], p_net[idx]))                  # per net: instance pins, then IO pins
+    idx = idx[o]
+    k = key[idx]
+    # first occurrence of each (net, gcell, layer) in that order
+    _, first = np.unique(k, return_index=True)
+    keep = np.zeros(len(idx), bool); keep[first] = True
+    src = idx[keep]
     pn = p_net[src]
+    # nets with every point in one gcell have no edge (zero-length only): leave them out
     cnt = np.bincount(pn, minlength=E)
     ptr = np.concatenate([[0], np.cumsum(cnt)])
-    edges, enet = steiner_big.pd_edges(gp[src, 0], gp[src, 1], ptr, alpha=0.0)
-    e = edges.astype(np.int64)
+    root = np.zeros(E, np.int64)
+    if drv is not None:
+        dv = np.asarray(drv, bool)[src]
+        rank = np.arange(len(src)) - ptr[pn]
+        has = np.zeros(E, bool); has[pn[dv]] = True
+        last = np.zeros(E, np.int64)
+        np.maximum.at(last, pn[dv], rank[dv])                   # the last driver kept
+        root = np.where(has, last, 0)
+    r = steiner_big.pd_edges(gp[src, 0], gp[src, 1], ptr, alpha=GRT_ALPHA, drv=root, sort=False, check=check)
+    e = r[0].astype(np.int64)
     sw = (e[:, 0] > e[:, 2]) | ((e[:, 0] == e[:, 2]) & (e[:, 1] > e[:, 3]))
     e[sw] = e[sw][:, [2, 3, 0, 1]]
-    return e, np.asarray(enet, np.int64)
+    if check:
+        return e, np.asarray(r[1], np.int64), int(r[2].sum())
+    return e, np.asarray(r[1], np.int64)
+
+
+def grt_pin_roles(d):
+    """Per pin: (instance pin (vs IO pin), grt driver (Pin::isDriver: an INPUT IO pin, an OUTPUT / INOUT instance
+    pin))."""
+    from ..io.distill import D_INOUT, D_OUT
+    a = d.raw
+    iterm = a['p_mpin'] >= 0
+    pdir = np.asarray(d.pin_dir.cpu())
+    drv = np.where(iterm, (pdir == D_OUT) | (pdir == D_INOUT), pdir == D_OUT)
+    return iterm, drv
 
 
 def _assemble(d, P, Pl, pid, enet, pt, gp, play, p_net, ok, E, g, lo, changed=None, prev=None):
@@ -434,7 +492,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, iterations=30, batch
         changed = np.zeros(E, bool); changed[p_net[moved]] = True
         if int(changed.sum()) <= max_changed * E:
             return _reroute(d, st, changed, g, h3, v3, pt, gp, play, p_net, deg, ok, E, params, t0, t_cap, verbose)
-    e, enet = _net_branches(gp, p_net, deg, E, nx, ny)
+    iterm, drv = grt_pin_roles(d)
+    e, enet, n_flute = _net_branches(gp, p_net, deg, E, nx, ny, play=play, iterm=iterm, drv=drv, check=True)
     t_tree = time.time() - t0
     seg = torch.as_tensor(e, device=dev)
     B = len(seg)
@@ -504,7 +563,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, iterations=30, batch
              'overflow_initial': ov0, 'overflow_2d': ov2d, 'overflow_3d': ov3d, 'iterations': it, 'la_rounds': la_rounds,
              'seconds': time.time() - t0, 'seconds_capacity': t_cap, 'seconds_tree': t_tree - t_cap,
              'seconds_2d': t_2d - t_tree, 'seconds_layers': t_la - t_2d, 'tile': tile, 'grid': (nx, ny),
-             'incremental': False, 'nets_rerouted': int((deg >= 2).sum())}
+             'incremental': False, 'nets_rerouted': int((deg >= 2).sum()), 'trees_flute': n_flute}
     if verbose:
         print('  gr: %d nets, %d branches, WL %d um, %d vias, overflow 2D %d / 3D %d, %.2fs'
               % (stats['nets_routed'], B, stats['wirelength_um'], stats['vias'], ov2d, ov3d, stats['seconds']))
@@ -523,7 +582,9 @@ def _reroute(d, st, changed, g, h3, v3, pt, gp, play, p_net, deg, ok, E, params,
     # branches: the unchanged nets' as they were, then the changed nets' new trees
     keep_np = ~changed[st['enet']]
     keep = torch.as_tensor(keep_np, device=dev)
-    e_n, enet_n = _net_branches(gp, p_net, deg, E, nx, ny, nets=changed)
+    iterm, drv = grt_pin_roles(d)
+    e_n, enet_n, n_flute = _net_branches(gp, p_net, deg, E, nx, ny, nets=changed, play=play, iterm=iterm, drv=drv,
+                                         check=True)
     seg_n = torch.as_tensor(e_n, device=dev).reshape(-1, 4)
     nk = int(keep_np.sum())
     seg = torch.cat([st['seg'][keep], seg_n])
@@ -618,7 +679,7 @@ def _reroute(d, st, changed, g, h3, v3, pt, gp, play, p_net, deg, ok, E, params,
              'overflow_initial': ov0, 'overflow_2d': tot, 'overflow_3d': ov3d, 'iterations': it, 'la_rounds': la_rounds,
              'seconds': time.time() - t0, 'seconds_capacity': t_cap, 'seconds_tree': t_tree - t_cap,
              'seconds_2d': t_2d - t_tree, 'seconds_layers': t_la - t_2d, 'tile': tile, 'grid': (nx, ny),
-             'incremental': True, 'nets_rerouted': int(changed.sum())}
+             'incremental': True, 'nets_rerouted': int(changed.sum()), 'trees_flute': n_flute}
     if verbose:
         print('  gr (incremental): %d of %d nets rerouted, WL %d um, %d vias, overflow 2D %d / 3D %d, %.2fs'
               % (stats['nets_rerouted'], E, stats['wirelength_um'], stats['vias'], tot, ov3d, stats['seconds']))

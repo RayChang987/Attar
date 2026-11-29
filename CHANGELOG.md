@@ -2,7 +2,39 @@
 
 ## Unreleased
 
+**Upgrading.** The global router's pins and trees are now OpenROAD's; it needs the zoo's routing fact with pin
+shapes (`rm_pin`, from `tools/distill_routing.py --force`). An IR without it routes as before from the pins'
+centers (same trees as below otherwise). `d.global_route()` results change (see Changes).
+
+Changes
+- Global routing builds each net's tree as OpenROAD's global router does, the same trees on every net checked
+  (367,197 nets of 14 ORFS designs against `stt::report_pd_tree` on grt's input; `orfs_runs/tree_check`):
+  - Pins: grt's pin model (`GlobalRouter::findOnGridPositions` without access points, `computePinPositionOnGrid`):
+    the most common gcell of the pin's connection-layer shapes' middles, moved to a single track it overlaps; the
+    connection layer is the highest shape layer in the routing range; IO pins from the frame DEF's ports (or the
+    shapes an export writes for Attar's own IO placement). Equal to OpenROAD's `write_pin_locations` for all 1.73M
+    pins of those designs; before, 1.6-3% of pins sat in another gcell (the center of the pin's box), changing the
+    input of 5-9% of the nets. `attar.route.groutes.pins_from_ir_shapes`, on the CPU: 0.4 s for cva6's 421k pins, 3.2 s for
+    superblue1's 3.8M.
+  - Trees: Prim-Dijkstra with alpha 0.3 (stt's default; it was 0), rooted at the driver (was the first pin), over the
+    pins as `findFastRoutePins` passes them: instance pins then IO pins, deduplicated by gcell and connection layer
+    (was by gcell), unsorted.
+  - Effect on `tools/validate_router.py` (7 designs, the same zoo before and after): mean |WL error| vs OpenROAD
+    1.12% -> 0.52%, per-net p90 error 8-13% -> 3-9%, mean |WNS - OpenROAD's| 8.0 -> 1.0 ps (nangate45 ibex
+    -8.6 -> 29.8 ps vs 29.6). Endpoint slack MAE better on 6 designs, worse on tinyRocket (4.8 -> 11.5 ps): the
+    2D stage and layer assignment after the trees are still not FastRoute's.
+  - Not modeled: FastRoute's FLUTE fallback where stt's `checkTree` rejects a Prim-Dijkstra tree. The router counts
+    such nets (`stats['trees_flute']`): none on the 14 designs.
+- `steiner_big.pd_edges(..., sort=False)` keeps the points in the given order (global routing) instead of sorting
+  them as estimate-parasitics does; `check=True` also returns stt's `checkTree` verdict per net.
+- The routing fact records each pin shape's master pin (`rm_pin`) and the LEF reader each shape's pin name.
+
 Fixes
+- The Prim-Dijkstra port's spanning tree popped the smallest (weight, parent, node) key, but OpenROAD's boost
+  mutable heap only sifts an entry up when a neighbor lowers or ties its weight with a new parent: on a tie with a
+  larger parent id the heap is no longer ordered and pops another node. Now the same heap. It changed 0.1% of the
+  global router's trees (integer gcells tie often) and none of the timer's estimate-parasitics trees on the designs
+  checked (dbu coordinates rarely tie).
 - `d.place()` / `naive.global_place` twice on the same Design gave another placement for the same seed, even with
   `deterministic=True`: the second global placement started from the orientations and pin offsets the first
   legalizer had flipped (rail parity, PDN mirroring). Global placement now puts the cells it places back in the

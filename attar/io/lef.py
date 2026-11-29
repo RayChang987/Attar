@@ -12,7 +12,8 @@ class Macro:
         self.pin_layer = {}  # pin name -> layer of its first port shape
         self.pin_dir = {}  # pin name -> DIRECTION (INPUT, OUTPUT, INOUT, FEEDTHRU) when the LEF states it
         self.sym = set()   # SYMMETRY: 'X', 'Y', 'R90'
-        self.shapes = []   # (layer, (x0, y0, x1, y1), 'PIN' | 'OBS'): every pin port and OBS rectangle
+        self.shapes = []   # (layer, (x0, y0, x1, y1), 'PIN' | 'OBS', pin name | None): every pin port and OBS
+        #                    rectangle, in file order
 
 
 def read_lef(paths, macros=None, tech=None):
@@ -41,7 +42,7 @@ def read_lef(paths, macros=None, tech=None):
                             shape_layer = t[1].rstrip(';')
                         elif k == 'RECT' and shape_layer:
                             v = [float(x) for x in t[1:5]] if t[1] != 'MASK' else [float(x) for x in t[3:7]]
-                            mac.shapes.append((shape_layer, (min(v[0], v[2]), min(v[1], v[3]), max(v[0], v[2]), max(v[1], v[3])), 'OBS'))
+                            mac.shapes.append((shape_layer, (min(v[0], v[2]), min(v[1], v[3]), max(v[0], v[2]), max(v[1], v[3])), 'OBS', None))
                         elif k == 'END':
                             obs = False
                         continue
@@ -52,7 +53,7 @@ def read_lef(paths, macros=None, tech=None):
                             box = [x0, y0, x1, y1] if box is None else [min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1)]
                             loc[0] += (x0 + x1) / 2; loc[1] += (y0 + y1) / 2; loc[2] += 1
                             if shape_layer:
-                                mac.shapes.append((shape_layer, (x0, y0, x1, y1), 'PIN'))
+                                mac.shapes.append((shape_layer, (x0, y0, x1, y1), 'PIN', pin))
                         elif k == 'USE':
                             use = t[1].rstrip(';')
                         elif k == 'DIRECTION' and len(t) > 1:

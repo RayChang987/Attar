@@ -136,6 +136,60 @@ class OpenROADRoutesTest(unittest.TestCase):
         route.pins_from_shapes(d, rt, route.read_shapes(os.path.join(TRUTH, 'shapes.txt')), hi, g['tile'], tracks, horiz)
         return rt, g
 
+    def test_pins_from_ir_match_openroad(self):
+        # grt's pin model from the IR alone (routing fact rm_pin, frame DEF IO pins) = OpenROAD's write_pin_locations
+        d = self.d
+        g = R.grid(d)
+        hi = d.names['layers'].index(d.manifest['routing']['layers'][1]) + 1
+        pt, gc, layer, ok = route.groutes.pins_from_ir_shapes(d, g, hi)
+        if not ok.any():
+            self.skipTest('IR distilled before the routing fact had rm_pin (tools/distill_routing.py --force)')
+        tg, found = route.read_pin_locations(d, os.path.join(TRUTH, 'pins.loc'))
+        x0, y0, tile = g['die'][0], g['die'][1], g['tile']
+        tgi = np.stack([(tg[:, 0] - x0) // tile, (tg[:, 1] - y0) // tile], 1)
+        self.assertTrue(ok[found].all())
+        self.assertTrue((tgi[found] == gc[found]).all())
+        rt, _ = self.routes()                                     # pins_from_shapes on OpenROAD's shape dump
+        m = rt.pin_layer >= 0
+        self.assertTrue((rt.pin_pt[m] == pt[m]).all() and (rt.pin_layer[m] == layer[m]).all())
+
+    def test_trees_match_openroad(self):
+        # the router's trees = stt::report_pd_tree on the input grt builds (orfs_runs/tree_check/tree_check.py)
+        from attar.route.router import _net_branches, grt_pin_roles, pins_from_ir
+        path = os.path.join(RUNS, 'tree_check', 'or_asap7_gcd.txt')
+        if not os.path.exists(path):
+            self.skipTest('no OpenROAD trees (orfs_runs/tree_check/tree_check.py asap7/gcd)')
+        d = self.d
+        g, _, _ = R.capacity(d)
+        lo0, hi0 = g['layers']
+        _, gp, play = pins_from_ir(d, g, lo0 + 1, hi0 + 1)
+        n_ptr = d.raw['n_ptr'].astype(np.int64)
+        E = len(n_ptr) - 1
+        p_net = np.repeat(np.arange(E), np.diff(n_ptr))
+        iterm, drv = grt_pin_roles(d)
+        e, enet = _net_branches(gp, p_net, np.diff(n_ptr), E, g['nx'], g['ny'], play=play, iterm=iterm, drv=drv)
+        ours = {}
+        for (a, b, c, k), n in zip(e.tolist(), enet.tolist()):
+            ours.setdefault(n, set()).add(((a, b), (c, k)))
+        ref, cur, br = {}, None, {}
+
+        def flush():
+            for x, y, par in br.values():
+                x2, y2, _ = br[par]
+                if (x, y) != (x2, y2):
+                    ref.setdefault(cur, set()).add(tuple(sorted([(x, y), (x2, y2)])))
+        for line in open(path):
+            t = line.split()
+            if t[:1] == ['NET']:
+                if cur is not None:
+                    flush()
+                cur, br = int(t[1]), {}
+            elif len(t) >= 5 and t[3] == 'neighbor':              # i (x y) neighbor n length L
+                br[int(t[0])] = (int(t[1].lstrip('(')), int(t[2].rstrip(')')), int(t[4]))
+        flush()
+        self.assertGreater(len(ref), 100)
+        self.assertEqual(ours, ref)
+
     def test_wirelength_and_pins(self):
         rt, g = self.routes()
         self.assertEqual(rt.wirelength(g['tile']), int(self.t['gr_wl_um']))
@@ -226,6 +280,35 @@ class RouterTest(unittest.TestCase):
         self.assertTrue(np.array_equal(r2.routed(), full.routed()))   # the same nets routed
         _, s3 = route.global_route(d, verbose=False, previous=r1, margin=5)
         self.assertFalse(s3['incremental'])                            # other parameters: a full route
+
+    def test_check_tree(self):
+        # pd_edges(check=True) = stt::SteinerTreeBuilder::checkTree on the same trees
+        from attar.timing import steiner_big
+        rng = np.random.default_rng(2)                          # rejections are rare: ~1 in 1000 such nets
+        sizes = rng.integers(20, 60, 2000)
+        ptr = np.concatenate([[0], np.cumsum(sizes)])
+        x = rng.integers(0, 100, ptr[-1]); y = rng.integers(0, 100, ptr[-1])
+        bad = steiner_big.pd_edges(x, y, ptr, alpha=0.3, sort=False, check=True)[2]
+        pick = np.unique(np.concatenate([np.nonzero(bad)[0], np.arange(200)]))   # the rejected ones and 200 more
+        pts = np.concatenate([np.arange(ptr[n], ptr[n + 1]) for n in pick])
+        sizes = sizes[pick]; ptr = np.concatenate([[0], np.cumsum(sizes)]); x = x[pts]; y = y[pts]
+        e, en, bad = steiner_big.pd_edges(x, y, ptr, alpha=0.3, sort=False, check=True)
+
+        def ref(R):
+            corner = lambda r, a, b: a in (r[0], r[2]) and b in (r[1], r[3])  # noqa: E731
+            for i in range(len(R)):
+                for j in range(i + 1, len(R)):
+                    a, b = R[i], R[j]
+                    if a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3] and \
+                            not any(corner(a, u, v) for u, v in ((b[0], b[1]), (b[0], b[3]), (b[2], b[1]), (b[2], b[3]))):
+                        return True
+            return False
+        want = np.zeros(len(sizes), bool)
+        for n in range(len(sizes)):
+            R_ = [(min(r[0], r[2]), min(r[1], r[3]), max(r[0], r[2]), max(r[1], r[3])) for r in e[en == n].tolist()]
+            want[n] = ref(R_)
+        self.assertTrue(want.any())
+        self.assertTrue((bad == want).all())
 
     def test_gcd(self):
         d = need(GCD)

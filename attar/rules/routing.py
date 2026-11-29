@@ -1,7 +1,9 @@
 """The 'routing' fact and global-routing congestion from it: OpenROAD's GCell grid and edge capacities, RUDY demand.
 
 attach(ir_dir, lefs) distills what OpenROAD's GlobalRouter blocks capacity with into routing.safetensors:
-  rm_master, rm_layer, rm_rect   every master's pin and OBS rectangles on the routing layers (dbu, master frame, N)
+  rm_master, rm_layer, rm_rect   every master's pin and OBS rectangles on the routing layers (dbu, master frame, N),
+                                 in LEF order (= odb's)
+  rm_obs, rm_pin                 OBS or pin shape; the pin's index into m_pin_* (-1: OBS), for grt's pin model
   sn_layer, sn_rect              the special nets' wires and vias on the routing layers (dbu, absolute; from the
                                  design's DEF frame, vias from its VIAS section and the LEF)
 and records the routing layer range and the layer adjustment (manifest 'routing': ORFS's MIN / MAX_ROUTING_LAYER and
@@ -229,15 +231,19 @@ def attach(ir_dir, lef_paths, layers=None, adjustment=None, layer_adjustments=No
     macros, tech = read_lef(list(lef_paths))
     lid = {n: i for i, n in enumerate(names['layers'])}
     q = lambda v: int(round(v * dbu))  # noqa: E731
-    rm_master, rm_layer, rm_rect, rm_obs = [], [], [], []
+    rm_master, rm_layer, rm_rect, rm_obs, rm_pin = [], [], [], [], []
+    base = 0
     for mi, mn in enumerate(names['masters']):
+        pins = names['master_pins'][mi]
+        pid = {p: base + k for k, p in enumerate(pins)}      # m_pin_ptr[mi] + the pin's rank (pins sorted by name)
+        base += len(pins)
         mac = macros.get(mn)
         if mac is None:
             continue
-        for lay, r, kind in mac.shapes:
+        for lay, r, kind, pin in mac.shapes:
             if lay in lid:
                 rm_master.append(mi); rm_layer.append(lid[lay]); rm_rect.append([q(v) for v in r])
-                rm_obs.append(kind == 'OBS')
+                rm_obs.append(kind == 'OBS'); rm_pin.append(-1 if kind == 'OBS' else pid.get(pin, -1))
     # per routing layer: the macro obstruction extension (findLayerExtensions: the largest spacing rule) and the
     # width of its default via on it (findTransitionLayers: fat vias make a transition layer)
     ext, via_w = _layer_rules(lef_paths, names['layers'], tech, dbu)
@@ -252,6 +258,7 @@ def attach(ir_dir, lef_paths, layers=None, adjustment=None, layer_adjustments=No
         sn_a = sn_a[np.sort(np.unique(sn_a, axis=0, return_index=True)[1])]
     tens = {'rm_master': np.asarray(rm_master, np.int32), 'rm_layer': np.asarray(rm_layer, np.int16),
             'rm_rect': np.asarray(rm_rect, np.int32).reshape(-1, 4), 'rm_obs': np.asarray(rm_obs, np.uint8),
+            'rm_pin': np.asarray(rm_pin, np.int32),
             'layer_ext': np.asarray(ext, np.int32), 'layer_via_w': np.asarray(via_w, np.int32),
             'sn_layer': sn_a[:, 0].astype(np.int16), 'sn_rect': sn_a[:, 1:].astype(np.int32)}
     st.save(os.path.join(ir_dir, 'routing.safetensors'), tens, {'schema': SCHEMA})

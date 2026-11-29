@@ -38,7 +38,7 @@ def _build():
                       ctypes.c_float, P, P, P, ctypes.c_int]
         f.restype = ctypes.c_int
         f = lib.attar_pd_edges
-        f.argtypes = [ctypes.c_int, P, P, P, ctypes.c_float, P, P, P, ctypes.c_int, P]
+        f.argtypes = [ctypes.c_int, P, P, P, ctypes.c_float, P, P, P, ctypes.c_int, P, ctypes.c_int, P]
         f.restype = ctypes.c_int
         _LIB = lib
     except Exception as e:  # noqa: BLE001  (no compiler: the caller falls back)
@@ -73,12 +73,15 @@ def pd_rc(x, y, ptr, drv, cap, rv, r, c, dbu, alpha=0.3, threads=None):
     return elm, pi, length
 
 
-def pd_edges(x, y, ptr, alpha=0.0, threads=None, drv=None):
+def pd_edges(x, y, ptr, alpha=0.0, threads=None, drv=None, sort=True, check=False):
     """Per net (CSR ptr over points, x / y int): the edges of OpenROAD's Prim-Dijkstra tree over its points
     (steinerized; alpha 0: a rectilinear minimum spanning tree, steinerized), zero-length ones dropped, from the root
     outward (each edge's first point is nearer the root). drv: per net the root's index within the net (pd_rc's driver:
-    with the same alpha, the same tree as pd_rc's); default its first point. Returns (edges (K, 4) int32 as x0, y0,
-    x1, y1, net (K,) int64)."""
+    with the same alpha, the same tree as pd_rc's); default its first point. sort: the points sorted by (x, y) first,
+    as estimate-parasitics (and pd_rc) does; False keeps the given order, as global routing passes its pins (ties in
+    the tree follow the order). check: also return per net whether stt's checkTree rejects its tree (OpenROAD then
+    builds it with FLUTE instead). Returns (edges (K, 4) int32 as x0, y0, x1, y1, net (K,) int64[, rejected (E,)
+    bool])."""
     lib = _build()
     if lib is None:
         raise RuntimeError('attar.timing.steiner_big unavailable: %s' % _ERR)
@@ -90,8 +93,11 @@ def pd_edges(x, y, ptr, alpha=0.0, threads=None, drv=None):
     th = int(threads or torch.get_num_threads() or 1)
     dv = None if drv is None else np.ascontiguousarray(drv, np.int64)
     dp = None if dv is None else p(dv)
-    lib.attar_pd_edges(E, p(ptr), p(x), p(y), float(alpha), p(cnt), None, None, th, dp)
+    chk = np.zeros(E, np.int8) if check else None
+    lib.attar_pd_edges(E, p(ptr), p(x), p(y), float(alpha), p(cnt), None, None, th, dp, int(bool(sort)),
+                       None if chk is None else p(chk))
     off = np.concatenate([[0], np.cumsum(cnt)]).astype(np.int64)
     out = np.zeros((int(off[-1]), 4), np.int32)
-    lib.attar_pd_edges(E, p(ptr), p(x), p(y), float(alpha), p(cnt), p(off), p(out), th, dp)
-    return out, np.repeat(np.arange(E, dtype=np.int64), cnt)
+    lib.attar_pd_edges(E, p(ptr), p(x), p(y), float(alpha), p(cnt), p(off), p(out), th, dp, int(bool(sort)), None)
+    enet = np.repeat(np.arange(E, dtype=np.int64), cnt)
+    return (out, enet, chk.astype(bool)) if check else (out, enet)

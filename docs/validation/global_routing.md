@@ -36,10 +36,13 @@ depth-first tree, Attar over a breadth-first one. Nangate45 cut resistances are 
 
 ## 2. The global router (`d.global_route()`, `attar.route.global_route`)
 
-Not a FastRoute port. Gcell grid and edge capacities are OpenROAD's (exact per layer; Nangate45 with its
-fastroute.tcl per-layer adjustments). Per net: OpenROAD's Prim-Dijkstra tree (alpha 0) over its pins' gcells, Z / L
-pattern routes with negotiated rip-up and reroute, then chunked layer assignment (runs of up to 10 gcells) and via
-stacks.
+Gcell grid and edge capacities are OpenROAD's (exact per layer; Nangate45 with its fastroute.tcl per-layer
+adjustments). So are the pins and the trees: each pin's on-grid position and connection layer from its shapes
+(grt's pin model without access points), and per net the tree grt builds (Prim-Dijkstra, alpha 0.3, from the driver,
+over the pins in grt's order). Both are checked equal to OpenROAD's on the 14 designs below: every pin against
+`write_pin_locations` (1.73M pins), every tree against `stt::report_pd_tree` on grt's input (367,197 nets;
+`orfs_runs/tree_check/tree_check.py`). The rest is not a FastRoute port: Z / L pattern routes with negotiated rip-up
+and reroute, then chunked layer assignment (runs of up to 10 gcells) and via stacks.
 
 `tools/validate_router.py` compares Attar's routes with OpenROAD's on the same placement. WL is as grt reports it
 (each segment + one gcell). Per-net figures cover nets OpenROAD routes beyond two gcells. Overflow: Attar's 3D total;
@@ -48,28 +51,31 @@ routes. Times: Attar on an RTX 3080 Ti after a warm-up run; OpenROAD's `global_r
 
 | design | WL | WL OpenROAD | WL err | per-net Pearson | per-net median / p90 err | overflow (Attar / OpenROAD) | vias / OpenROAD's | time / OpenROAD's | WNS on Attar routes / OpenSTA | slack Pearson | slack MAE ps |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| asap7 aes | 65,634 | 66,329 | -1.05% | 0.999 | 0.0% / 12.5% | 17 / 0 | 72,444 / 66,998 | 0.65 s / 1.29 s | -10.9 / -9.4 | 0.9996 | 1.51 |
-| asap7 gcd | 1,071 | 1,096 | -2.28% | 0.998 | 0.0% / 20.7% | 0 / 0 | 1,601 / 1,608 | 0.16 s / 0.11 s | -34.7 / -34.9 | 1.0000 | 0.38 |
-| asap7 jpeg | 199,560 | 200,857 | -0.65% | 1.000 | 0.0% / 12.5% | 16 / 0 | 233,710 / 226,541 | 0.69 s / 11.09 s | -105.3 / -95.5 | 0.9980 | 4.72 |
-| asap7 ethmac | 238,225 | 241,005 | -1.15% | 1.000 | 0.0% / 12.5% | 24 / 0 | 263,281 / 253,609 | 0.81 s / 28.94 s | -83.0 / -84.9 | 0.9999 | 0.97 |
-| asap7 cva6 | 690,789 | 699,395 | -1.23% | 1.000 | 0.0% / 11.1% | 341 / 0 | 646,052 / 595,922 | 1.50 s / 37.26 s | -63.7 / -62.8 | 0.9999 | 2.02 |
-| asap7 swerv | 812,689 | 817,743 | -0.62% | 1.000 | 0.0% / 8.3% | 363 / 0 | 627,352 / 571,891 | 1.42 s / 57.60 s | -111.6 / -110.5 | 0.9994 | 6.19 |
-| asap7 dynamic_node | 65,347 | 66,088 | -1.12% | 1.000 | 0.0% / 12.7% | 27 / 0 | 68,739 / 64,835 | 0.83 s / 2.26 s | -35.7 / -35.2 | 0.9942 | 3.62 |
-| asap7 riscv32i-mock-sram | 63,232 | 64,584 | -2.09% | 0.999 | 0.0% / 11.1% | 12 / 0 | 58,755 / 54,074 | 0.92 s / 1.83 s | -72.6 / -64.5 | 0.9998 | 3.95 |
-| asap7 picorv32 | 90,601 | 91,390 | -0.86% | 1.000 | 0.0% / 14.3% | 10 / 0 | 93,221 / 89,952 | 0.87 s / 3.14 s | -137.8 / -136.2 | 0.9999 | 0.72 |
-| nangate45 gcd | 5,529 | 5,580 | -0.91% | 0.998 | 0.0% / 0.0% | 0 / 0 | 2,408 / 2,419 | 0.26 s / 0.14 s | -154.5 / -153.9 | 0.9999 | 0.42 |
-| nangate45 ibex | 329,776 | 334,786 | -1.50% | 1.000 | 0.0% / 9.1% | 65 / 0 | 86,978 / 80,346 | 1.02 s / 1.92 s | -8.6 / 29.6 | 0.9965 | 15.18 |
-| nangate45 jpeg | 736,115 | 745,733 | -1.29% | 1.000 | 0.0% / 10.0% | 78 / 0 | 247,569 / 236,900 | 1.11 s / 6.33 s | -86.7 / -82.9 | 0.9991 | 4.89 |
-| nangate45 tinyRocket | 636,048 | 645,601 | -1.48% | 1.000 | 0.0% / 9.1% | 149 / 0 | 155,836 / 142,837 | 1.13 s / 4.95 s | -116.3 / -117.3 | 0.9996 | 4.82 |
-| nangate45 picorv32 | 320,140 | 323,942 | -1.17% | 1.000 | 0.0% / 10.0% | 21 / 0 | 88,244 / 83,961 | 0.88 s / 1.84 s | -310.0 / -311.2 | 0.9998 | 2.36 |
+| asap7 aes | 66,061 | 66,329 | -0.40% | 0.999 | 0.0% / 9.1% | 9 / 0 | 72,566 / 66,998 | 0.59 s / 1.01 s | -8.6 / -9.4 | 0.9998 | 1.06 |
+| asap7 gcd | 1,093 | 1,096 | -0.27% | 1.000 | 0.0% / 0.0% | 0 / 0 | 1,614 / 1,608 | 0.16 s / 0.05 s | -34.9 / -34.9 | 1.0000 | 0.06 |
+| asap7 jpeg | 200,942 | 200,857 | +0.04% | 1.000 | 0.0% / 3.3% | 15 / 0 | 234,594 / 226,541 | 0.78 s / 5.32 s | -97.3 / -95.5 | 0.9996 | 3.11 |
+| asap7 ethmac | 240,825 | 241,005 | -0.07% | 1.000 | 0.0% / 4.0% | 36 / 0 | 264,564 / 253,609 | 0.85 s / 13.41 s | -83.3 / -84.9 | 1.0000 | 0.55 |
+| asap7 cva6 | 695,084 | 699,395 | -0.62% | 1.000 | 0.0% / 6.5% | 424 / 0 | 648,793 / 595,922 | 1.67 s / 18.56 s | -64.2 / -62.8 | 0.9999 | 1.75 |
+| asap7 swerv | 822,125 | 817,743 | +0.54% | 1.000 | 0.0% / 5.6% | 357 / 0 | 630,829 / 571,891 | 1.47 s / 31.91 s | -110.2 / -110.5 | 0.9998 | 3.12 |
+| asap7 dynamic_node | 66,306 | 66,088 | +0.33% | 1.000 | 0.0% / 5.7% | 7 / 0 | 69,251 / 64,835 | 0.56 s / 1.28 s | -34.8 / -35.2 | 0.9982 | 2.21 |
+| asap7 riscv32i-mock-sram | 64,005 | 64,584 | -0.90% | 0.999 | 0.0% / 6.8% | 11 / 0 | 59,041 / 54,074 | 0.87 s / 1.15 s | -74.1 / -64.5 | 0.9998 | 4.57 |
+| asap7 picorv32 | 91,265 | 91,390 | -0.14% | 1.000 | 0.0% / 7.1% | 4 / 0 | 93,435 / 89,952 | 0.53 s / 1.93 s | -136.1 / -136.2 | 1.0000 | 0.54 |
+| nangate45 gcd | 5,580 | 5,580 | +0.00% | 0.999 | 0.0% / 0.0% | 0 / 0 | 2,416 / 2,419 | 0.19 s / 0.14 s | -154.3 / -153.9 | 1.0000 | 0.21 |
+| nangate45 ibex | 332,954 | 334,786 | -0.55% | 1.000 | 0.0% / 6.3% | 44 / 0 | 86,914 / 80,346 | 0.88 s / 1.92 s | 29.8 / 29.6 | 1.0000 | 2.87 |
+| nangate45 jpeg | 740,487 | 745,733 | -0.70% | 1.000 | 0.0% / 3.0% | 92 / 0 | 248,554 / 236,900 | 0.95 s / 6.33 s | -84.4 / -82.9 | 0.9998 | 3.40 |
+| nangate45 tinyRocket | 640,688 | 645,601 | -0.76% | 1.000 | 0.0% / 6.7% | 143 / 0 | 156,526 / 142,837 | 1.04 s / 4.95 s | -118.6 / -117.3 | 0.9986 | 11.48 |
+| nangate45 picorv32 | 322,440 | 323,942 | -0.46% | 1.000 | 0.0% / 5.6% | 40 / 0 | 88,632 / 83,961 | 0.84 s / 1.84 s | -309.8 / -311.2 | 0.9999 | 2.26 |
 
-Wirelength is 0.6-2.3% below OpenROAD's on every design (FLUTE trees vs Prim-Dijkstra). Per-net Pearson is
-0.998-1.000; half the nets are exact. Attar is 16-41x faster on jpeg, ethmac, cva6 and swerv, and slower on gcd.
-Limits: Attar leaves overflow where OpenROAD has none (no maze stage; a chunk keeps one layer) and uses 2-10% more
-vias. Slacks differ by a few ps per endpoint: WNS within 10 ps on 12 of 14; nangate45 ibex 38 ps apart, as its worst
-paths take other layers.
+Wirelength is within 0.9% of OpenROAD's on every design (it was 0.6-2.3% below with the pins' centers and alpha 0
+trees). Per-net Pearson is 0.999-1.000; half the nets are exact. Attar is 7-22x faster on jpeg, ethmac, cva6 and
+swerv, and slower on gcd. Limits: Attar leaves overflow where OpenROAD has none (no maze stage; a chunk keeps one
+layer) and uses up to 10% more vias. Slacks differ by a few ps per endpoint: WNS within 2 ps on 13 of 14; asap7
+riscv32i-mock-sram 9.6 ps apart; nangate45 tinyRocket's endpoint MAE is 11.5 ps, as its paths take other layers.
 
 ## 3. Ranking placements as OpenROAD's router does
+
+Measured with Attar 1.0.10's router (pins at their centers, alpha 0 trees), before the pins and trees were made
+OpenROAD's (section 2).
 
 `tools/rank_router.py`: 7 placements of the same netlist per design: ORFS's global placement, the same with 10% of
 the cells moved, and Attar's `place()` at target density 0.60 / 0.75 (two seeds) / 0.90 / 0.95. OpenROAD and Attar
