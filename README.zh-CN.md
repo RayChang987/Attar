@@ -9,13 +9,13 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-CUDA-d99a1e?style=flat-square)](https://pytorch.org)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/attar?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/attar)
 [![Validated](https://img.shields.io/badge/validated%20against-OpenROAD-8f6a3f?style=flat-square)](https://github.com/RayChang987/Attar/blob/main/docs/features.md#evaluators)
-[![Tests](https://img.shields.io/badge/tests-198%20passing-5f7f1e?style=flat-square)](https://github.com/RayChang987/Attar/tree/main/tests)
+[![Tests](https://img.shields.io/badge/tests-212%20passing-5f7f1e?style=flat-square)](https://github.com/RayChang987/Attar/tree/main/tests)
 [![License](https://img.shields.io/badge/license-MIT-a8946f?style=flat-square)](https://github.com/RayChang987/Attar/blob/main/LICENSE)
 
 [English](README.md) &nbsp;·&nbsp; [繁體中文](README.zh-TW.md) &nbsp;·&nbsp; **简体中文**
 
 [快速开始](#快速开始) &nbsp;·&nbsp; [为什么选 Attar](#为什么选-attar) &nbsp;·&nbsp; [内容总览](#内容总览) &nbsp;·&nbsp;
-[运行方式](#运行方式) &nbsp;·&nbsp; [图库](#图库)
+[运行方式](#运行方式) &nbsp;·&nbsp; [图库](#图库) &nbsp;·&nbsp; [一页总览](https://github.com/RayChang987/Attar/blob/main/docs/overview.md)
 
 </div>
 
@@ -52,14 +52,17 @@ cva6 的 WNS 由 -195 ps 改善至 -75 ps，仅需 2.2 秒。</sub>
 
 ## 为什么选 Attar
 
-- **快。** 在布局循环内做时序分析，比保持热启动的 OpenROAD 快 21-54 倍；220 万 cell 的设计布局加合法化只要 49 秒。无论是你的代码或 AI agent 提出的点子，都能在数秒内验证，不必等一整夜的 P&R。
+- **快。** 在布局循环内做时序分析，比保持热启动的 OpenROAD 快 21-54 倍；100 万 cell 设计的完整时序分析 1.4 秒，移动后重新分析只要数十毫秒；190 万 cell 的 superblue 重新布局到合法不到一分钟。无论是你的代码或 AI agent 提出的点子，都能在数秒内验证，不必等一整夜的 P&R。
 
 <p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/speed_vs_openroad.png" alt="Seconds per timing update in global placement, OpenROAD kept warm vs Attar on the GPU: netcard_fast 7.2 vs 0.34 s, superblue18 13.0 vs 0.56 s, superblue1 19.6 vs 0.83 s, superblue7 33.6 vs 1.2 s; Attar is 21-27 times faster per GP update and 21-54 times faster per DP round" width="860"></p>
 
 <p align="center"><sub>每次移动后的时序分析（时序驱动布局每一轮都需要），对比已载入设计、保持热启动的 OpenROAD：同一台机器、同一组移动，TNS 差距 0.13% 以内。<a href="https://github.com/RayChang987/Attar/blob/main/docs/validation/speed_vs_openroad.md">测量方法</a>。</sub></p>
 
-- **统一环境。** 来自 24 个基准测试套件（ISPD 2005-2024、ICCAD 2015 与 2025、MCNC、GSRC、IBM-HB+、OpenROAD-flow-scripts）的 262 个设计，一次调用、一种格式即可载入，支持 LEF/DEF、Bookshelf 或 YAL。算法就是“张量到位置”的函数：不需数据库 API，也不用 TCL。
-- **忠实。** 在同一份布局上对比 OpenROAD 与 OpenSTA：HPWL 误差 0.00002% 以内、时序（WNS）0.34% 以内、功耗 0.06% 以内、全局布线线长 3.6% 以内。
+- **统一环境。** 来自 24 个基准测试套件（ISPD 2005-2024、ICCAD 2015 与 2025、MCNC、GSRC、IBM-HB+、NS3K、OpenROAD-flow-scripts）的 262 个设计，一次调用、一种格式即可载入，支持 LEF/DEF、Bookshelf、YAL 或 GSRC blocks；其中 155 个可做时序分析。算法就是“张量到位置”的函数：不需数据库 API，也不用 TCL。
+- **忠实。** 在同一份布局上对比 OpenROAD 与 OpenSTA：HPWL 误差 0.00002% 以内；时序（WNS）在 52 个、最大 190 万 cell 的设计上误差 0.33% 以内；功耗 0.06% 以内；全局布线使用与 OpenROAD 完全相同的 pin 位置与 Steiner 树，线长误差 0.9% 以内。
+
+支持哪些功能、多精确、多快，以及哪些要留给你的 P&R 工具，整理在一页：
+[docs/overview.md](https://github.com/RayChang987/Attar/blob/main/docs/overview.md)（英文）。
 
 ## 内容总览
 
@@ -89,7 +92,8 @@ Attar 如同量产流程，在电源网格（power grid）处将物理设计一�
   -> 只缺布局：布局设计后执行 d.export("out.def")
 ```
 
-文档：[概念](https://github.com/RayChang987/Attar/blob/main/docs/concepts.md) ·
+文档：[一页总览](https://github.com/RayChang987/Attar/blob/main/docs/overview.md) ·
+[概念](https://github.com/RayChang987/Attar/blob/main/docs/concepts.md) ·
 [引擎与评估器](https://github.com/RayChang987/Attar/blob/main/docs/features.md) ·
 [基准测试](https://github.com/RayChang987/Attar/blob/main/docs/benchmarks.md) ·
 [API](https://github.com/RayChang987/Attar/blob/main/docs/api.md) ·

@@ -28,8 +28,28 @@ Changes
 - `steiner_big.pd_edges(..., sort=False)` keeps the points in the given order (global routing) instead of sorting
   them as estimate-parasitics does; `check=True` also returns stt's `checkTree` verdict per net.
 - The routing fact records each pin shape's master pin (`rm_pin`) and the LEF reader each shape's pin name.
+- Code structure, no result changes (a golden snapshot of loading, metrics, timing, DRV, power, routing, export,
+  placement, CTS and floorplanning on 6 designs is identical on the CPU and the GPU):
+  - `attar/timing/sta.py` (3,173 lines) is split into the timer's parts: `tables.py`, `clocks.py`, `graph.py`,
+    `wires.py`, `prepare.py`, `propagate.py`, `result.py`; `Timer` is assembled from them and `sta.py` still
+    exports every name.
+  - Shared helpers for code that was repeated: `attar/orient.py` (orientations and OpenROAD's transforms),
+    `attar/cbuild.py` (the C++ helpers' build; cached libraries are reused), `kernels.expand`,
+    `rowops.nearest_row`, `rules.routing.grt_tracks`; one release path for the timers and one name cache in
+    `Design`; `global_route` and its incremental path share their stages.
+  - Code nothing reached is gone (the per-op Triton kernels, `Grid.integrate`, `deffile.write_placement`, unused
+    parameters), and docstrings that no longer matched the code are rewritten.
+- Docs: `docs/overview.md` (what is supported, how exact, how fast, what is not done, on one page, every number
+  linked to its validation page); `features.md` and the READMEs keep only numbers the validation pages hold;
+  `api.md` covers `TimingResult` attributes, DRV / power results, the router's arguments and stats; `examples/README.md`.
+  The internal product spec left the public docs.
 
 Fixes
+- `Design.pin_names()` / `pin_index()` failed on designs without pin names (Bookshelf, YAL, GSRC blocks: TypeError);
+  their pins are now named `instance/k`, the cell's k-th pin.
+- `set_min_delay`, and `set_max_delay` without both `-from` and `-to`, were dropped silently: they are not modeled,
+  and now listed in `TimingResult.limitations` (`summary()['exact']` False). No zoo design has one.
+- Looking a cell up by name in sizing (`d.equivalents`, `d.resize`) missed cells a netlist edit had added.
 - The Prim-Dijkstra port's spanning tree popped the smallest (weight, parent, node) key, but OpenROAD's boost
   mutable heap only sifts an entry up when a neighbor lowers or ties its weight with a new parent: on a tie with a
   larger parent id the heap is no longer ordered and pops another node. Now the same heap. It changed 0.1% of the

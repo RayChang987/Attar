@@ -9,13 +9,13 @@ Evolve VLSI placement, timing-optimization and routing algorithms in minutes, no
 [![PyTorch](https://img.shields.io/badge/PyTorch-CUDA-d99a1e?style=flat-square)](https://pytorch.org)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/attar?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/attar)
 [![Validated](https://img.shields.io/badge/validated%20against-OpenROAD-8f6a3f?style=flat-square)](https://github.com/RayChang987/Attar/blob/main/docs/features.md#evaluators)
-[![Tests](https://img.shields.io/badge/tests-198%20passing-5f7f1e?style=flat-square)](https://github.com/RayChang987/Attar/tree/main/tests)
+[![Tests](https://img.shields.io/badge/tests-212%20passing-5f7f1e?style=flat-square)](https://github.com/RayChang987/Attar/tree/main/tests)
 [![License](https://img.shields.io/badge/license-MIT-a8946f?style=flat-square)](https://github.com/RayChang987/Attar/blob/main/LICENSE)
 
 **English** &nbsp;·&nbsp; [繁體中文](README.zh-TW.md) &nbsp;·&nbsp; [简体中文](README.zh-CN.md)
 
 [Quick start](#quick-start) &nbsp;·&nbsp; [Why Attar](#why-attar) &nbsp;·&nbsp; [What's inside](#whats-inside) &nbsp;·&nbsp;
-[How it works](#how-it-works) &nbsp;·&nbsp; [Gallery](#gallery)
+[How it works](#how-it-works) &nbsp;·&nbsp; [Gallery](#gallery) &nbsp;·&nbsp; [At a glance](https://github.com/RayChang987/Attar/blob/main/docs/overview.md)
 
 </div>
 
@@ -55,19 +55,24 @@ cva6 WNS -195 → -75 ps, in 2.2 s.</sub>
 
 ## Why Attar
 
-- **Fast.** Timing inside the placement loop 21-54x faster than OpenROAD kept warm; a 2.2M-cell design placed
-  and legalized in 49 s. An idea, from your code or an AI agent's, is tested in seconds, not in an overnight
-  P&R run.
+- **Fast.** Timing inside the placement loop 21-54x faster than OpenROAD kept warm; a full timing run of a
+  1M-cell design in 1.4 s, a re-time after a move in tens of milliseconds; a 1.9M-cell superblue re-placed to a
+  legal placement in under a minute. An idea, from your code or an AI agent's, is tested in seconds, not in an
+  overnight P&R run.
 
 <p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/speed_vs_openroad.png" alt="Seconds per timing update in global placement, OpenROAD kept warm vs Attar on the GPU: netcard_fast 7.2 vs 0.34 s, superblue18 13.0 vs 0.56 s, superblue1 19.6 vs 0.83 s, superblue7 33.6 vs 1.2 s; Attar is 21-27 times faster per GP update and 21-54 times faster per DP round" width="860"></p>
 
 <p align="center"><sub>Timing after every move, as a timing-driven placer needs it, against OpenROAD with the design already loaded: same machine, same rounds, TNS within 0.13%. <a href="https://github.com/RayChang987/Attar/blob/main/docs/validation/speed_vs_openroad.md">How it was measured</a>.</sub></p>
 
 - **One environment.** 262 designs from 24 benchmark suites (ISPD 2005-2024, ICCAD 2015 and 2025, MCNC, GSRC,
-  IBM-HB+, OpenROAD-flow-scripts) load with one call, in one format, from LEF/DEF, Bookshelf or YAL. An algorithm
-  is a function from tensors to positions: no database API, no TCL.
+  IBM-HB+, NS3K, OpenROAD-flow-scripts) load with one call, in one format, from LEF/DEF, Bookshelf, YAL or GSRC
+  blocks; 155 of them with timing. An algorithm is a function from tensors to positions: no database API, no TCL.
 - **Faithful.** Against OpenROAD and OpenSTA on the same placement: HPWL within 0.00002%, timing (WNS) within
-  0.34%, power within 0.06%, global-routing wirelength within 3.6%.
+  0.33% on 52 designs up to 1.9M cells, power within 0.06%, global routing on OpenROAD's own pins and Steiner
+  trees with wirelength within 0.9%.
+
+What it supports, how exact and how fast it is, and what it leaves to your P&R tool, on one page:
+[docs/overview.md](https://github.com/RayChang987/Attar/blob/main/docs/overview.md).
 
 ## What's inside
 
@@ -98,7 +103,8 @@ Every design states the facts it has and where each came from, and every engine 
   -> only a placement is missing: place the design, then d.export("out.def")
 ```
 
-Docs: [concepts](https://github.com/RayChang987/Attar/blob/main/docs/concepts.md) ·
+Docs: [at a glance](https://github.com/RayChang987/Attar/blob/main/docs/overview.md) ·
+[concepts](https://github.com/RayChang987/Attar/blob/main/docs/concepts.md) ·
 [engines and evaluators](https://github.com/RayChang987/Attar/blob/main/docs/features.md) ·
 [benchmarks](https://github.com/RayChang987/Attar/blob/main/docs/benchmarks.md) ·
 [API](https://github.com/RayChang987/Attar/blob/main/docs/api.md) ·

@@ -3,7 +3,9 @@
 The pip package ships readers, not data. The zoo of distilled designs is on the Hugging Face Hub
 (`RayChang987/attar-zoo`) and downloads on first use. Each design is a folder `<mode>/<suite>/<design>` with
 `core.safetensors` (integer arrays), `names.json.gz`, `tech_profile.safetensors` and `manifest.json` (facts,
-provenance, counts, source hashes). The modes are explained in [concepts](concepts.md#modes); a design is
+provenance, counts, source hashes); LEF/DEF designs add `frame.def.gz` (the source DEF's frame, for export) and
+`routing.safetensors` (pin and OBS shapes, special nets: routing capacity and OpenROAD's pin model), and designs
+with timing `timing.json` (the shared Liberty bundles are in `zoo/libraries`). The modes are explained in [concepts](concepts.md#modes); a design is
 self-contained ([concepts](concepts.md#self-contained-designs-and-export)).
 
 The zoo is `zoo/` in a source checkout, else `~/.cache/attar/zoo`; every function that reads it takes `root=`.

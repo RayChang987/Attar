@@ -27,3 +27,6 @@ experiments/ggr_corr/ggr_attar
 
 # upload folder of the zoo (tools/zoo_release.py)
 zoo_hub/
+
+# maintainers' internal notes (product spec, plans): kept locally, not published
+internal/

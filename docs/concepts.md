@@ -63,7 +63,7 @@ Attar writes from the IR:
 | --- | --- |
 | header, `DIEAREA`, `ROW`, `TRACKS`, `VIAS`, `PINS`, `SPECIALNETS`, `BLOCKAGES`, `REGIONS`, `GROUPS`, fixed components, power nets | components Attar may move, signal nets (source wiring dropped) |
 
-Floorplan changes (IO pins, die, rows) are stamped onto the frame first. The fact is only claimed when frame plus
+Floorplan changes (IO pins, die, rows, macros an engine fixed) are stamped onto the frame first. The fact is only claimed when frame plus
 IR give back the source design. Bookshelf, YAL and GSRC designs have no frame and do not export.
 
 ## The PDN as a placement rule
@@ -78,7 +78,7 @@ these are exactly the pins with a signal-to-PG DRV ([validation](validation/pin_
 
 The legalizer clears both last:
 
-1. a row-wise dynamic program on the GPU: each single-row cell may shift up to 8 sites and mirror where the LEF
+1. a row-wise dynamic program, batched on the device: each single-row cell may shift up to 8 sites and mirror where the LEF
    `SYMMETRY` allows, at a cost for blocked pins, displacement and mirroring (`pin_access=False`: dpl's rule only);
 2. cells still blocked, multi-row ones included, mirrored in place where that clears them;
 3. the few left shifted along their rows or moved to the nearest free spot.
@@ -93,7 +93,7 @@ On NS3K a few hundred cells per 60k need it, nearly all fixed by mirroring; on A
 | --- | --- | --- |
 | `pos` | (N, 2) | lower-left corners, microns |
 | `size`, `orient` | (N, 2), (N,) | size and orientation (DEF order N, S, W, E, FN, FS, FW, FE) |
-| `flags`, `movable`, `placed` | (N,) | FIXED, MACRO, PLACED, TERMINAL, PHYSICAL, ASIDE bits; masks |
+| `flags`, `movable`, `placed` | (N,) | FIXED, MACRO, PLACED, TERMINAL, PHYSICAL, ASIDE, REMOVED bits (REMOVED: a cell a netlist edit removed, kept as a tombstone); masks |
 | `p_cell`, `p_net`, `pin_off`, `pin_dir` | (P, ...) | pins: owner cell, net, offset from the cell center, direction |
 | `n_ptr`, `n_weight` | (E+1,), (E,) | nets as CSR over pins |
 | `die_box`, `core_box` | (D, 4) | per die |
@@ -118,7 +118,7 @@ Every metric also takes explicit positions, so it works inside an optimizer loop
 ## attar.naive
 
 Simple, tensorized engines, each a starting point to replace: `global_place` (ePlace / DREAMPlace electrostatics),
-`legalize` (Abacus by row class, then the PDN steps above), `place` (both), `detailed_place` (OpenROAD dpo's moves
-on the GPU), `cts`; for `before_fp`: `make_die`, `place_io`, `place_macros` (mixed-size GP, then macros on the
+`legalize` (Abacus by row class, then the PDN steps above), `place` (both), `detailed_place` (OpenROAD dpo's moves,
+batched on any device), `cts`; for `before_fp`: `make_die`, `place_io`, `place_macros` (mixed-size GP, then macros on the
 grid that puts their pins on tracks; `packing=True` for block-level designs) and `floorplan` (all three).
 [features.md](features.md) has a line on each; timing, routing and edits are design methods ([api.md](api.md)).
