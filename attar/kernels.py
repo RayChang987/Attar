@@ -13,6 +13,23 @@ import torch
 
 
 @contextlib.contextmanager
+def deterministic_off():
+    """Run the block with torch.use_deterministic_algorithms off. For code that is reproducible by construction (no
+    float atomics: the timer) and captures CUDA graphs: under the flag, PyTorch swaps scatter / index_put for sorting
+    versions that cannot be captured ("operation not permitted when stream is capturing"), e.g. when a timing
+    callback runs inside a deterministic global placement. The graph captured here is the one the flag-off run uses."""
+    prev, prev_w = torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled()
+    if not prev:
+        yield
+        return
+    torch.use_deterministic_algorithms(False)
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(prev, warn_only=prev_w)
+
+
+@contextlib.contextmanager
 def deterministic_algorithms():
     """Run the block with torch.use_deterministic_algorithms on, so that GPU results do not change from run to run
     (scatter adds sorted; kernels.cumsum a fixed-order scan). cuBLAS products are let through: on one stream they are

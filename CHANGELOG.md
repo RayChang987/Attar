@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Fixes
+- `d.place()` / `naive.global_place` twice on the same Design gave another placement for the same seed, even with
+  `deterministic=True`: the second global placement started from the orientations and pin offsets the first
+  legalizer had flipped (rail parity, PDN mirroring). Global placement now puts the cells it places back in the
+  orientation they were distilled with (`Design.reset_orient`). A first placement after `attar.load` is unchanged.
+  Found by a 465-run study of timing-driven placement that looped over seeds on one Design.
+- A timing callback inside `global_place(deterministic=True)` failed on designs with latches (nangate45/ibex:
+  `CUDA error: operation not permitted when stream is capturing`): under torch's deterministic flag, scatters in
+  the timer switch to sorting versions that a CUDA graph cannot capture. The timer, which has no float atomics,
+  now captures its graph with the flag off (`kernels.deterministic_off`); its results are the same bits.
+
 ## 1.0.10
 
 **Upgrading.** Nothing to do: the zoo is unchanged. GPU timing results can differ from 1.0.9's in the last bits

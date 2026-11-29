@@ -203,6 +203,9 @@ def global_place(d, target_density=0.9, stop_overflow=0.07, max_iters=2000, bins
 
     mvmask = d.movable if movable is None else movable
     mv = torch.nonzero(mvmask).flatten()
+    # the cells start from scratch, so in the orientation they were distilled with: pin offsets an earlier legalizer
+    # flipped would otherwise make the same seed give another placement on a second call
+    d.reset_orient(mv)
     fx = torch.nonzero(~mvmask & ((d.flags & (TERMINAL | ASIDE)) == 0)).flatten()
     size = d.size
     msize = size[mv]

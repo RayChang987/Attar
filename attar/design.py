@@ -81,6 +81,7 @@ class Design:
         self.facts = upgrade_facts(self.manifest.get('facts') or infer_facts(self.manifest, a), self.manifest)
         self.flags = T(a['c_flags'].astype(np.int32))
         self.orient = T(a['c_orient'].astype(np.int64))
+        self._orient0 = self.orient.clone()          # as distilled: a placement from scratch starts from it (reset_orient)
         self._pos = T(a['c_xy'].astype(np.float64) * s, torch.float32)        # lower-left, um
         m = a['c_master'].astype(np.int64)
         msize = a['m_size'].astype(np.float64) * s
@@ -483,6 +484,17 @@ class Design:
                                                                  + area * unplaced_mac.float())
         core = (self.core_box[:, 2] - self.core_box[:, 0]) * (self.core_box[:, 3] - self.core_box[:, 1])
         return num / (core - mac_area)
+
+    def reset_orient(self, cells=None):
+        """Put cells (mask or indices; default: the movable ones) back in the orientation they were distilled with, and
+        update sizes and pin offsets. A placement from scratch starts here, so that what an earlier legalizer flipped
+        (rail parity, PDN mirroring) does not carry into the next run: the same seed gives the same placement."""
+        cells = self.movable if cells is None else cells
+        orient = self.orient.clone()
+        orient[cells] = self._orient0[cells]
+        if not torch.equal(orient, self.orient):
+            self.orient = orient
+            self.update_orient()
 
     def update_orient(self):
         """Recompute the effective cell size and the pin offsets (relative to the cell center) after orient changes."""

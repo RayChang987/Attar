@@ -307,3 +307,42 @@ class TestDeterministicGlobalPlace(unittest.TestCase):
             naive.global_place(d, verbose=False, seed=0, deterministic=True)
             out.append(d.pos.clone())
         self.assertTrue(torch.equal(out[0], out[1]))
+
+    def test_same_design_twice(self):
+        """place() twice on one Design gives the same placement: the orientations (and pin offsets) the first
+        legalizer flipped do not carry into the second global placement (Design.reset_orient). On the CPU."""
+        try:
+            d = attar.load(SMALL, 'cpu', download=False)
+        except FileNotFoundError as e:
+            self.skipTest(str(e))
+        d.place(verbose=False)
+        p1, o1 = d.pos.clone(), d.orient.clone()
+        self.assertTrue(bool((d.orient != d._orient0).any()))          # the legalizer flipped cells
+        d.place(verbose=False)
+        self.assertTrue(torch.equal(d.pos, p1))
+        self.assertTrue(torch.equal(d.orient, o1))
+
+    def test_timing_callback_with_latches(self):
+        """A timing callback inside a deterministic global placement, on a design with latches: the timer's CUDA graph
+        is captured with torch's deterministic flag off (its sorting scatters cannot be captured); same result twice."""
+        if not torch.cuda.is_available():
+            self.skipTest('no GPU')
+        try:
+            d = attar.load('after_fp/orfs_nangate45/ibex', 'cuda', download=False)
+        except FileNotFoundError as e:
+            self.skipTest(str(e))
+        base = d.n_weight.clone()
+        out = []
+        for _ in range(2):
+            d.n_weight = base.clone()
+            seen = []
+
+            def cb(it, pos, info):
+                if not seen and info['overflow'] < 0.3:
+                    s = d.timing(pos).net_slack()
+                    seen.append(int(torch.isfinite(s).sum()))
+                    d.n_weight = base * torch.where(torch.isfinite(s) & (s < 0), 3.0, 1.0).to(base.dtype)
+            naive.global_place(d, verbose=False, seed=0, deterministic=True, callback=cb)
+            self.assertTrue(seen)
+            out.append(d.pos.clone())
+        self.assertTrue(torch.equal(out[0], out[1]))

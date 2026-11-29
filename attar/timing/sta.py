@@ -2153,15 +2153,19 @@ class Timer:
             replay = self._graph is not None
             t0 = time.perf_counter()
             if self._graph is None:
+                from ..kernels import deterministic_off
                 self._pos_buf = pos.detach().clone()
-                st_ = torch.cuda.Stream(); st_.wait_stream(torch.cuda.current_stream())
-                with torch.cuda.stream(st_):                # warm-up before the capture (results dropped)
-                    for _ in range(2):
-                        self._run_core(self._pos_buf)
-                torch.cuda.current_stream().wait_stream(st_)
-                g = torch.cuda.CUDAGraph()
-                with torch.cuda.graph(g):
-                    self._g_out = self._run_core(self._pos_buf)
+                # the timer has no float atomics: it is reproducible without torch's deterministic flag, whose
+                # sorting scatters cannot be captured (a timing callback inside a deterministic global placement)
+                with deterministic_off():
+                    st_ = torch.cuda.Stream(); st_.wait_stream(torch.cuda.current_stream())
+                    with torch.cuda.stream(st_):            # warm-up before the capture (results dropped)
+                        for _ in range(2):
+                            self._run_core(self._pos_buf)
+                    torch.cuda.current_stream().wait_stream(st_)
+                    g = torch.cuda.CUDAGraph()
+                    with torch.cuda.graph(g):
+                        self._g_out = self._run_core(self._pos_buf)
                 self._graph = g
             self._pos_buf.copy_(pos)
             self._graph.replay()
