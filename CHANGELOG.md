@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.12
+
+No change to the package's code: this release carries the README and the Colab notebooks as they are now to PyPI.
+
+Changes
+- The Colab notebooks show the baselines their papers compare against, in the same run, and end with each paper's
+  claims next to our full reproduction and the run itself, plus a verdict.
+- `p11_attar_superblue18.ipynb` places superblue18 four ways in one run (wirelength only, net weights by slack,
+  DATE 2025's pin pairs, P11) and checks both papers' claims; `date25_attar_superblue18.ipynb` is gone (its method is
+  section 2 there).
+- LATTE (now on aes) and SROA start from Attar's own placement; no embedded DREAMPlace or ABCDPlace placements. Their
+  tables say what that changes against the papers' DREAMPlace start.
+- Figures restyled, one palette fixed per method across the notebooks.
+
 ## 1.0.11
 
 **Upgrading.** The global router's pins and trees are now OpenROAD's; it reads the pins' shapes from the zoo's
