@@ -1,8 +1,9 @@
-"""LEF reader: only what the distillation keeps (macro size and class, pin boxes, sites, routing layers)."""
+"""LEF reader: only what the distillation keeps (macro size and class, pin boxes, sites, routing layers), and which
+placement rules the LEF states that Attar does not check (attar.rules.scope)."""
 
 
 class Macro:
-    __slots__ = ('name', 'cls', 'w', 'h', 'pins', 'pin_loc', 'pin_layer', 'pin_dir', 'sym', 'shapes')
+    __slots__ = ('name', 'cls', 'w', 'h', 'pins', 'pin_loc', 'pin_layer', 'pin_dir', 'sym', 'shapes', 'site', 'edge_type')
 
     def __init__(self, name):
         self.name, self.cls, self.w, self.h = name, '', 0.0, 0.0
@@ -14,14 +15,19 @@ class Macro:
         self.sym = set()   # SYMMETRY: 'X', 'Y', 'R90'
         self.shapes = []   # (layer, (x0, y0, x1, y1), 'PIN' | 'OBS', pin name | None): every pin port and OBS
         #                    rectangle, in file order
+        self.site = None   # SITE the macro is placed on (None: not stated)
+        self.edge_type = False   # PROPERTY LEF58_EDGETYPE: its edges have types (cell edge spacing rules)
 
 
 def read_lef(paths, macros=None, tech=None):
     """Read LEF files into macros {name: Macro} and tech {'sites': {}, 'layers': [...], 'vias': {name: [(layer,
-    (x0, y0, x1, y1))]}} (microns)."""
+    (x0, y0, x1, y1))]}, 'overlap_layers': {names of TYPE OVERLAP layers}, 'cell_edge_spacing': bool (a
+    CELLEDGESPACINGTABLE is stated)} (microns)."""
     macros = {} if macros is None else macros
     tech = {'sites': {}, 'layers': [], 'vias': {}} if tech is None else tech
     tech.setdefault('vias', {})
+    tech.setdefault('overlap_layers', set())
+    tech.setdefault('cell_edge_spacing', False)
     for path in paths:
         mac = pin = layer = site = via = None; via_layer = None
         box = None; use = 'SIGNAL'; props = False; shape_layer = None; obs = False; loc = [0.0, 0.0, 0]
@@ -31,6 +37,8 @@ def read_lef(paths, macros=None, tech=None):
                 if not t:
                     continue
                 k = t[0]
+                if 'CELLEDGESPACINGTABLE' in line:   # LEF58 library property (or its definition's default value)
+                    tech['cell_edge_spacing'] = True
                 if props:  # PROPERTYDEFINITIONS lists 'MACRO <prop> <type> ;' entries, not macros
                     props = not (k == 'END' and t[1:2] == ['PROPERTYDEFINITIONS'])
                     continue
@@ -85,6 +93,10 @@ def read_lef(paths, macros=None, tech=None):
                         mac.w, mac.h = float(t[1]), float(t[3])
                     elif k == 'SYMMETRY':
                         mac.sym = {v.rstrip(';') for v in t[1:] if v.rstrip(';')}
+                    elif k == 'SITE' and len(t) > 1:
+                        mac.site = t[1].rstrip(';')
+                    elif k == 'PROPERTY' and len(t) > 1 and t[1] in ('LEF58_EDGETYPE', 'EDGETYPE'):
+                        mac.edge_type = True
                     elif k == 'END' and len(t) > 1 and t[1] == mac.name:
                         macros[mac.name] = mac; mac = None
                 elif via is not None:
@@ -110,6 +122,8 @@ def read_lef(paths, macros=None, tech=None):
                         # first tech; ICCAD 2025's design LEFs repeat the layers with WIDTH 0)
                         if layer.get('type') == 'ROUTING' and all(l['name'] != layer['name'] for l in tech['layers']):
                             tech['layers'].append(layer)
+                        elif layer.get('type') == 'OVERLAP':
+                            tech['overlap_layers'].add(layer['name'])
                         layer = None
                 elif site is not None:
                     if k == 'SIZE':

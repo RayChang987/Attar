@@ -197,6 +197,8 @@ def legalize(d, max_rounds=5, window=8, col_cells=8.0, improve=True, passes=3, v
     PDN (Evaluator.pin_access), at the same cost as a pin on a blockage; False: OpenROAD dpl's PDN rule only, as up
     to 1.0.7. Legality is dpl's either way."""
     d.require('legalize')
+    from ..rules.scope import warn_unchecked
+    warn_unchecked(d, 'naive.legalize')
     if method is None:
         from .abacus import available, error
         method = 'abacus' if available() else 'columns'

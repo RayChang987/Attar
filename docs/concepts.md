@@ -66,6 +66,21 @@ Attar writes from the IR:
 Floorplan changes (IO pins, die, rows, macros an engine fixed) are stamped onto the frame first. The fact is only claimed when frame plus
 IR give back the source design. Bookshelf, YAL and GSRC designs have no frame and do not export.
 
+## What legality covers
+
+`Evaluator.legality()` checks rows, sites, the row area, overlaps (each cell as its SIZE box, `k = height / row
+height` rows tall), rail parity and the PDN rules below. A design can state more, and Attar does not check it yet:
+cell edge spacing (`LEF58_CELLEDGESPACINGTABLE`), cells larger than their SIZE box (OBS on an `OVERLAP` layer),
+cells bound to one type of row (rows of two sites of the same size, such as half-row-extended cells' `_UP` / `_DN`
+rows), hard placement blockages, fence regions, and cell heights that are not a whole number of rows. The source
+LEF / DEF name these at distillation (`d.manifest['rules_not_checked']`; `attar.rules.scope`). Then a placement can
+pass every check and still be illegal, so `legality()` says so: `legal_checked` is the verdict of the rules it
+checks, `unchecked` lists the others, and `legal` is `True` only when nothing is left unchecked (`False` when a
+checked rule fails, `None`, unknown, otherwise). `d.status()` shows a `rules` and a `legality` line, the plot's
+badge reads "legality unknown", and `naive.legalize` / `detailed_place` warn once that their result keeps only the
+rules Attar checks. In the zoo: the fence regions and hard blockages of 11 ISPD 2015 designs and ispd19_test5, and
+the soft blocks of IBM-HB+ (heights off the row grid); soft placement blockages (cva6, coralnpu) bind nothing.
+
 ## The PDN as a placement rule
 
 From the `pdn` fact come OpenROAD dpl's rules: PG via metal, grown by the layer spacing, must stay clear of signal
@@ -109,7 +124,7 @@ cells (fill, spacers: flag `ASIDE`); engines ignore them and export writes them 
 ev = attar.Evaluator(d, fast=True)       # fast: CUDA-graph HPWL
 ev.hpwl()                                 # exact pin-to-pin HPWL (0-d tensor, no host sync)
 ev.hpwl_batch(P)                          # (B, N, 2) placements at once
-ev.legality()                             # rows, sites, overlaps, rail parity, PDN
+ev.legality()                             # rows, sites, overlaps, rail parity, PDN; legal None: rules not checked
 ev.evaluate(metrics=('hpwl', 'steiner_wirelength', 'rudy', 'density_overflow', 'legality'))
 ```
 

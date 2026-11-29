@@ -106,7 +106,7 @@ with `route.read_shapes` + `route.pins_from_shapes` or `route.read_pin_locations
 | `hpwl(pos)`, `hpwl_batch(P)`, `hpwl_per_net(pos)` | exact HPWL; of a batch (B, N, 2); per net |
 | `star_wirelength(pos)`, `steiner_wirelength(pos)` | star model; rectilinear Steiner estimate |
 | `rudy(pos)`, `density_overflow(pos)` | congestion and density |
-| `legality(pos, per_cell=False, ignore=None)` | counts (wrong_rail, off_row, outside_rows, off_site, overlapping, pdn_blocked) and `legal` |
+| `legality(pos, per_cell=False, ignore=None)` | counts (wrong_rail, off_row, outside_rows, off_site, overlapping, pdn_blocked), `legal_checked` (the rules Attar checks hold), `unchecked` (the design's rules it does not check) and `legal` (True / False / None: unknown) |
 | `pin_access(pos=None, per_pin=False, per_cell=False)` | signal pins the router cannot reach past the PDN (facts `pdn`, `tracks`); any PDK ([validation](validation/pin_access.md)) |
 | `displacement(pos, ref=None, cells=None)` | per-cell move from `ref`, as OpenROAD dpl reports it |
 | `evaluate(pos, metrics=(...))` | a report dict |

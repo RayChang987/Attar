@@ -643,9 +643,11 @@ def detailed_place(d, ops=('gs', 'vs', 'ro', 'flip'), passes=10, tol=0.01, windo
     from ..evaluator import Evaluator
     ev = Evaluator(d)
     L = ev.legality()
-    if not L['legal']:
+    if not L['legal_checked']:
         raise RuntimeError('detailed_place needs a legal placement (%s): run naive.legalize first'
-                           % {k: v for k, v in L.items() if v and k not in ('cells', 'legal')})
+                           % {k: v for k, v in L.items() if v and k not in ('cells', 'legal', 'legal_checked', 'unchecked')})
+    from ..rules.scope import warn_unchecked
+    warn_unchecked(d, 'naive.detailed_place')
     t0 = time.time()
     W = min(4, max(2, int(window)))
     tol = max(float(tol), 0.01)
@@ -680,7 +682,7 @@ def detailed_place(d, ops=('gs', 'vs', 'ro', 'flip'), passes=10, tol=0.01, windo
     disp = ev.displacement(d.pos, pos0)
     stats.update({'hpwl_after': h1, 'hpwl_change_pct': 100 * (h1 / h0 - 1) if h0 else 0.0, 'legal': L['legal'],
                   'displacement': disp, 'seconds': time.time() - t0})
-    if not L['legal']:
+    if not L['legal_checked']:
         raise RuntimeError('detailed placement left the placement illegal: %s (a bug)' % L)
     if verbose:
         print('  dp: HPWL %.6g -> %.6g (%+.2f%%), %d cells moved, mean displacement %.3f, %.2fs'

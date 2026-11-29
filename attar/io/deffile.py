@@ -32,8 +32,9 @@ def _statements(f, end):
 
 
 def read_def(path):
-    d = {'design': None, 'dbu': None, 'die': None, 'rows': [], 'comps': [], 'pins': [], 'nets': [], 'blockages': 0, 'pg_pins': 0,
-         'regions': 0, 'groups': 0, 'tracks': []}
+    d = {'design': None, 'dbu': None, 'die': None, 'rows': [], 'comps': [], 'pins': [], 'nets': [], 'blockages': 0,
+         'blockages_hard': 0, 'pg_pins': 0,
+         'regions': 0, 'regions_fence': 0, 'groups': 0, 'tracks': []}
     with open(path, errors='replace') as f:
         for line in f:
             if line.startswith('DESIGN '):
@@ -57,8 +58,12 @@ def read_def(path):
                 for s in _statements(f, 'END BLOCKAGES'):
                     if s.split()[1:2] == ['PLACEMENT']:
                         d['blockages'] += 1
+                        if not {'SOFT', 'PARTIAL'} & set(s.split()):   # soft / partial: a density limit, not legality
+                            d['blockages_hard'] += 1
             elif line.startswith('REGIONS'):
-                d['regions'] = sum(1 for s in _statements(f, 'END REGIONS') if s.strip().startswith('-'))
+                regs = [s for s in _statements(f, 'END REGIONS') if s.strip().startswith('-')]
+                d['regions'] = len(regs)
+                d['regions_fence'] = sum(1 for s in regs if 'GUIDE' not in s.split())   # a guide does not bind
             elif line.startswith('GROUPS'):
                 d['groups'] = sum(1 for s in _statements(f, 'END GROUPS') if s.strip().startswith('-'))
             elif line.startswith('COMPONENTS'):

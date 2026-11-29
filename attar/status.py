@@ -8,7 +8,7 @@ import torch
 
 from .facts import CAPABILITIES, DESCRIBE, FACTS, INTERNAL_FACTS, PLACE_STEPS
 
-OK, NO = '✅', '❌'   # ✅ ❌
+OK, NO, UNKNOWN = '✅', '❌', '❓'   # ✅ ❌
 PROV_WIDTH = 18       # provenance column; longer provenances push their detail right
 SECTIONS = ('Problem facts', 'Solution state', 'Capabilities')
 
@@ -131,6 +131,10 @@ def status(d):
             L.append(_line(OK, w, f, _detail(d, f), pw, d.facts[f]))
         else:
             L.append(_line(NO, w, f, _why_missing(d, f), pw, '-'))
+    from .rules.scope import describe, unchecked
+    rules = unchecked(d)
+    if rules:
+        L.append(_line(UNKNOWN, w, 'rules', 'not checked by Attar: ' + describe(rules), pw, '-'))
     L += ['', 'Solution state']
     n_unplaced = int((~d.placed & d.movable).sum())
     snaps = ', '.join(d.snapshots) or 'none'
@@ -138,6 +142,19 @@ def status(d):
         L.append(_line(OK, w, 'placement', 'all movable cells placed  (snapshots: %s)' % snaps))
     else:
         L.append(_line(NO, w, 'placement', '%d movable cells unplaced  (snapshots: %s)' % (n_unplaced, snaps)))
+    if 'placement' in have and 'rows' in d.facts and bool(d.movable.any()):
+        from .evaluator import Evaluator
+        G = Evaluator(d).legality()
+        if not G['legal_checked']:
+            bad = {k: v for k, v in G.items() if v and k not in ('cells', 'legal', 'legal_checked', 'unchecked')}
+            L.append(_line(NO, w, 'legality', 'not legal (checked now): ' + ', '.join('%s %s' % (k.replace('_', ' '), v)
+                                                                                      for k, v in bad.items())))
+        elif rules:
+            L.append(_line(UNKNOWN, w, 'legality', 'unknown: the rules Attar checks hold (rows, sites, overlaps, rails'
+                                                   '%s); the rules above are not checked' % (', PDN pins' if 'pdn' in d.facts else '')))
+        else:
+            L.append(_line(OK, w, 'legality', 'legal (checked now: rows, sites, overlaps, rails%s)'
+                           % (', PDN pins' if 'pdn' in d.facts else '')))
     fp_ok, fp_issues = d.floorplan_legal()
     L.append(_line(OK if fp_ok else NO, w, 'floorplan', 'legal (checked now: macros in place and apart, IO pins in the '
                                                          'die)' if fp_ok else 'not legal: ' + '; '.join(fp_issues)))

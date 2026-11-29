@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+**Upgrading.** `Evaluator.legality()['legal']` can now be `None`: every rule Attar checks holds, but the design states
+placement rules it does not check, so the placement's legality is unknown. Code that needs Attar's own verdict reads
+the new `legal_checked`; `unchecked` lists the other rules. Designs with none of them (224 of the 262 in the zoo) are
+unchanged.
+
+Changes
+- Placement rules Attar does not check are named, not passed over (`attar.rules.scope`): cell edge spacing
+  (`LEF58_CELLEDGESPACINGTABLE` with `LEF58_EDGETYPE` masters), cells larger than their SIZE box (OBS on an `OVERLAP`
+  layer reaching past it), row types (cells bound to a site whose rows cover only some row positions, as
+  half-row-extended cells' `_UP` / `_DN` rows), hard placement blockages (soft and partial ones bind nothing), fence
+  regions (guides bind nothing), and cell heights that are not a whole number of rows. Distillation writes the LEF /
+  DEF ones to the manifest (`rules_not_checked`); for IRs distilled before, fence regions come from `not_stored` and
+  hard blockages from the frame DEF; cell heights are checked on the IR.
+- `legality()` adds `legal_checked` and `unchecked`; `legal` is `None` when only unchecked rules stand between the
+  placement and a verdict. `d.status()` shows the rules (❓ rules) and the placement's legality, checked when it is
+  called; `d.plot()`'s badge reads "legality unknown"; `naive.place` prints it; `naive.legalize` and
+  `naive.detailed_place` warn once per design that they keep only the rules Attar checks (their own pre- and
+  post-conditions use `legal_checked`).
+- On a TSMC JDP half-row-extended benchmark (ASAP7 with `_UP` / `_DN` cells), `d.place()` used to report legal while
+  67% of the `_UP` / `_DN` cells sat on the wrong row type, 988 of 1007 extensions overlapped another cell and 1041
+  pairs broke the edge spacing; it now reports legality unknown and names the three rules.
+- In the zoo: the fence regions and hard blockages of 11 ISPD 2015 designs and ispd19_test5, and the soft blocks of
+  the 26 IBM-HB+ designs (heights off the row grid), now report legality unknown.
 ## 1.0.12
 
 No change to the package's code: this release carries the README and the Colab notebooks as they are now to PyPI.

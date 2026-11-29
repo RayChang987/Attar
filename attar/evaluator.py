@@ -246,6 +246,11 @@ class Evaluator:
     def legality(self, pos=None, tol=1e-3, per_cell=False, ignore=None):
         """Placement legality of the movable standard cells: on a row, on the site grid, inside the rows, no overlap
         with any other cell or fixed object. Multi-row cells occupy k = height / row height consecutive rows.
+        'legal_checked': every rule Attar checks holds. 'unchecked': the placement rules the design states that it
+        does not check (attar.rules.scope: cell edge spacing, cells larger than their SIZE box, row types, hard
+        placement blockages, fence regions, cell heights off the row grid), [{'rule', 'detail', 'count'}].
+        'legal': True when legal_checked and nothing is unchecked, False when a checked rule fails, None (unknown)
+        when every checked rule holds but some rule is not checked.
         per_cell: also 'illegal', a bool mask over the cells (the movable standard cells that break any of the rules;
         with the design's positions, cells not placed yet count as illegal). ignore: cells (bool mask) left out as
         obstacles: nothing counts as overlapping them (e.g. the cells about to be placed again)."""
@@ -321,8 +326,12 @@ class Evaluator:
         if 'pdn' in self.d.facts:
             from .rules import pdn
             res['pdn_blocked'] = int((pdn.conflicts(self.d, pos=p) & mv).sum())
-        res['legal'] = res['off_row'] == res['outside_rows'] == res['off_site'] == res['overlapping'] == res['wrong_rail'] \
+        ok = res['off_row'] == res['outside_rows'] == res['off_site'] == res['overlapping'] == res['wrong_rail'] \
             == res.get('pdn_blocked', 0) == 0
+        from .rules.scope import unchecked
+        res['unchecked'] = unchecked(self.d)
+        res['legal_checked'] = ok
+        res['legal'] = (None if res['unchecked'] else True) if ok else False
         if per_cell:
             ill = ~inside | ~on_site | bad | wrong_rail
             if pos is None:

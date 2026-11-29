@@ -38,22 +38,29 @@ def _rects(xy, wh):
 
 
 def _legal_status(d, pos, own):
-    """(True / False / None when there is nothing to judge, the problems, mask of the macros outside their core):
-    Design.floorplan_check of what is drawn; with the design's own placement on rows, Evaluator.legality too."""
+    """(True / False / 'unknown' / None when there is nothing to judge, the problems, mask of the macros outside their
+    core): Design.floorplan_check of what is drawn; with the design's own placement on rows, Evaluator.legality too
+    ('unknown': every rule Attar checks holds, but the design states rules it does not check)."""
     import torch
     judged = len(d.macros) > 0 and ('floorplan.macros' in d.facts or not own) and 'floorplan.die' in d.facts
     issues, out = [], np.zeros(len(pos), bool)
     if judged:
         issues, o = d.floorplan_check(None if own else torch.as_tensor(pos, device=d.device, dtype=d.pos.dtype))
         out = o.cpu().numpy()
+    unknown = []
     if own and d.has('placement') and 'rows' in d.facts and bool(d.movable.any()):
         from .evaluator import Evaluator
         L = Evaluator(d).legality()
         judged = True
-        if not L['legal']:
-            bad = sum(v for k, v in L.items() if k not in ('cells', 'legal'))
+        if not L['legal_checked']:
+            bad = sum(v for k, v in L.items() if k not in ('cells', 'legal', 'legal_checked', 'unchecked'))
             issues.append('%s cell problems' % '{:,}'.format(bad))
-    return (None if not judged else not issues), issues, out
+        unknown = [r['rule'].replace('_', ' ') for r in L['unchecked']]
+    if not judged:
+        return None, issues, out
+    if not issues and unknown:
+        return 'unknown', ['%d rule%s not checked' % (len(unknown), '' if len(unknown) == 1 else 's')], out
+    return not issues, issues, out
 
 
 def _connections(d, pos, size, nodes, max_lines, max_degree=32):
@@ -436,8 +443,10 @@ def _title_block(fig, ax, d, t, s, die, n_io, title, status, issues, note=None):
                                   (headline, dict(fontsize=8.5, fontweight='bold', color=t['text'])),
                                   ('   ' + details, dict(fontsize=8.5, color=t['text2']))], fig.canvas.get_renderer())
     if status is not None:
-        fg, bg = (t['ok'], t['ok_bg']) if status else (t['bad'], t['bad_bg'])
-        fig.text(1 - L, 0.968, ('✓  legal' if status else '✗  not legal'), ha='right', va='top', fontsize=10,
+        fg, bg = ((t['text2'], t['row']) if status == 'unknown' else (t['ok'], t['ok_bg']) if status else
+                  (t['bad'], t['bad_bg']))
+        badge = '?  legality unknown' if status == 'unknown' else '✓  legal' if status else '✗  not legal'
+        fig.text(1 - L, 0.968, badge, ha='right', va='top', fontsize=10,
                  fontweight='bold', color=fg, bbox=dict(boxstyle='round,pad=0.45,rounding_size=0.8', fc=bg, ec='none'))
         if issues:
             fig.text(1 - L, 0.926, ', '.join(issues), ha='right', va='top', fontsize=8, color=fg)

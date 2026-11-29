@@ -75,5 +75,7 @@ def place(d, target_density=None, verbose=True, gp_args=None, lg_args=None, macr
            'gp_seconds': gp['seconds'], 'lg_seconds': lg['seconds'], 'mean_disp': lg['mean_disp'], 'seconds': time.time() - t0}
     if verbose:
         print('  place: GP %d it (%.2fs), LG (%.2fs), HPWL %.4g (GP %.4g), legal %s, %.2fs'
-              % (gp['iterations'], gp['seconds'], lg['seconds'], res['hpwl'], gp['hpwl'], res['legal'], res['seconds']))
+              % (gp['iterations'], gp['seconds'], lg['seconds'], res['hpwl'], gp['hpwl'],
+                 'unknown (rules not checked: %s)' % ', '.join(r['rule'] for r in leg['unchecked'])
+                 if res['legal'] is None else res['legal'], res['seconds']))
     return res
