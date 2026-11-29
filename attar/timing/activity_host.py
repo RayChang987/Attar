@@ -1,63 +1,33 @@
 """attar.timing.power's expression activities on the CPU in C++ (attar/timing/csrc/activity.cpp): Power::evalActivity's
 BDD path per expression entry, as _Exprs.activity (the PyTorch reference, kept on the GPU). The power propagation
 evaluates a level's entries at a time, and on the CPU the PyTorch version is dominated by the per-operation cost
-(a few hundred small operations per level and register pass). Built with g++ on first use into ~/.cache/attar and
-loaded with ctypes; available() is False when that fails (the PyTorch path is kept)."""
+(a few hundred small operations per level and register pass). Built with g++ on first use (attar.cbuild);
+available() is False when that fails (the PyTorch path is kept)."""
 import ctypes
-import hashlib
 import os
-import subprocess
 
 import numpy as np
 import torch
 
+from .. import cbuild
+
 _SRC = os.path.join(os.path.dirname(__file__), 'csrc', 'activity.cpp')
-_LIB = None
-_ERR = None
 
 
-def _threads():
-    """PyTorch's intra-op thread count (the physical cores by default): with as many OpenMP threads as logical CPUs
-    the two runtimes' spinning threads contend (a 20x slowdown measured on a 10-core / 20-thread CPU)."""
-    return max(1, torch.get_num_threads())
+def _setup(lib):
+    P, I64, F, I = ctypes.c_void_p, ctypes.c_int64, ctypes.c_float, ctypes.c_int
+    lib.attar_activity.argtypes = [I64, I64, I64] + [P] * 11 + [I64, I64, F, F, F, F, P, P, I]
+    lib.attar_activity.restype = I
+    lib.attar_activity_sweep.argtypes = [I64] + [P] * 17 + [P] * 11 + [P] * 11 + [I64, I64, F, F, F, F, F, I]
+    lib.attar_activity_sweep.restype = I
 
 
-def _build():
-    global _LIB, _ERR
-    if _LIB is not None or _ERR is not None:
-        return _LIB
-    try:
-        with open(_SRC, 'rb') as f:
-            src = f.read()
-        tag = hashlib.sha1(src).hexdigest()[:12]
-        cache = os.path.join(os.path.expanduser('~'), '.cache', 'attar')        # as paths.zoo_dir: no environment
-        os.makedirs(cache, exist_ok=True)
-        so = os.path.join(cache, 'activity_%s.so' % tag)
-        if not os.path.exists(so):
-            tmp = so + '.%d.tmp' % os.getpid()
-            # no FMA contraction: the same rounding as the PyTorch path's separate operations
-            subprocess.run(['g++', '-O3', '-std=c++17', '-fopenmp', '-ffp-contract=off', '-shared', '-fPIC', _SRC,
-                            '-o', tmp], check=True, capture_output=True, text=True)
-            os.replace(tmp, so)
-        lib = ctypes.CDLL(so)
-        P, I64, F, I = ctypes.c_void_p, ctypes.c_int64, ctypes.c_float, ctypes.c_int
-        lib.attar_activity.argtypes = [I64, I64, I64] + [P] * 11 + [I64, I64, F, F, F, F, P, P, I]
-        lib.attar_activity.restype = I
-        lib.attar_activity_sweep.argtypes = [I64] + [P] * 17 + [P] * 11 + [P] * 11 + [I64, I64, F, F, F, F, F, I]
-        lib.attar_activity_sweep.restype = I
-        _LIB = lib
-    except Exception as e:  # noqa: BLE001  (no compiler: the caller falls back)
-        _ERR = '%s: %s' % (type(e).__name__, getattr(e, 'stderr', '') or e)
-    return _LIB
-
-
-def available():
-    return _build() is not None
-
-
-def error():
-    _build()
-    return _ERR
+# no FMA contraction: the same rounding as the PyTorch path's separate operations
+_HELPER = cbuild.Helper('activity', _SRC, ['-O3', '-std=c++17', '-fopenmp', '-ffp-contract=off', '-shared', '-fPIC'],
+                        _setup)
+_build = _HELPER.lib
+_threads = cbuild.threads
+available, error = _HELPER.available, _HELPER.error
 
 
 def _c(t, dt):

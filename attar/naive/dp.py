@@ -38,8 +38,9 @@ from ..rules import pdn as PDN
 from ..rules import pin_access as PA
 from ..rules import rails as RL
 from ..rules.rails import base_rows as _base_rows
-from .rowops import BIG, _locate, _segments
+from .rowops import BIG, _locate, _segments, nearest_row
 from ..gpu import explain_oom
+from ..kernels import expand
 
 SKIP_NETS = 100               # dpo skipNetsLargerThanThis_: nets with this many pins or more are not costed
 MIRROR = {0: 4, 5: 1}         # N -> FN, FS -> S: a cell mirrored left-right stays mirrored where it goes
@@ -66,8 +67,8 @@ class _DP:
         rlo, rhi = RL.rows_spanned(ys, hb, d.pos[blk, 1], d.pos[blk, 1] + d.size[blk, 1])
         rlo = rlo.clamp(max=self.R)
         n = (rhi - rlo).clamp(min=0)
-        rep = torch.repeat_interleave(torch.arange(len(blk), device=dev), n)
-        rows = rlo[rep] + (torch.arange(len(rep), device=dev) - torch.repeat_interleave(torch.cumsum(n, 0) - n, n))
+        rep, _rk = expand(n)
+        rows = rlo[rep] + _rk
         i = blk[rep]
         a = ((p[i, 0] - self.rx0[rows]) / self.sw[rows] + 1e-3).floor()
         b = ((p[i, 0] + d.size[i, 0].double() - self.rx0[rows]) / self.sw[rows] - 1e-3).ceil()
@@ -147,8 +148,7 @@ class _DP:
         valid = mv_cells >= 0
         cc = mv_cells.clamp(min=0)
         cnt = torch.where(valid, self.cell_ptr[cc + 1] - self.cell_ptr[cc], torch.zeros_like(cc)).reshape(-1)
-        slot = torch.repeat_interleave(torch.arange(C * M, device=dev), cnt)
-        off = torch.arange(len(slot), device=dev) - torch.repeat_interleave(torch.cumsum(cnt, 0) - cnt, cnt)
+        slot, off = expand(cnt)
         pin = self.pin_by_cell[self.cell_ptr[cc.reshape(-1)[slot]] + off]
         net = d.p_net[pin]
         keep = self.net_ok[net]
@@ -160,8 +160,7 @@ class _DP:
         pc, pn = key // E, key % E
         # every pin of each pair's net
         dg = self.deg[pn]
-        rep = torch.repeat_interleave(torch.arange(len(key), device=dev), dg)
-        po = torch.arange(len(rep), device=dev) - torch.repeat_interleave(torch.cumsum(dg, 0) - dg, dg)
+        rep, po = expand(dg)
         pins = d.n_ptr[pn][rep] + po
         pcell = d.p_cell[pins]
         # is the pin's cell moved in this candidate? which slot?
@@ -185,13 +184,12 @@ class _DP:
 
     def nets_of(self, mv_cells):
         """(candidate, costed net) pairs of the candidates' cells, unique."""
-        d, dev = self.d, self.dev
+        d = self.d
         C, M = mv_cells.shape
         valid = mv_cells >= 0
         cc = mv_cells.clamp(min=0)
         cnt = torch.where(valid, self.cell_ptr[cc + 1] - self.cell_ptr[cc], torch.zeros_like(cc)).reshape(-1)
-        slot = torch.repeat_interleave(torch.arange(C * M, device=dev), cnt)
-        off = torch.arange(len(slot), device=dev) - torch.repeat_interleave(torch.cumsum(cnt, 0) - cnt, cnt)
+        slot, off = expand(cnt)
         pin = self.pin_by_cell[self.cell_ptr[cc.reshape(-1)[slot]] + off]
         net = d.p_net[pin]
         keep = self.net_ok[net]
@@ -230,8 +228,7 @@ class _DP:
             return ok
         d = self.d
         cnt = self.cell_ptr[cells + 1] - self.cell_ptr[cells]
-        owner = torch.repeat_interleave(torch.arange(len(cells), device=self.dev), cnt)
-        off = torch.arange(len(owner), device=self.dev) - torch.repeat_interleave(torch.cumsum(cnt, 0) - cnt, cnt)
+        owner, off = expand(cnt)
         pins = self.pin_by_cell[self.cell_ptr[cells][owner] + off]
         lay = self.pin_layer[pins]
         k = lay >= 0
@@ -398,16 +395,14 @@ def _optimal_region(S, cells):
     d, dev = S.d, S.dev
     n = len(cells)
     cnt = S.cell_ptr[cells + 1] - S.cell_ptr[cells]
-    owner = torch.repeat_interleave(torch.arange(n, device=dev), cnt)
-    off = torch.arange(len(owner), device=dev) - torch.repeat_interleave(torch.cumsum(cnt, 0) - cnt, cnt)
+    owner, off = expand(cnt)
     pin = S.pin_by_cell[S.cell_ptr[cells][owner] + off]
     net = d.p_net[pin]
     keep = S.net_ok[net]
     pin, owner, net = pin[keep], owner[keep], net[keep]
     # every other pin of each (cell pin, net)
     dg = S.deg[net]
-    rep = torch.repeat_interleave(torch.arange(len(pin), device=dev), dg)
-    po = torch.arange(len(rep), device=dev) - torch.repeat_interleave(torch.cumsum(dg, 0) - dg, dg)
+    rep, po = expand(dg)
     other = d.n_ptr[net][rep] + po
     oc = d.p_cell[other]
     mine = oc == cells[owner[rep]]
@@ -476,9 +471,7 @@ def _global_swap_pass(S, stats, max_batches=20, vertical=False, gen=None):
             up = yj > cy[a]
             rj = torch.where(up, torch.clamp(S.row[ti] + step, max=S.R - 1), torch.clamp(S.row[ti] - step, min=0))
         else:
-            rj = torch.searchsorted(ysd, yj).clamp(1, S.R - 1) if S.R > 1 else torch.zeros_like(a)
-            if S.R > 1:
-                rj = torch.where((yj - ysd[rj - 1]).abs() <= (ysd[rj] - yj).abs(), rj - 1, rj)
+            rj = nearest_row(ysd, yj)
         xs_t = ((xj - S.rx0[rj]) / S.sw[rj])                                            # target left, row sites
         # target segment: the one of row rj whose [s0, s1] holds xj
         key = S.seg_row.double() * BIG + S.s0

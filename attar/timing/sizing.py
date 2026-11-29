@@ -24,9 +24,11 @@ def lib_cell(d, name):
 def cell_index(d, cell):
     """A cell given by index or instance name -> its index."""
     if isinstance(cell, str):
-        if getattr(d, '_cell_id', None) is None:
-            d._cell_id = {n: i for i, n in enumerate(d.names['cells'])}
-        return d._cell_id[cell]
+        idx, plain = d._cell_ids()
+        i = idx.get(cell)
+        if i is None:
+            i = plain.get(cell.replace('\\', ''))
+        return int(d.cell_index(cell)[0]) if i is None else i      # unknown: Design.cell_index's KeyError
     return int(cell)
 
 

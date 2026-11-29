@@ -96,12 +96,7 @@ def main():
         names = d.names['layers']
         lv = {n: i + 1 for i, n in enumerate(names)}
         g = R.grid(d)
-        horiz = {i + 1: bool(h) for i, h in enumerate(g['horizontal'])}
-        tracks = {}
-        for i in range(len(names)):
-            init, pitch, cnt = R._layer_tracks(d.raw, i, horiz[i + 1])
-            if cnt:
-                tracks[i + 1] = (init, pitch)
+        tracks, horiz = R.grt_tracks(d, g)
         hi = lv[d.manifest['routing']['layers'][1]]
         route.pins_from_shapes(d, rt, route.read_shapes(os.path.join(out, 'shapes.txt')), hi, g['tile'], tracks, horiz)
         tg, found = route.read_pin_locations(d, os.path.join(out, 'pins.loc'))

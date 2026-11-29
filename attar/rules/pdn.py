@@ -13,6 +13,7 @@ import torch
 
 from ..io.deffile import PG_FILL, PG_VIA, PG_VWIRE
 from ..io.distill import TERMINAL
+from ..kernels import expand
 
 
 def _subtract_many(parts, owner, wires, w_owner):
@@ -95,12 +96,7 @@ def pin_blockages(d):
     d._pdn_blockages = res
     return res
 
-def _expand(cnt):
-    """For counts (N,): the owner index and the rank within the owner of each of the sum(cnt) entries."""
-    dev = cnt.device
-    owner = torch.repeat_interleave(torch.arange(len(cnt), device=dev), cnt)
-    rank = torch.arange(len(owner), device=dev) - torch.repeat_interleave(torch.cumsum(cnt, 0) - cnt, cnt)
-    return owner, rank
+_expand = expand                  # (CSR expansion: attar.kernels.expand)
 
 
 def _chunks(cost, budget):

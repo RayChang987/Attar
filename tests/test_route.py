@@ -126,12 +126,7 @@ class OpenROADRoutesTest(unittest.TestCase):
         rt = route.read_segments(d, os.path.join(TRUTH, 'routes.segs'))
         names = d.names['layers']
         g = R.grid(d)
-        horiz = {i + 1: bool(h) for i, h in enumerate(g['horizontal'])}
-        tracks = {}
-        for i in range(len(names)):
-            a, p, n = R._layer_tracks(d.raw, i, horiz[i + 1])
-            if n:
-                tracks[i + 1] = (a, p)
+        tracks, horiz = R.grt_tracks(d, g)
         hi = names.index(d.manifest['routing']['layers'][1]) + 1
         route.pins_from_shapes(d, rt, route.read_shapes(os.path.join(TRUTH, 'shapes.txt')), hi, g['tile'], tracks, horiz)
         return rt, g

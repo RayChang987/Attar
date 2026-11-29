@@ -5,6 +5,15 @@ import torch
 BIG = 1e7   # segment / row offset for segmented scans; values stay exact in float64
 
 
+def nearest_row(ys, y):
+    """Index of the row (ys: bottoms, ascending) nearest each y; a tie goes to the lower row."""
+    R = len(ys)
+    if R == 1:
+        return torch.zeros_like(y, dtype=torch.long)
+    i = torch.searchsorted(ys, y).clamp(1, R - 1)
+    return torch.where((y - ys[i - 1]).abs() <= (ys[i] - y).abs(), i - 1, i)
+
+
 def _first(v):
     f = torch.ones_like(v, dtype=torch.bool)
     f[1:] = v[1:] != v[:-1]

@@ -12,9 +12,10 @@ Codes: 0 unknown, 1 VSS (ground), 2 VDD (power).
 import torch
 
 from ..io.distill import U_GROUND, U_POWER
+from ..orient import FLIPS_Y  # noqa: F401  (S, FS: callers import it from here)
+from ..kernels import expand
 
 UNK, VSS, VDD = 0, 1, 2
-FLIPS_Y = (1, 5)            # S (R180), FS (MX) in deffile.ORIENTS
 
 
 def master_rails(d):
@@ -145,8 +146,8 @@ def row_gaps(d, ys, tol=1e-3):
     ok &= (ys[lo.clamp(max=R - 1)] - d.row_xy[:, 1]).abs() < tol             # rows on the base-row grid
     lo, k = lo[ok], k[ok]
     seg = torch.nonzero(ok).flatten()
-    rep = torch.repeat_interleave(torch.arange(len(seg), device=dev), k)
-    r = lo[rep] + (torch.arange(len(rep), device=dev) - torch.repeat_interleave(torch.cumsum(k, 0) - k, k))
+    rep, _rk = expand(k)
+    r = lo[rep] + _rk
     keep = r < R
     r, x0, x1 = r[keep], d.row_box[seg[rep[keep]], 0], d.row_box[seg[rep[keep]], 2]
     big = float((x1.max() - x0.min()).abs().item()) * 4 + 1

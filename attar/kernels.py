@@ -160,6 +160,15 @@ class Grid:
 
 
 
+def expand(cnt):
+    """CSR expansion of counts (N,) int: (owner (sum,), rank (sum,)): the index of each entry's owner and the entry's
+    rank within it, owners in order."""
+    dev = cnt.device
+    owner = torch.repeat_interleave(torch.arange(len(cnt), device=dev), cnt)
+    rank = torch.arange(len(owner), device=dev) - torch.repeat_interleave(torch.cumsum(cnt, 0) - cnt, cnt)
+    return owner, rank
+
+
 def default_bins(n_objects, lo=16, hi=1024):
     """Power-of-two bin count per side, ~ sqrt(n) (as in ePlace / DREAMPlace)."""
     import math

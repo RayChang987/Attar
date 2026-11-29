@@ -27,11 +27,9 @@ import numpy as np
 import torch
 
 from ..io import st
+from ..orient import ABCD, abcd, place_rect, place_rects
 
 SCHEMA = 'attar-routing/0.1'
-# OpenROAD orientation as (a, b, c, d): x' = a x + b y, y' = c x + d y (attar.io.deffile.ORIENTS order)
-_ORIENT = {'N': (1, 0, 0, 1), 'S': (-1, 0, 0, -1), 'W': (0, -1, 1, 0), 'E': (0, 1, -1, 0), 'FN': (-1, 0, 0, 1),
-           'FS': (1, 0, 0, -1), 'FE': (0, 1, 1, 0), 'FW': (0, -1, -1, 0)}
 
 
 # -- distillation -----------------------------------------------------------------------------------------------------
@@ -299,6 +297,20 @@ def _layer_tracks(a, layer, horizontal):
     return int(c[0]), int(math.ceil(float(c[-1] - c[0]) / float(len(c)))), len(c)
 
 
+def grt_tracks(d, g=None):
+    """GlobalRouter's preferred-direction tracks per routing level (1-based, as names['layers'] + 1): ({level: (first
+    track, pitch)} for the levels with tracks, {level: horizontal}). g: grid(d) or capacity(d)'s grid (default:
+    grid(d))."""
+    g = grid(d) if g is None else g
+    horizontal = {i + 1: bool(h) for i, h in enumerate(g['horizontal'])}
+    tracks = {}
+    for i in range(len(d.names['layers'])):
+        init, pitch, cnt = _layer_tracks(d.raw, i, horizontal[i + 1])
+        if cnt:
+            tracks[i + 1] = (init, pitch)
+    return tracks, horizontal
+
+
 def grid(d):
     """OpenROAD's GCell grid: tile = 15 x the median of the (even-rounded) M2..M4 track pitches, floor(die / tile) gcells."""
     a = d.raw
@@ -384,11 +396,6 @@ def capacity(d, adjustment=None, layers=None, pos=None):
     return g, h3, v3
 
 
-def _xform(A, B, C, D, r):
-    xs = (A * r[0] + B * r[1], A * r[2] + B * r[3]); ys = (C * r[0] + D * r[1], C * r[2] + D * r[3])
-    return [min(xs), min(ys), max(xs), max(ys)]
-
-
 def _intersect(rs1, rs2, chunk=1 << 21):
     """Every non-empty intersection of a rectangle of rs1 with one of rs2, rs1-major (as two nested loops)."""
     if not len(rs1) or not len(rs2):
@@ -411,7 +418,6 @@ def _obstructions(d, t, lo, hi, horiz, pos=None):
     an obstructed one (extendObstructions); macro OBS grows across the layer's direction by the layer's spacing
     extension. Every other shape (pins, standard-cell OBS, special nets) blocks as it is. Standard cells are placed in
     one batch; macros one by one (few)."""
-    from ..io.deffile import ORIENTS
     from ..io.distill import M_BLOCK
     macro_obs = {}
     parts = []                                       # (instance rank, sequence, layer, rect, is_macro)
@@ -440,28 +446,20 @@ def _obstructions(d, t, lo, hi, horiz, pos=None):
                 own = np.repeat(sc, cnt)                                   # index into cells
                 seq = np.arange(n) - np.repeat(np.cumsum(cnt) - cnt, cnt)  # shape order within the instance
                 k = o[np.repeat(rs[mi_all[sc]], cnt) + seq]
-                om = np.array([_ORIENT[nm] for nm in ORIENTS], np.int64)[ori[own].astype(np.int64)]
-                A, B, C, D = om[:, 0], om[:, 1], om[:, 2], om[:, 3]
-                w, h = msz[mi_all[own], 0], msz[mi_all[own], 1]
-                ox = pos[own, 0] - np.minimum(0, A * w + B * h)          # _xform of the master box (0, 0, w, h)
-                oy = pos[own, 1] - np.minimum(0, C * w + D * h)
-                r = rm_r[k].astype(np.int64)
-                xa, xb = A * r[:, 0] + B * r[:, 1], A * r[:, 2] + B * r[:, 3]
-                ya, yb = C * r[:, 0] + D * r[:, 1], C * r[:, 2] + D * r[:, 3]
-                rect = np.stack([np.minimum(xa, xb) + ox, np.minimum(ya, yb) + oy,
-                                 np.maximum(xa, xb) + ox, np.maximum(ya, yb) + oy], 1)
+                A, B, C, D = abcd(ori[own])
+                rect = np.stack(place_rects(A, B, C, D, msz[mi_all[own], 0], msz[mi_all[own], 1], pos[own, 0],
+                                            pos[own, 1], rm_r[k].astype(np.int64)), 1)
                 parts.append((own, seq, rm_l[k].astype(np.int64), rect, np.zeros(n, bool)))
             # macros (CLASS BLOCK): one by one
             mrows = []
             for ci in np.nonzero(blk)[0].tolist():
                 c = cells[ci]
                 mi = cm[c]
-                A, B, C, D = _ORIENT[ORIENTS[int(ori[ci])]]
-                box = _xform(A, B, C, D, (0, 0, msz[mi][0], msz[mi][1]))
-                ox, oy = pos[ci, 0] - box[0], pos[ci, 1] - box[1]
-                shapes = [(int(rm_l[k]), bool(rm_o[k]), _xform(A, B, C, D, [int(v) for v in rm_r[k]]))
+                A, B, C, D = ABCD[int(ori[ci])]
+                shapes = [(int(rm_l[k]), bool(rm_o[k]),
+                           list(place_rect(A, B, C, D, msz[mi][0], msz[mi][1], pos[ci, 0], pos[ci, 1],
+                                           [int(v) for v in rm_r[k]])))
                           for k in o[rs[mi]:rs[mi + 1]]]
-                shapes = [(l, ob, [r[0] + ox, r[1] + oy, r[2] + ox, r[3] + oy]) for l, ob, r in shapes]
                 seq = 0
                 per = {}
                 for l, ob, r in shapes:

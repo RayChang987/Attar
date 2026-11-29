@@ -57,12 +57,7 @@ def main():
         from attar.timing.sta import Timer                           # via resistance: setRC's, else the zoo's LEF cut_res
         res_a = Timer(d, parasitics='global_routing', routes=rt).run()
         names = d.names['layers']; lv = {n: i + 1 for i, n in enumerate(names)}
-        horiz = {i + 1: bool(h) for i, h in enumerate(g['horizontal'])}
-        tracks = {}
-        for i in range(len(names)):
-            i0, p0, c0 = R._layer_tracks(d.raw, i, horiz[i + 1])
-            if c0:
-                tracks[i + 1] = (i0, p0)
+        tracks, horiz = R.grt_tracks(d, g)
         route.pins_from_shapes(d, ref, route.read_shapes(os.path.join(out, 'shapes.txt')),
                                lv[d.manifest['routing']['layers'][1]], g['tile'], tracks, horiz)
         res_o = Timer(d, parasitics='global_routing', routes=ref).run()

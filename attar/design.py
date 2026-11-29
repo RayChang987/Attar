@@ -22,25 +22,13 @@ from .io import export as _export, st
 from . import metrics as M, paths
 from .gpu import explain_oom
 from .timing import sizing as _sizing
+from . import orient as _orient
 from .io.distill import ASIDE, FIXED, MACRO, N_CLOCK, PLACED, TERMINAL, PHYSICAL  # noqa: F401
 from .facts import BLOCKED, CAPABILITIES, FACTS, MissingFacts, infer_facts, upgrade_facts
 from .kernels import overlapping_pairs
 
 
-def _orient_offset(o, px, py, w, h):
-    """Pin point (px, py) relative to the master lower-left in N -> relative to the placed lower-left, orientation o.
-    All arguments are tensors; o holds orientation ids in deffile.ORIENTS order."""
-    cand = torch.stack([
-        torch.stack([px, py], -1),          # N
-        torch.stack([w - px, h - py], -1),  # S
-        torch.stack([h - py, px], -1),      # W  (R90)
-        torch.stack([py, w - px], -1),      # E  (R270)
-        torch.stack([w - px, py], -1),      # FN (MY)
-        torch.stack([px, h - py], -1),      # FS (MX)
-        torch.stack([h - py, w - px], -1),  # FW (MY R90)
-        torch.stack([py, px], -1),          # FE (MX R90)
-    ], 0)
-    return cand[o.long(), torch.arange(len(o), device=o.device)]
+_orient_offset = _orient.offset           # (callers import it from here)
 
 
 def _unknown(kind, name, known):
@@ -499,7 +487,7 @@ class Design:
     def update_orient(self):
         """Recompute the effective cell size and the pin offsets (relative to the cell center) after orient changes."""
         w, h = self.size_n[:, 0], self.size_n[:, 1]
-        rot = (self.orient == 2) | (self.orient == 3) | (self.orient == 6) | (self.orient == 7)
+        rot = torch.isin(self.orient, torch.tensor(_orient.ROTATED, device=self.orient.device))
         self.size = torch.where(rot[:, None], self.size_n.flip(1), self.size_n)
         c = self.p_cell
         off = _orient_offset(self.orient[c], self._p_ctr_n[:, 0], self._p_ctr_n[:, 1], w[c], h[c])
@@ -621,7 +609,7 @@ class Design:
         self.require('sta')
         from .timing.sta import Timer
         if routes is not None:
-            if getattr(self, '_gr_timer', None) is None:
+            if self._gr_timer is None:
                 self._gr_timer = (routes, Timer(self, parasitics='global_routing', routes=routes))
             elif self._gr_timer[0] is not routes:           # other routes: only the nets that changed are redone
                 self._gr_timer[1].set_routes(routes)
@@ -741,12 +729,7 @@ class Design:
     def _masters_changed(self, cells, why):
         """Cells swapped to other masters (resize): the timer is updated in place where it can be (Timer.resized: the
         same graph), else released like a netlist change; a global-routing timer is released (route again)."""
-        if self._timer is not None and not self._timer.resized(cells):
-            self._timer.release(why)
-            self._timer = None
-        if getattr(self, '_gr_timer', None) is not None:
-            self._gr_timer[1].release(why)
-        self._gr_timer = None
+        self._release_timers(why, main=self._timer is not None and not self._timer.resized(cells))
 
     def _name_set(self, kind, added=None):
         """The set of names[kind] ('cells' or 'nets'), kept (netlist edits check new names against it); added: names
@@ -772,22 +755,22 @@ class Design:
             try:
                 why = update(T, e)
             except Exception:
-                T.release('the netlist was edited'); self._timer = None
+                self._release_timers('the netlist was edited')
                 raise
             self._timer_edit = why
-            if why:
-                T.release('the netlist was edited'); self._timer = None
-        if getattr(self, '_gr_timer', None) is not None:
-            self._gr_timer[1].release('the netlist was edited')
-        self._gr_timer = None
+        self._release_timers('the netlist was edited', main=bool(why))
 
     def _netlist_changed(self, why):
         """The netlist or a master changed: the timer is released (its GPU memory freed before the next one is built;
         TimingResults that hold it say why when asked for paths or pin slacks)."""
-        if self._timer is not None:
+        self._release_timers(why)
+
+    def _release_timers(self, why, main=True):
+        """Release the global-routing timer (its routes are stale: route again) and, with main, the timer."""
+        if main and self._timer is not None:
             self._timer.release(why)
-        self._timer = None
-        if getattr(self, '_gr_timer', None) is not None:     # its routes are stale too: route again
+            self._timer = None
+        if self._gr_timer is not None:
             self._gr_timer[1].release(why)
         self._gr_timer = None
 
@@ -832,13 +815,17 @@ class Design:
 
     def cell_index(self, names):
         """Instance (or IO pin) names -> cell indices (a long tensor on the design's device). Unknown names: KeyError."""
+        idx, plain = self._cell_ids()
+        return self._lookup(idx, names, 'cell', lambda s: s, plain)
+
+    def _cell_ids(self):
+        """({name: cell}, {name without escapes: cell}), kept up to date as netlist edits append cells."""
         cells = self.names['cells']
         if getattr(self, '_cell_id', None) is None or len(self._cell_id) < len(cells):
             self._cell_id = {nm: i for i, nm in enumerate(cells)}
         if getattr(self, '_cell_id_plain', None) is None or self._cell_id_plain[0] != len(cells):
             self._cell_id_plain = (len(cells), {nm.replace('\\', ''): i for i, nm in enumerate(cells)})
-        idx = self._cell_id
-        return self._lookup(idx, names, 'cell', lambda s: s, self._cell_id_plain[1])
+        return self._cell_id, self._cell_id_plain[1]
 
     def _lookup(self, idx, names, what, alt, plain=None):
         out = []
@@ -884,10 +871,7 @@ class Design:
         from .io.deffile import read_def, ORIENT_ID
         df = read_def(def_path)
         u = 1.0 / float(df['dbu'] or self.dbu)
-        cells = self.names['cells']
-        if getattr(self, '_cell_id_plain', None) is None or self._cell_id_plain[0] != len(cells):
-            self._cell_id_plain = (len(cells), {nm.replace('\\', ''): i for i, nm in enumerate(cells)})
-        idx = self._cell_id_plain[1]
+        idx = self._cell_ids()[1]
         can = (self.movable if not fixed else (self.flags & TERMINAL) == 0).cpu().numpy()
         sel, xy, ori = [], [], []
         unplaced = not_in = 0

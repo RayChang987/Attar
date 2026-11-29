@@ -13,6 +13,8 @@ import os
 
 import numpy as np
 
+from ..orient import ABCD, place_rect, place_rects, placed_box, rotate
+
 
 def _norm(name):
     return name.replace('\\', '')
@@ -137,10 +139,6 @@ def read_shapes(path):
     return masters, ports, die
 
 
-_ORI = {'N': (1, 0, 0, 1), 'S': (-1, 0, 0, -1), 'W': (0, -1, 1, 0), 'E': (0, 1, -1, 0), 'FN': (-1, 0, 0, 1),
-        'FS': (1, 0, 0, -1), 'FW': (0, -1, -1, 0), 'FE': (0, 1, 1, 0)}
-
-
 def _edge(boxes, bounds):
     """Pin::determineEdge's vote: the bounds' edge most of the pin's boxes are nearest to (n, s, e, w on ties)."""
     cnt = {'n': 0, 's': 0, 'e': 0, 'w': 0}
@@ -156,6 +154,16 @@ def _tdiv(a, b):
     """C++ integer division (toward zero), as Grid::getPositionOnGrid divides; a may be an array."""
     q = np.abs(a) // b
     return np.where(np.asarray(a) < 0, -q, q) if isinstance(a, np.ndarray) else (-q if a < 0 else q)
+
+
+def _on_grid(x0d, y0d, tile, nxg, nyg):
+    """Grid::getPositionOnGrid: point -> the center of its gcell (C++ division; the last row / column takes a point
+    on the far die edge)."""
+    def on_grid(x, y):
+        gx = _tdiv(x - x0d, tile); gy = _tdiv(y - y0d, tile)
+        gx = gx - 1 if gx >= nxg else gx; gy = gy - 1 if gy >= nyg else gy
+        return gx * tile + tile // 2 + x0d, gy * tile + tile // 2 + y0d
+    return on_grid
 
 
 def _pin_on_grid(bx, layers, edge_pin, bounds, on_grid, tile, tracks, horizontal):
@@ -229,17 +237,13 @@ def pins_from_shapes(d, routes, shapes, max_layer, tile, tracks=None, horizontal
     instance / die edge); on-grid position = the most common gcell center of its connection-layer shapes' middles (a
     long macro / IO shape: the point near the edge), moved to a single track it overlaps (pinOverlapsWithSingleTrack).
     tracks: {level: (location, pitch)} of each layer's preferred-direction tracks; horizontal: per level (1-based)."""
-    from ..io.deffile import ORIENTS
     masters, ports, die = shapes
     a, n = d.raw, d.names
     dbu = d.dbu
     x0d, y0d = die[0], die[1]
     nxg, nyg = (die[2] - die[0]) // tile, (die[3] - die[1]) // tile
 
-    def on_grid(x, y):
-        gx = _tdiv(x - x0d, tile); gy = _tdiv(y - y0d, tile)
-        gx = gx - 1 if gx >= nxg else gx; gy = gy - 1 if gy >= nyg else gy
-        return gx * tile + tile // 2 + x0d, gy * tile + tile // 2 + y0d
+    on_grid = _on_grid(x0d, y0d, tile, nxg, nyg)
 
     mnames = n['masters']
     mp = n['master_pins']
@@ -269,16 +273,11 @@ def pins_from_shapes(d, routes, shapes, max_layer, tile, tracks=None, horizontal
             raw = info['pins'].get(pin)
             if not raw:
                 continue
-            A, B, C, D = _ORI[ORIENTS[int(ori[c])]]
+            A, B, C, D = ABCD[int(ori[c])]
             w, h = info['w'], info['h']
-            ox = pos[c, 0] - min(0, A * w + B * h); oy = pos[c, 1] - min(0, C * w + D * h)
-            bx = []
-            for l, x0, y0, x1, y1 in raw:
-                xa, xb = A * x0 + B * y0, A * x1 + B * y1
-                ya, yb = C * x0 + D * y0, C * x1 + D * y1
-                bx.append((l, min(xa, xb) + ox, min(ya, yb) + oy, max(xa, xb) + ox, max(ya, yb) + oy))
+            bx = [(r[0],) + place_rect(A, B, C, D, w, h, pos[c, 0], pos[c, 1], r[1:]) for r in raw]
             edge_pin = info['block'] or info['pad']
-            bounds = (pos[c, 0], pos[c, 1], pos[c, 0] + (w if A != 0 else h), pos[c, 1] + (h if A != 0 else w))
+            bounds = placed_box(A, w, h, pos[c, 0], pos[c, 1])
             layers = sorted({b[0] for b in bx if b[0] <= max_layer})
         r = _pin_on_grid(bx, layers, edge_pin, bounds, on_grid, tile, tracks, horizontal)
         if r is None:
@@ -296,7 +295,6 @@ def _io_shapes(d, pos):
     placement: export.pin_shapes; else the frame DEF's PORTs, at its placement, which fixed IO pins keep)."""
     import gzip
     import re
-    from ..io.deffile import _pin_offset
     lv = {nm: i + 1 for i, nm in enumerate(d.names['layers'])}
     cid = {_norm(nm): i for i, nm in enumerate(d.names['cells'])}
     out = {}
@@ -331,7 +329,7 @@ def _io_shapes(d, pos):
                 x, y, o = int(m.group(6)), int(m.group(7)), m.group(8)
                 for lay, a, b, cc, e in port:
                     if lay in lv:
-                        p1 = _pin_offset(o, a, b); p2 = _pin_offset(o, cc, e)
+                        p1 = rotate(o, a, b); p2 = rotate(o, cc, e)
                         bx.append((lv[lay], x + min(p1[0], p2[0]), y + min(p1[1], p2[1]),
                                    x + max(p1[0], p2[0]), y + max(p1[1], p2[1])))
                 port = []
@@ -347,7 +345,6 @@ def pins_from_ir_shapes(d, g, max_layer, pos=None):
     level (P,), ok (P,)) at pos (default the placement); ok False where the IR has no shape for the pin (IRs distilled
     before the routing fact had rm_pin: none). Standard-cell pins batched; macro / pad and IO pins one by one (few).
     g: attar.rules.routing.grid / capacity's grid; max_layer: the highest routing level (1-based)."""
-    from ..io.deffile import ORIENTS
     from ..io.distill import M_BLOCK, M_PAD
     from ..io import st
     from ..rules import routing as R
@@ -361,23 +358,15 @@ def pins_from_ir_shapes(d, g, max_layer, pos=None):
     tile = int(g['tile']); x0d, y0d = int(g['die'][0]), int(g['die'][1]); nxg, nyg = int(g['nx']), int(g['ny'])
     die = tuple(int(v) for v in g['die'])
     horiz = np.asarray(g['horizontal']).astype(bool)
-    horizontal = {i + 1: bool(h) for i, h in enumerate(horiz)}
+    tracks, horizontal = R.grt_tracks(d, g)
     names = d.names['layers']
-    tracks = {}
-    for i in range(len(names)):
-        init, pitch, cnt = R._layer_tracks(a, i, horizontal[i + 1])
-        if cnt:
-            tracks[i + 1] = (init, pitch)
 
-    def on_grid(x, y):
-        gx = _tdiv(x - x0d, tile); gy = _tdiv(y - y0d, tile)
-        gx = gx - 1 if gx >= nxg else gx; gy = gy - 1 if gy >= nyg else gy
-        return gx * tile + tile // 2 + x0d, gy * tile + tile // 2 + y0d
+    on_grid = _on_grid(x0d, y0d, tile, nxg, nyg)
 
     dbu = d.dbu
     P_ = d.pos if pos is None else pos
     cpos = np.rint(P_.detach().double().cpu().numpy() * dbu).astype(np.int64)
-    ori = np.asarray([_ORI[o] for o in ORIENTS], np.int64)[d.orient.cpu().numpy().astype(np.int64)]
+    ori = np.asarray(ABCD, np.int64)[d.orient.cpu().numpy().astype(np.int64)]
     cm = a['c_master'].astype(np.int64); msz = a['m_size'].astype(np.int64)
     mcls = a['m_class']
     pc = a['p_cell'].astype(np.int64); mp = a['p_mpin'].astype(np.int64)
@@ -416,17 +405,10 @@ def pins_from_ir_shapes(d, g, max_layer, pos=None):
         ps = ps_all[nb_all == nb]
         c = pc[ps]; m = mp[ps]; mi = cm[c]
         A, B, C, D = (ori[c, k][:, None] for k in range(4))
-        w, h = msz[mi, 0][:, None], msz[mi, 1][:, None]
-        ox = cpos[c, 0][:, None] - np.minimum(0, A * w + B * h); oy = cpos[c, 1][:, None] - np.minimum(0, C * w + D * h)
-
-        def xf(r):
-            xa, xb = A * r[..., 0] + B * r[..., 1], A * r[..., 2] + B * r[..., 3]
-            ya, yb = C * r[..., 0] + D * r[..., 1], C * r[..., 2] + D * r[..., 3]
-            return np.minimum(xa, xb) + ox, np.minimum(ya, yb) + oy, np.maximum(xa, xb) + ox, np.maximum(ya, yb) + oy
-
-        bx0, by0, bx1, by1 = xf(MB[m, :nb])
+        at = (A, B, C, D, msz[mi, 0][:, None], msz[mi, 1][:, None], cpos[c, 0][:, None], cpos[c, 1][:, None])
+        bx0, by0, bx1, by1 = place_rects(*at, MB[m, :nb])
         v = MV[m, :nb]
-        lx0, ly0, _, _ = xf(rr[last_m[m]][:, None, :])
+        lx0, ly0, _, _ = place_rects(*at, rr[last_m[m]][:, None, :])
         pt[ps] = np.stack([lx0[:, 0], ly0[:, 0]], 1)
         mx, my = (bx0 + bx1) // 2, (by0 + by1) // 2
         gx = _tdiv(mx - x0d, tile); gy = _tdiv(my - y0d, tile)
@@ -471,15 +453,9 @@ def pins_from_ir_shapes(d, g, max_layer, pos=None):
         if s0 == s1:
             continue
         A, B, C, D = (int(v) for v in ori[c])
-        w, h = int(msz[mi, 0]), int(msz[mi, 1])
-        ox = int(cpos[c, 0]) - min(0, A * w + B * h); oy = int(cpos[c, 1]) - min(0, C * w + D * h)
-        bx = []
-        for l, (x0, y0, x1, y1) in zip(rl[s0:s1].tolist(), rr[s0:s1].tolist()):
-            xa, xb = A * x0 + B * y0, A * x1 + B * y1
-            ya, yb = C * x0 + D * y0, C * x1 + D * y1
-            bx.append((l, min(xa, xb) + ox, min(ya, yb) + oy, max(xa, xb) + ox, max(ya, yb) + oy))
-        bounds = (int(cpos[c, 0]), int(cpos[c, 1]), int(cpos[c, 0]) + (w if A != 0 else h),
-                  int(cpos[c, 1]) + (h if A != 0 else w))
+        w, h, x, y = int(msz[mi, 0]), int(msz[mi, 1]), int(cpos[c, 0]), int(cpos[c, 1])
+        bx = [(l,) + place_rect(A, B, C, D, w, h, x, y, r) for l, r in zip(rl[s0:s1].tolist(), rr[s0:s1].tolist())]
+        bounds = placed_box(A, w, h, x, y)
         r = _pin_on_grid(bx, sorted({b[0] for b in bx if b[0] <= max_layer}), True, bounds, on_grid, tile, tracks,
                          horizontal)
         if r is not None:

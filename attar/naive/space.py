@@ -3,6 +3,9 @@ place cells that did not fit (fill) and to pull cells back towards their GP posi
 move is overlap-free, so legality is kept."""
 import torch
 
+from ..kernels import expand
+from .rowops import nearest_row
+
 
 class _Space:
     """The site grid of the base rows in global sites, for free-spot searches (int32 throughout: bigblue4 is
@@ -18,9 +21,8 @@ class _Space:
         self.ext_lo = roff_rows.long(); self.ext_hi = (roff_rows + nsites.double()).long()
 
     def replicas(self, x, r0, k, w):
-        dev = self.dev
-        rep = torch.repeat_interleave(torch.arange(len(r0), device=dev), k)
-        rows = r0[rep] + (torch.arange(len(rep), device=dev) - torch.repeat_interleave(torch.cumsum(k, 0) - k, k))
+        rep, _rk = expand(k)
+        rows = r0[rep] + _rk
         return rep, rows, x[rep], x[rep] + w[rep]
 
     def prefix(self, x, r, k, w):
@@ -177,12 +179,7 @@ class _Space:
         return ~lost
 
 
-def _nearest_row(ys, gy):
-    R = len(ys)
-    if R == 1:
-        return torch.zeros_like(gy, dtype=torch.long)
-    i = torch.searchsorted(ys, gy).clamp(1, R - 1)
-    return torch.where((gy - ys[i - 1]).abs() <= (ys[i] - gy).abs(), i - 1, i)
+_nearest_row = nearest_row         # (tests import it from here)
 
 
 def _fill(space, cur_x, cur_r, placed, gx, gy, k, w, allowed, stats=None, max_rounds=10_000):

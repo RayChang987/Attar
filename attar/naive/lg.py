@@ -25,11 +25,12 @@ import torch
 from ..rules import rails as RL
 from ..io.distill import ASIDE, MACRO, TERMINAL
 from ..rules.rails import base_rows as _base_rows
-from .rowops import BIG, _first, _locate, _pack, _segment_broadcast, _segments
+from .rowops import BIG, _first, _locate, _pack, _segment_broadcast, _segments, nearest_row
 from ..rules import pdn as PDN
 from ..rules import pin_access as PA
 from .space import _Space, _fill, _improve
 from ..gpu import explain_oom
+from ..kernels import expand
 
 
 def _solve_class(gx, gy, w, NB, band_y, band_h, roff, seg_row, s0, s1, sw, col_cells, max_rounds, window, dev, stats):
@@ -45,8 +46,8 @@ def _solve_class(gx, gy, w, NB, band_y, band_h, roff, seg_row, s0, s1, sw, col_c
     C = int((gs1.max() / Wc).ceil().item()) + 1
     c0 = (gs0 / Wc).floor().long(); c1 = ((gs1 - 1e-9) / Wc).floor().long()
     ncol = (c1 - c0 + 1).clamp(min=0)
-    rep = torch.repeat_interleave(torch.arange(len(gs0), device=dev), ncol)
-    col = c0[rep] + (torch.arange(len(rep), device=dev) - torch.repeat_interleave(torch.cumsum(ncol, 0) - ncol, ncol))
+    rep, _rk = expand(ncol)
+    col = c0[rep] + _rk
     ov = torch.minimum(gs1[rep], (col + 1).double() * Wc) - torch.maximum(gs0[rep], col.double() * Wc)
     cap = torch.zeros(NB * C, device=dev, dtype=torch.float64).index_add_(0, seg_row[rep] * C + col, ov.clamp(min=0)).view(NB, C) * 0.97
     cc = ((gx + w / 2) / Wc).floor().long().clamp(0, C - 1)
@@ -55,10 +56,7 @@ def _solve_class(gx, gy, w, NB, band_y, band_h, roff, seg_row, s0, s1, sw, col_c
     demand = torch.zeros(C, device=dev, dtype=torch.float64).index_add_(0, cc, w)
     cap = cap * (demand / cap.sum(0).clamp(min=1e-9)).clamp(min=1.0)[None, :]
     cum = torch.cat([torch.zeros(1, C, device=dev, dtype=torch.float64), torch.cumsum(cap, 0)], 0)   # (NB+1, C)
-    i = torch.searchsorted(band_y, gy).clamp(1, NB - 1) if NB > 1 else torch.zeros_like(gy, dtype=torch.long)
-    if NB > 1:
-        i = torch.where((gy - band_y[i - 1]).abs() <= (band_y[i] - gy).abs(), i - 1, i)
-    rb = i.long()
+    rb = nearest_row(band_y, gy)
     fr = ((gy - band_y[rb]) / band_h + 0.5).double().clamp(0, 1)
     V = cum[rb, cc] + fr * cap[rb, cc] - w / 2
     line = cum[NB]
@@ -264,8 +262,8 @@ def legalize(d, max_rounds=5, window=8, col_cells=8.0, improve=True, passes=3, v
         rlo, rhi = RL.rows_spanned(ys, hb, y0, y1)        # every row the object overlaps, even partly
         rlo = rlo.clamp(max=R)
         n = (rhi - rlo).clamp(min=0)
-        rep = torch.repeat_interleave(torch.arange(len(ids), device=dev), n)
-        rows = rlo[rep] + (torch.arange(len(rep), device=dev) - torch.repeat_interleave(torch.cumsum(n, 0) - n, n))
+        rep, _rk = expand(n)
+        rows = rlo[rep] + _rk
         i = ids[rep]
         # tolerant rounding: float32 positions on the site grid must not grow an obstacle by a site
         a = ((pos[i, 0] - hh[rep] - rx0[rows]) / sw + 1e-3).floor()
@@ -512,8 +510,8 @@ def _pdn_dp(d, space, mv, cur_x, cur_r, k_mv, wg, gx0, sw, S=8, w_pa=W_PA, w_dis
     order = torch.argsort(d.p_cell)
     lo_pin = torch.searchsorted(d.p_cell[order], torch.arange(len(d.pos) + 1, device=dev))
     cnt = lo_pin[ci + 1] - lo_pin[ci]
-    owner = torch.repeat_interleave(torch.arange(n, device=dev), cnt)
-    pins = order[torch.arange(int(cnt.sum()), device=dev) - torch.repeat_interleave(torch.cumsum(cnt, 0) - cnt, cnt) + lo_pin[ci][owner]]
+    owner, _rk = expand(cnt)
+    pins = order[_rk + lo_pin[ci][owner]]
     keep = layer[pins] >= 0
     pins, owner = pins[keep], owner[keep]
     # only the cells near a blockage: the box of the cell grown by S sites, on its pins' layers
@@ -642,8 +640,8 @@ def _pdn_dp(d, space, mv, cur_x, cur_r, k_mv, wg, gx0, sw, S=8, w_pa=W_PA, w_dis
             if 'm_sym' in d.raw else torch.zeros(len(cc), dtype=torch.long, device=dev)
         okm = ((msym_c & 2) != 0) & ((oc == 0) | (oc == 1) | (oc == 4) | (oc == 5))
         cnt = lo_pin[cc + 1] - lo_pin[cc]
-        own = torch.repeat_interleave(torch.arange(len(cc), device=dev), cnt)
-        pp = order[torch.arange(int(cnt.sum()), device=dev) - torch.repeat_interleave(torch.cumsum(cnt, 0) - cnt, cnt) + lo_pin[cc][own]]
+        own, _rk = expand(cnt)
+        pp = order[_rk + lo_pin[cc][own]]
         kp = layer[pp] >= 0
         pp, own = pp[kp], own[kp]
         c_ = cc[own]

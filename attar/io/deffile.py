@@ -3,8 +3,7 @@ export writes the design into) and the PDN shapes of SPECIALNETS (pg_shapes). Ro
 """
 import re
 
-ORIENTS = ['N', 'S', 'W', 'E', 'FN', 'FS', 'FW', 'FE']
-ORIENT_ID = {o: i for i, o in enumerate(ORIENTS)}
+from ..orient import ORIENT_ID, ORIENTS, rotate  # noqa: F401  (ORIENTS, ORIENT_ID: callers import them from here)
 
 # coordinates may be written as decimals (Encounter: "( 7214680.000000 1402200.000000 )"); they must be whole numbers
 _PLACE = re.compile(r'\+\s*(PLACED|FIXED|COVER)\s*\(\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*\)\s*(\w+)')
@@ -30,12 +29,6 @@ def _statements(f, end):
         buf.append(line.strip())
         if line.rstrip().endswith(';'):
             yield ' '.join(buf); buf = []
-
-
-def _pin_offset(orient, cx, cy):
-    """Rotate a pin shape center (relative to the pin origin) by the IO pin orientation."""
-    return {'N': (cx, cy), 'S': (-cx, -cy), 'E': (cy, -cx), 'W': (-cy, cx),
-            'FN': (-cx, cy), 'FS': (cx, -cy), 'FE': (cy, cx), 'FW': (-cy, -cx)}.get(orient, (cx, cy))
 
 
 def read_def(path):
@@ -85,7 +78,7 @@ def read_def(path):
                         r = re.search(r'\+\s*LAYER\s+\S+\s*(?:MASK\s+\d+\s*)?\(\s*(-?\d+)\s+(-?\d+)\s*\)\s*\(\s*(-?\d+)\s+(-?\d+)\s*\)', s)
                         if r:
                             a, b, c, e = (int(v) for v in r.groups())
-                            ox, oy = _pin_offset(o, (a + c) / 2, (b + e) / 2)
+                            ox, oy = rotate(o, (a + c) / 2, (b + e) / 2)
                             x, y = int(round(x + ox)), int(round(y + oy))
                     dr = t[t.index('DIRECTION') + 1] if 'DIRECTION' in t else 'INOUT'
                     use = t[t.index('USE') + 1] if 'USE' in t else 'SIGNAL'

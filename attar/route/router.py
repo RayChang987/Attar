@@ -30,16 +30,10 @@ import time
 import numpy as np
 import torch
 
+from ..orient import abcd, place_rects
 from .groutes import GlobalRoutes
 
 GRT_ALPHA = 0.3       # stt::SteinerTreeBuilder's default alpha_ (ORFS sets no routing alpha)
-
-
-def _orient_table():
-    from ..io.deffile import ORIENTS
-    m = {'N': (1, 0, 0, 1), 'S': (-1, 0, 0, -1), 'W': (0, -1, 1, 0), 'E': (0, 1, -1, 0), 'FN': (-1, 0, 0, 1),
-         'FS': (1, 0, 0, -1), 'FW': (0, -1, -1, 0), 'FE': (0, 1, 1, 0)}
-    return np.array([m[o] for o in ORIENTS], np.int64)
 
 
 def pins_from_ir(d, g, lo, hi, pos=None):
@@ -101,16 +95,12 @@ def _pins_from_ir_center(d, g, lo, hi, pos=None):
     if cp.any():
         P_ = (d.pos if pos is None else pos)
         cpos = np.rint(P_.detach().double().cpu().numpy() * dbu).astype(np.int64)
-        om = _orient_table()[d.orient.cpu().numpy().astype(np.int64)]
         msz = a['m_size'].astype(np.int64); cm = a['c_master'].astype(np.int64)
         c = cell[cp]; mi = cm[c]
-        A, B, C, D = (om[c, k] for k in range(4))
-        w, h_ = msz[mi, 0], msz[mi, 1]
-        ox = cpos[c, 0] - np.minimum(0, A * w + B * h_); oy = cpos[c, 1] - np.minimum(0, C * w + D * h_)
-        r = a['m_pin_box'].astype(np.int64)[mp[cp]]
-        xa, xb = A * r[:, 0] + B * r[:, 1], A * r[:, 2] + B * r[:, 3]
-        ya, yb = C * r[:, 0] + D * r[:, 1], C * r[:, 2] + D * r[:, 3]
-        pt[cp, 0] = np.minimum(xa, xb) + ox; pt[cp, 1] = np.minimum(ya, yb) + oy
+        A, B, C, D = abcd(d.orient.cpu().numpy()[c])
+        x0, y0, _, _ = place_rects(A, B, C, D, msz[mi, 0], msz[mi, 1], cpos[c, 0], cpos[c, 1],
+                                   a['m_pin_box'].astype(np.int64)[mp[cp]])
+        pt[cp, 0] = x0; pt[cp, 1] = y0
     return pt, np.stack([gx, gy], 1), layer
 
 
