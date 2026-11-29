@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.0.11
 
-**Upgrading.** The global router's pins and trees are now OpenROAD's; it needs the zoo's routing fact with pin
-shapes (`rm_pin`, from `tools/distill_routing.py --force`). An IR without it routes as before from the pins'
-centers (same trees as below otherwise). `d.global_route()` results change (see Changes).
+**Upgrading.** The global router's pins and trees are now OpenROAD's; it reads the pins' shapes from the zoo's
+routing fact (`rm_pin`, on the Hub since this release). Designs downloaded before it keep working and route from the
+pins' centers as before; `attar.fetch(<names or suites>, force=True)` downloads them again with the shapes.
+`d.global_route()` results change (see Changes); placement, timing and every other result are unchanged.
 
 Changes
 - Global routing builds each net's tree as OpenROAD's global router does, the same trees on every net checked
@@ -22,7 +23,9 @@ Changes
   - Effect on `tools/validate_router.py` (7 designs, the same zoo before and after): mean |WL error| vs OpenROAD
     1.12% -> 0.52%, per-net p90 error 8-13% -> 3-9%, mean |WNS - OpenROAD's| 8.0 -> 1.0 ps (nangate45 ibex
     -8.6 -> 29.8 ps vs 29.6). Endpoint slack MAE better on 6 designs, worse on tinyRocket (4.8 -> 11.5 ps): the
-    2D stage and layer assignment after the trees are still not FastRoute's.
+    2D stage and layer assignment after the trees are still not FastRoute's. Ranking placements as OpenROAD's router
+    does (`tools/rank_router.py`, 147 pairs, the same placements and OpenROAD routes): pairs under 1% apart 90.9% ->
+    95.5%, all pairs 1% or more apart still 100%; wirelength -2.4% to +0.5% of OpenROAD's (was 0.5-3.6% below).
   - Not modeled: FastRoute's FLUTE fallback where stt's `checkTree` rejects a Prim-Dijkstra tree. The router counts
     such nets (`stats['trees_flute']`): none on the 14 designs.
 - `steiner_big.pd_edges(..., sort=False)` keeps the points in the given order (global routing) instead of sorting
