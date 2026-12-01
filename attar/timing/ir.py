@@ -46,7 +46,8 @@ LIB_DIR = {'input': LD_IN, 'output': LD_OUT, 'inout': LD_INOUT, 'internal': LD_I
 def read_rc_tcl(path):
     """An OpenROAD RC script (ORFS platform setRC.tcl): set_layer_rc / set_wire_rc -> {'layer': {name: [r, c]},
     'via': {name: r}, 'signal': [r, c], 'clock': [r, c]} (r in the Liberty resistance unit per um, c in its capacitance
-    unit per um: kohm and fF for ASAP7, so r * c * um^2 is ps). set_wire_rc -layers averages the layers' RC and
+    unit per um, as the script gives them: kohm and fF for ASAP7, pF for SKY130; attach converts c to fF with
+    rc_units, so r * c * um^2 is ps). set_wire_rc -layers averages the layers' RC and
     names them ('signal_layers' / 'clock_layers'); set_routing_layers -signal gives 'routing'."""
     out = {'layer': {}, 'via': {}}
     with open(path) as f:
@@ -81,6 +82,21 @@ def read_rc_tcl(path):
             for k in kinds:
                 out[k] = rc
     return out
+
+
+def rc_units(rc, cu):
+    """read_rc_tcl's capacitances from the first Liberty file's capacitance unit (OpenSTA's user unit, in which
+    set_layer_rc / set_wire_rc are given) to fF, in place; cu = that unit in fF (1 for ASAP7 and Nangate45, 1000 for
+    SKY130's pF). Resistances stay as given: the timer takes them in kohm, the resistance unit of every supported
+    platform's Liberty."""
+    if not rc or cu == 1.0:
+        return rc
+    for v in rc.get('layer', {}).values():
+        v[1] *= cu
+    for k in ('signal', 'clock'):
+        if k in rc:
+            rc[k] = [rc[k][0], rc[k][1] * cu]
+    return rc
 
 
 def _pack_tables(arcs, K):
@@ -424,7 +440,7 @@ def attach(ir_dir, lib_paths, sdc_path=None, rc_tcl=None, sdc_text=None, bundle=
     # output pin functions of the masters used (constant propagation from tie cells, as OpenSTA's sim does)
     info['arc_when'] = arc_when
     info['functions'] = functions
-    info['rc'] = read_rc_tcl(rc_tcl) if rc_tcl else None
+    info['rc'] = rc_units(read_rc_tcl(rc_tcl), sdc_cu) if rc_tcl else None
     # OpenROAD est::computeAverageCutResistance: the mean resistance of the cut layers between the block's lowest and
     # highest routing layer (via Vk joins Mk and Mk+1); every pin hangs off the estimated tree through it
     # (the routing layers: the manifest's, else the RC script's set_routing_layers -signal)
