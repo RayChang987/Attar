@@ -30,6 +30,7 @@ TABLES = ('cell_rise', 'cell_fall', 'rise_transition', 'fall_transition', 'rise_
 POWER_TABLES = ('rise_power', 'fall_power', 'power')
 TIME_SCALE = {'1ps': 1.0, '10ps': 10.0, '100ps': 100.0, '1ns': 1000.0, '10ns': 1e4, '100ns': 1e5}
 CAP_SCALE = {'ff': 1.0, 'pf': 1000.0, 'nf': 1e6}
+RES_SCALE = {'1ohm': 1e-3, '10ohm': 1e-2, '100ohm': 0.1, '1kohm': 1.0}   # pulling_resistance_unit -> kohm
 VOLT_SCALE = {'1v': 1.0, '100mv': 0.1, '10mv': 0.01, '1mv': 1e-3}
 POWER_SCALE = {'1pw': 1e-3, '10pw': 1e-2, '100pw': 1e-1, '1nw': 1.0, '10nw': 10.0, '100nw': 100.0, '1uw': 1e3,
                '1mw': 1e6, '1w': 1e9}
@@ -175,9 +176,9 @@ def _table(g, templates, kind):
 
 
 def read(path, power=False):
-    """A Liberty file -> {'name', 'time_unit_ps', 'cap_unit_ff', 'cells': {cell: {'pins': {...}, 'arcs': [...], 'area',
-    'leakage' (nW), 'dont_use', 'footprint', 'seq' ('ff' | 'latch' | ''), 'sequentials', 'statetable', 'macro'}},
-    'thresholds', 'limits', 'voltage_map', 'nom_voltage'}.
+    """A Liberty file -> {'name', 'time_unit_ps', 'cap_unit_ff', 'res_unit_kohm', 'cells': {cell: {'pins': {...},
+    'arcs': [...], 'area', 'leakage' (nW), 'dont_use', 'footprint', 'seq' ('ff' | 'latch' | ''), 'sequentials',
+    'statetable', 'macro'}}, 'thresholds', 'limits', 'voltage_map', 'nom_voltage'}.
     Pin: {'dir': 'input'|'output'|'inout'|'internal', 'cap': (rise, fall) fF, 'cap_min': the *_capacitance_range lower
     bounds (min analysis), 'clock': bool, 'max_cap': fF, 'max_transition': ps, 'max_fanout', 'fanout_load' (each None
     when absent), 'related_power_pin'}.
@@ -201,6 +202,7 @@ def read(path, power=False):
     if 'capacitive_load_unit' in lib.attrs:
         n, u = lib.attrs['capacitive_load_unit'][0][:2]
         cu = float(n) * CAP_SCALE.get(u.lower(), 1.0)
+    ru = RES_SCALE.get(str(lib.attrs.get('pulling_resistance_unit', '1kohm')).replace(' ', '').lower(), 1.0)
     lu = POWER_SCALE.get(lib.attrs.get('leakage_power_unit', '1nW').replace(' ', '').lower(), 1.0)   # -> nW
     vu = VOLT_SCALE.get(lib.attrs.get('voltage_unit', '1V').replace(' ', '').lower(), 1.0)
     eu = vu * vu * cu                                   # internal power energy unit -> fJ (V^2 fF)
@@ -324,8 +326,9 @@ def read(path, power=False):
                 vmap[v[0]] = float(v[1]) * vu
             except ValueError:
                 pass
-    out = {'name': lib.args[0] if lib.args else '', 'time_unit_ps': tu, 'cap_unit_ff': cu, 'cells': cells,
-           'thresholds': thr, 'limits': limits, 'voltage_map': vmap, 'nom_voltage': fnum(la, 'nom_voltage', vu)}
+    out = {'name': lib.args[0] if lib.args else '', 'time_unit_ps': tu, 'cap_unit_ff': cu, 'res_unit_kohm': ru,
+           'cells': cells, 'thresholds': thr, 'limits': limits, 'voltage_map': vmap,
+           'nom_voltage': fnum(la, 'nom_voltage', vu)}
     if power:
         oc = {g.args[0]: g.attrs for g in lib.sub('operating_conditions') if g.args}
         dflt = oc.get(la.get('default_operating_conditions', ''))
