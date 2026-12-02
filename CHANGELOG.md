@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+**Upgrading.** An IR whose first Liberty file is not in fF and kohm (SKY130: `capacitive_load_unit (1, pf)`) and
+that was given an RC script needs `attar.timing.attach` run again: the wire RC stored before is in the Liberty's
+units. ASAP7, Nangate45 and NS3K (fF, kohm) are unchanged, bit for bit.
+
+Changes
+- The RC script (`set_layer_rc` / `set_wire_rc`, as ORFS's `setRC.tcl`) is read in OpenSTA's user units, the first
+  Liberty file's, as OpenROAD reads it, and converted to the timer's fF and kohm (`attar.timing.ir.rc_units`). On
+  SKY130 the wire capacitance used to be 1000x too small while the summary still said `exact`: on 6 ORFS sky130hd
+  designs WNS errors of 8.5-100% against OpenROAD's placement timing are now 0.00-0.29% (endpoint MAE 0.2-1.5 ns to
+  under 3 ps). Contributed by SheridanM551 (#1).
+- The Liberty reader returns `res_unit_kohm` (`pulling_resistance_unit`; 1 when absent), and library units carry
+  `res_kohm`; RC script resistances are scaled by it.
+
 ## 1.0.13
 
 **Upgrading.** `Evaluator.legality()['legal']` can now be `None`: every rule Attar checks holds, but the design states

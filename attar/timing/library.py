@@ -108,7 +108,8 @@ class Library:
             lib = liberty.read(p, power=power)
             refs.append(source_ref(p) if source_ref else {'name': os.path.basename(p)})
             default_thr = default_thr or lib['thresholds']
-            units = units or {'time_ps': lib['time_unit_ps'], 'cap_ff': lib['cap_unit_ff']}
+            units = units or {'time_ps': lib['time_unit_ps'], 'cap_ff': lib['cap_unit_ff'],
+                              'res_kohm': lib['res_unit_kohm']}
             file_lib.append(lib)
             for k, v in lib['cells'].items():
                 if k not in cells:
