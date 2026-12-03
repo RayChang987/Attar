@@ -106,6 +106,14 @@ class HotspotTest(unittest.TestCase):
         self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
 
+    def test_wl_cap(self):
+        """wl_cap=0: no re-solved piece longer than it was; still less overflow."""
+        rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, wl_cap=0, timing=None)
+        self.assertLess(hs3['overflow_3d'], hs3['overflow_3d_before'])
+        # (um: the pieces' gcell wire does not grow; segment ends at pins can add a little)
+        self.assertLessEqual(hs3['wirelength_um'], hs3['wirelength_um_before'] * 1.01)
+        self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
+
     def test_timing(self):
         """timing='auto' on a design with timing: the critical nets frozen, WNS / TNS within the tolerance; timing=None
         is the timing-blind repair; a per-net weight array freezing every net changes nothing."""

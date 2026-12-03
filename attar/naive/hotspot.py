@@ -344,7 +344,8 @@ def _solve_region(job):
     info['cands'] = sum(len(c) for c in cands)
     info['t_cand'] = time.time() - t0
     info['_okh'], info['_okv'], info['_tree'] = okh, okv, steiner
-    sel = _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, job['time_limit'], info, job['cg_rounds'], rng)
+    sel = _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, job['time_limit'], info, job['cg_rounds'], rng,
+                  job.get('wl_cap'))
     out = {}
     if sel is None:
         info['t'] = time.time() - t0
@@ -480,9 +481,10 @@ def _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, rounds, time_
     return lpb
 
 
-def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_rounds=0, rng=None):
+def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_rounds=0, rng=None, wl_cap=None):
     """The integer program over the candidates (after column generation when cg_rounds). Returns per piece its
-    chosen route (or None: the present ones)."""
+    chosen route (or None: the present ones). wl_cap: a piece's candidates at most that many gcells of wire longer
+    than its present route (None: any)."""
     NH = L * H * (W - 1); NV = L * (H - 1) * W
     C = len(comms)
     cap = np.concatenate([np.floor(ch).reshape(-1), np.floor(cv).reshape(-1)])
@@ -492,10 +494,17 @@ def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_roun
     def cols_of():
         cols, ccost, cpiece = [], [], []
         for ci in range(C):
+            lim = None
             for k, r in cands[ci].items():
                 if (ci, k) not in cache:
-                    cache[(ci, k)] = _cost(r, W, H, L, comms[ci][1].tolist(), vw)[3]
-                cols.append(r); cpiece.append(ci); ccost.append(cache[(ci, k)])
+                    cache[(ci, k)] = _cost(r, W, H, L, comms[ci][1].tolist(), vw)
+                c4 = cache[(ci, k)]
+                if wl_cap is not None:                  # (the first candidate: the present route)
+                    if lim is None:
+                        lim = c4[0] + wl_cap
+                    elif c4[0] > lim:
+                        continue
+                cols.append(r); cpiece.append(ci); ccost.append(c4[3])
         return cols, np.asarray(ccost, np.float64), np.asarray(cpiece, np.int64)
     M = 1000.0
     t0 = time.time()
@@ -607,7 +616,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     new round starts (None: no limit); cg_rounds: column generation rounds per region (0: off); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
-    the CPU count).
+    the CPU count); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap).
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
     (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
@@ -677,7 +686,7 @@ def _overflow_3d(d, routes, pos, adjustment, layers):
 def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
-            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None):
+            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes)."""
     from ..route.groutes import GlobalRoutes
     from ..rules import routing as R
@@ -744,7 +753,8 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             jobs = _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx, pgy, pl,
                          int(round(max_nets * grow ** stage)),
                          dict(via_weight=via_weight, cand_rounds=cand_rounds, min_rounds=min_rounds, cg_rounds=cg_rounds, slack=slack,
-                              time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow), seed + 1000 * rd, frozen)
+                              time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow, wl_cap=wl_cap),
+                         seed + 1000 * rd, frozen)
             t_r = time.time()
             res = pool.imap_unordered(_solve_region, jobs, chunksize=1)
             res = sorted(res, key=lambda r: r[0])
