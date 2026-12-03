@@ -170,6 +170,17 @@ differ from plain cugr at `via_cost=2.5` (the overflow guard holds as everywhere
 counts as met (the weights' normaliser is at least 1 ps: no pin reaches `warm_w=0.5`): the plain run is returned,
 `stats['timing_critical_nets'] = 0`.
 
+`hotspot=True` (`hotspot_params={...}`): when overflow remains, `attar.naive.hotspot.repair` runs on cugr's routes (also
+callable on its own, `repair(d, routes, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
+edges grouped into disjoint regions; per region its nets on full edges re-solved inside it (pins and border crossings
+fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
+overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow;
+routes without overflow are returned as they are (bit for bit). numpy / scipy only (`scipy.optimize.milp`), regions
+in forked worker processes (`workers`, default the CPU count). Its params: `rounds=12, margin=3, max_side=24,
+max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds=10,
+slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0`. stats then hold the repaired routes' overflow, vias and
+wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `rounds`, `nets_changed`, `seconds`).
+
 Each engine checks its facts first and writes its answer back into the design (`global_route`: returns its routes).
 
 ## Errors
