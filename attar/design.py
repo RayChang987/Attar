@@ -629,7 +629,10 @@ class Design:
         gcell or on another layer, against the others' routes (incremental, as grt -incremental; not what a full
         route would give).
         engine='cugr': the global routing engine attar.naive.global_route instead of the OpenROAD-aligned evaluation
-        router (CUGR-style 3D routing: much less overflow and fewer vias, routes of its own; no previous=)."""
+        router (CUGR-style 3D routing: much less overflow and fewer vias, routes of its own; no previous=).
+        timing=True: timing-driven global routing on the cugr engine (attar.naive.tdgr; it implies engine='cugr'): plain
+        cugr, timing on its routes, then the critical nets routed again with wires and vias also costing their sinks'
+        weighted Elmore delay (about 2.3x cugr's time)."""
         self.require('global_route', ignore=('placement',) if pos is not None else ())
         from .route import global_route
         return global_route(self, pos=pos, verbose=verbose, **kw)

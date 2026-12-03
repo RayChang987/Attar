@@ -541,12 +541,29 @@ def _setup(d, pos, adjustment, layers):
     return g, h3, v3, pt, gp, play, p_net, deg, ok, E
 
 
-def global_route(d, *args, engine='pattern', **kw):
+def global_route(d, *args, engine=None, timing=False, **kw):
     """Route every net of d at pos (default: its placement). Returns (GlobalRoutes, stats).
     engine: 'pattern' (the default): this module, the evaluation router, aligned with OpenROAD's grt (its pins, trees,
     capacities and routes; _route_pattern's arguments). 'cugr': the global routing engine attar.naive.global_route
     (CUGR-style 3D routing: much less overflow and fewer vias, routes of its own; its arguments by keyword).
-    stats['engine'] names the one that ran."""
+    timing=True: timing-driven global routing on the cugr engine (attar.naive.tdgr.route; it implies engine='cugr',
+    and engine='pattern' with it is an error): plain cugr, static timing on its routes, then cugr again with each wire
+    and via of the critical nets also costing its change of their sinks' weighted Elmore delay (needs the design's
+    timing; tdgr.route's arguments, and cugr's, by keyword). stats['engine'] names the one that ran."""
+    if timing is True:
+        if engine not in (None, 'cugr'):
+            raise ValueError("global_route(timing=True) routes with the cugr engine, not engine=%r" % (engine,))
+        if kw.pop('previous', None) is not None:
+            raise ValueError("global_route(timing=True) does not route incrementally: previous= is for "
+                             "engine='pattern'")
+        from ..naive.tdgr import route as tdgr_route
+        kw.update(zip(('pos', 'adjustment', 'layers', 'device', 'verbose'), args))
+        return tdgr_route(d, **kw)
+    if timing not in (False, None):     # the cugr engine's own timing= dict (attar.naive.tdgr.timing_inputs)
+        if engine != 'cugr':
+            raise ValueError("global_route: a timing= dict is the cugr engine's (engine='cugr')")
+        kw['timing'] = timing
+    engine = engine or 'pattern'
     if engine == 'cugr':
         if kw.get('previous') is not None:
             raise ValueError("global_route(engine='cugr') does not route incrementally: previous= is for "
