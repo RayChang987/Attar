@@ -325,7 +325,8 @@ def _chunks(P0, la_chunk, dev):
     return P, pid, plen0
 
 
-def _net_branches(gp, p_net, deg, E, nx, ny, nets=None, play=None, iterm=None, drv=None, check=False, alpha=GRT_ALPHA):
+def _net_branches(gp, p_net, deg, E, nx, ny, nets=None, play=None, iterm=None, drv=None, check=False, alpha=GRT_ALPHA,
+                  palpha=None):
     """Per net with pins in two or more gcells, the Steiner tree OpenROAD's global router builds (FastRoute ->
     stt::SteinerTreeBuilder: pdr::primDijkstra, alpha 0.3) over its pins as GlobalRouter::findFastRoutePins passes them:
     instance pins in net order then IO pins (makeItermPins, makeBtermPins), deduplicated by (gcell, connection layer),
@@ -334,7 +335,8 @@ def _net_branches(gp, p_net, deg, E, nx, ny, nets=None, play=None, iterm=None, d
     grt driver (Pin::isDriver); without them, distinct gcells in pin order rooted at the first. nets: a mask (E,) to
     build only those (a net's tree depends on its own pins only). check: also return the number of trees stt's
     checkTree rejects (OpenROAD builds those with FLUTE; Attar keeps the Prim-Dijkstra tree). alpha: Prim-Dijkstra's
-    (grt's 0.3 by default; 0: Prim's minimum spanning tree, steinerized)."""
+    (grt's 0.3 by default; 0: Prim's minimum spanning tree, steinerized). palpha (P,): per pin an alpha instead (a
+    point's: the largest of its pins'), as steiner_big.pd_edges'."""
     from ..timing import steiner_big
     P = len(gp)
     ok = deg[p_net] >= 2
@@ -349,9 +351,14 @@ def _net_branches(gp, p_net, deg, E, nx, ny, nets=None, play=None, iterm=None, d
     idx = idx[o]
     k = key[idx]
     # first occurrence of each (net, gcell, layer) in that order
-    _, first = np.unique(k, return_index=True)
+    _, first, inv = np.unique(k, return_index=True, return_inverse=True)
     keep = np.zeros(len(idx), bool); keep[first] = True
     src = idx[keep]
+    pa = None
+    if palpha is not None:                                      # per point the largest of its pins' alphas
+        at = np.searchsorted(np.sort(first), first)             # each key's point (src is in first-occurrence order)
+        pa = np.zeros(len(src), np.float64)
+        np.maximum.at(pa, at[inv.ravel()], np.asarray(palpha, np.float64)[idx])
     pn = p_net[src]
     # nets with every point in one gcell have no edge (zero-length only): leave them out
     cnt = np.bincount(pn, minlength=E)
@@ -364,7 +371,7 @@ def _net_branches(gp, p_net, deg, E, nx, ny, nets=None, play=None, iterm=None, d
         last = np.zeros(E, np.int64)
         np.maximum.at(last, pn[dv], rank[dv])                   # the last driver kept
         root = np.where(has, last, 0)
-    r = steiner_big.pd_edges(gp[src, 0], gp[src, 1], ptr, alpha=alpha, drv=root, sort=False, check=check)
+    r = steiner_big.pd_edges(gp[src, 0], gp[src, 1], ptr, alpha=alpha, drv=root, sort=False, check=check, palpha=pa)
     e = r[0].astype(np.int64)
     sw = (e[:, 0] > e[:, 2]) | ((e[:, 0] == e[:, 2]) & (e[:, 1] > e[:, 3]))
     e[sw] = e[sw][:, [2, 3, 0, 1]]
