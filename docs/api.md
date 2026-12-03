@@ -178,7 +178,9 @@ overflow first, then vias and wire; rounds while the overflow goes down, the reg
 routes without overflow are returned as they are (bit for bit). numpy / scipy only (`scipy.optimize.milp`), regions
 in forked worker processes (`workers`, default the CPU count). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds=10,
-slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0`. Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
+slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto'` (under a `time_budget` that 20 rounds at the
+first round's pace would exceed, rounds where no re-solved piece gets longer, much faster on large designs, until they
+slow down, then unrestricted ones; else unrestricted throughout; a number: that cap throughout, `None`: no cap). Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
 the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
 are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
 0.005)`), else keeps the routes; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
