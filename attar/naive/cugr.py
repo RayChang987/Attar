@@ -699,7 +699,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                  stall=5,
                  maze_from_best=True, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, first_zk=0,
                  alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None,
-                 maze_margin_max=160):
+                 maze_margin_max=160, reselect=0, reselect_kw=None):
     """Route every net of d at pos (default: its placement) as CUGR (see the module docstring). Returns
     (GlobalRoutes, stats); stats as attar.route.router's, where overflow_initial is the 3D overflow after the first
     pattern pass, overflow_2d / overflow_3d the final ones (2D: per direction, layers summed), iterations the
@@ -747,7 +747,11 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     keep_state: also return the final routing state (stats['state']: trees, routes, demand, history). warm: such a
     state of an earlier run on the same design and parameters: start from it, rip up only the nets with timing
     weights (their trees built anew, as without warm) and route them first, then negotiate and maze as usual (the
-    other nets keep their routes unless they overflow). Needs timing."""
+    other nets keep their routes unless they overflow). Needs timing.
+    reselect: rounds at most of attar.naive.cugr_reselect after the maze stage while overflow remains (0: off; a round
+    that changes nothing ends them; the result is the first state of the lowest overflow, so never more overflow than without them, and the
+    same routes when they find none lower), each followed by maze_iterations rounds of negotiation; reselect_kw: its
+    parameters (cugr_reselect.reselect's)."""
     if rrr_batching not in ('hash', 'boxes'):
         raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
     t0 = time.time()
@@ -1170,6 +1174,33 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             if verbose:
                 print('  cugr: %d maze rounds without a new lowest overflow: no more' % maze_stall)
             break
+    log['reselect'] = []
+    t_rs = clock()
+    o3 = G.overflow()[0]
+    if reselect and o3 > 0:
+        # reselect (attar.naive.cugr_reselect): from the lowest overflow seen (the state now if it is as low)
+        if o3 > log['best'][0]:
+            restore(log['best'][1])
+        else:
+            log['best'] = (o3, save())
+        from . import cugr_reselect
+        for r in range(reselect):
+            if G.overflow()[0] <= 0:
+                break
+            G.costs()
+            new, s_ = cugr_reselect.reselect(T, G, sol, alive_idx(), via_cost, seed=seed * 1000 + r,
+                                             verbose=verbose, **(reselect_kw or {}))
+            log['reselect'].append(s_)
+            if new is None:
+                break
+            bn = new['nets']
+            rip(bn)
+            replace(new)
+            route(bn, 8, 0)
+            negotiate(maze_iterations)
+            keep_best(G.overflow()[0])
+        restore(log['best'][1])                       # the lowest overflow seen (the first state with it)
+    t_rs = clock() - t_rs
     o3 = G.overflow()[0]
     if o3 > log['best'][0]:
         restore(log['best'][1])                       # the lowest overflow seen
@@ -1222,6 +1253,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
              'maze_best': log['maze_best'], 'maze_seconds': log['maze_sec'], 'restores': log['restores'],
              'tree_nodes': N, 'seconds_rrr': tm['rrr'], 'seconds_maze': tm['maze'],
              'seconds_maze_layers': tm['maze_layers'], 'seconds_routes': time.time() - t0 - t_la}
+    if reselect:
+        stats.update(reselect=log['reselect'], seconds_reselect=t_rs)
     if verbose:
         print('  cugr: %d nets, %d tree nodes, WL %d um, %d vias, overflow 2D %d / 3D %d, %.2fs'
               % (stats['nets_routed'], N, stats['wirelength_um'], stats['vias'], o2, o3, stats['seconds']))
