@@ -516,11 +516,11 @@ def _finish(rt, routed, state, dev, t0, times, B, ov, it, la_rounds, g, incremen
             'iterations': it, 'la_rounds': la_rounds, 'seconds': time.time() - t0, 'seconds_capacity': t_cap,
             'seconds_tree': t_tree - t_cap, 'seconds_2d': t_2d - t_tree, 'seconds_layers': t_la - t_2d,
             'tile': g['tile'], 'grid': (g['nx'], g['ny']), 'incremental': incremental, 'nets_rerouted': rerouted,
-            'trees_flute': n_flute}
+            'trees_flute': n_flute, 'engine': 'pattern'}
 
 
 def _setup(d, pos, adjustment, layers):
-    """The inputs of global_route (and of other routers): (g, h3, v3) as attar.rules.routing.capacity; per pin pt, gp,
+    """The inputs of global_route and of attar.naive.cugr: (g, h3, v3) as attar.rules.routing.capacity; per pin pt, gp,
     play (pins_from_ir), its net p_net; per net its pin count deg; ok: the pins of nets with 2+ pins; E nets."""
     from ..rules import routing as R
     g, h3, v3 = R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)
@@ -534,10 +534,28 @@ def _setup(d, pos, adjustment, layers):
     return g, h3, v3, pt, gp, play, p_net, deg, ok, E
 
 
-def global_route(d, pos=None, adjustment=None, layers=None, iterations=30, batches=8, margin=10, via=2.0, pres=0.5,
-                 pres_grow=1.2, pres_max=100.0, hist=1.0, la_batches=64, la_step=0.5, la_iterations=10, la_chunk=10,
-                 device=None, verbose=True, previous=None, max_changed=0.3):
+def global_route(d, *args, engine='pattern', **kw):
     """Route every net of d at pos (default: its placement). Returns (GlobalRoutes, stats).
+    engine: 'pattern' (the default): this module, the evaluation router, aligned with OpenROAD's grt (its pins, trees,
+    capacities and routes; _route_pattern's arguments). 'cugr': the global routing engine attar.naive.global_route
+    (CUGR-style 3D routing: much less overflow and fewer vias, routes of its own; its arguments by keyword).
+    stats['engine'] names the one that ran."""
+    if engine == 'cugr':
+        if kw.get('previous') is not None:
+            raise ValueError("global_route(engine='cugr') does not route incrementally: previous= is for "
+                             "engine='pattern'")
+        kw.pop('previous', None)
+        from ..naive.cugr import global_route as cugr_route
+        return cugr_route(d, *args, **kw)
+    if engine != 'pattern':
+        raise ValueError("global_route: engine is 'pattern' or 'cugr', not %r" % (engine,))
+    return _route_pattern(d, *args, **kw)
+
+
+def _route_pattern(d, pos=None, adjustment=None, layers=None, iterations=30, batches=8, margin=10, via=2.0, pres=0.5,
+                   pres_grow=1.2, pres_max=100.0, hist=1.0, la_batches=64, la_step=0.5, la_iterations=10, la_chunk=10,
+                   device=None, verbose=True, previous=None, max_changed=0.3):
+    """global_route(engine='pattern'): the evaluation router.
     previous: routes this function made for d earlier (the same netlist and parameters): route again only the nets
     with a pin in another gcell or on another layer (incremental, as OpenROAD's grt -incremental): their old routes are
     ripped up and they are routed against the others, which stay as they were (also in the negotiation and the layer
