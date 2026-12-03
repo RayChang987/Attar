@@ -1,0 +1,138 @@
+"""The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(engine='cugr', hotspot=True))."""
+import json
+import os
+import unittest
+
+import numpy as np
+
+from common import need
+
+from attar import route
+from attar.naive import hotspot
+from attar.timing import grpar
+
+GCD = 'after_fp/orfs_asap7/gcd'
+ADJ = 0.8                    # a capacity reduction under which a short routing leaves overflow on gcd
+
+
+def pieces(rt, n_ptr):
+    """Per net, the connected pieces of its route with its pins (segment ends meet at equal (x, y, level))."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    s, sn = rt.seg, rt.seg_net
+    p_net = np.repeat(np.arange(rt.E), np.diff(n_ptr))
+    pm = rt.routed()[p_net] & (rt.pin_layer >= 1)
+    k = np.concatenate([np.stack([sn, s[:, 0], s[:, 1], s[:, 2]], 1), np.stack([sn, s[:, 3], s[:, 4], s[:, 5]], 1),
+                        np.stack([p_net[pm], rt.pin_grid[pm, 0], rt.pin_grid[pm, 1], rt.pin_layer[pm]], 1)])
+    _, inv = np.unique(k, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    S = len(s)
+    m = int(inv.max()) + 1
+    A = coo_matrix((np.ones(S), (inv[:S], inv[S:2 * S])), shape=(m, m))
+    _, lab = connected_components(A, directed=False)
+    node_net = np.zeros(m, np.int64); node_net[inv] = k[:, 0]
+    pairs = np.unique(np.stack([node_net, lab], 1), axis=0)
+    return np.bincount(pairs[:, 0], minlength=rt.E)
+
+
+class HotspotTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = need(GCD)
+        cls.d.load_reference()
+        cls.rt, cls.st = route.global_route(cls.d, engine='pattern', verbose=False, adjustment=ADJ, iterations=2,
+                                            la_iterations=2)
+        cls.rt2, cls.hs = hotspot.repair(cls.d, cls.rt, adjustment=ADJ, verbose=False)
+
+    def test_overflow(self):
+        hs = self.hs
+        self.assertEqual(hs['overflow_3d_before'], self.st['overflow_3d'])     # the routers' count of the routes
+        self.assertGreater(hs['overflow_3d_before'], 0)
+        self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
+        self.assertGreater(hs['nets_changed'], 0)
+        self.assertTrue(hs['rounds'])
+        # the stats are those of the routes returned
+        g, h3, v3 = __import__('attar.rules.routing', fromlist=['capacity']).capacity(self.d, adjustment=ADJ)
+        U = hotspot._to_units(self.rt2, g)
+        L = g['layers'][1] + 1
+        dh, dv = hotspot._demand(U, L, g['nx'], g['ny'])
+        self.assertEqual(hotspot._overflow(dh, dv, h3[:L], v3[:L])[0], hs['overflow_3d'])
+        self.assertEqual(hs['vias'], self.rt2.vias())
+        self.assertEqual(hs['wirelength_um'], self.rt2.wirelength(g['tile']))
+
+    def test_routes(self):
+        d, rt, rt2 = self.d, self.rt, self.rt2
+        n_ptr = d.raw['n_ptr']
+        self.assertTrue(np.array_equal(rt.routed(), rt2.routed()))
+        c0, c1 = pieces(rt, n_ptr), pieces(rt2, n_ptr)
+        r = rt.routed()
+        self.assertTrue((c1[r] <= c0[r]).all())                         # no net falls apart
+        self.assertTrue((c1[r] == 1).all())
+        with open(os.path.join(d.path, 'timing.json')) as f:
+            rc = json.load(f)['rc']
+        net = grpar.build(d, rt2, rc)
+        self.assertEqual(net['pins_missing'], 0)
+        s = rt2.seg
+        planar = s[:, 2] == s[:, 5]
+        self.assertTrue(((s[planar, 0] == s[planar, 3]) | (s[planar, 1] == s[planar, 4])).all())
+        self.assertTrue(((s[~planar, 0] == s[~planar, 3]) & (s[~planar, 1] == s[~planar, 4])).all())
+        self.assertTrue((np.diff(rt2.seg_net) >= 0).all())
+        # the nets it did not change keep their segments, in their order
+        changed = np.zeros(rt.E, bool)
+        a = {n: rt.seg[rt.seg_net == n] for n in np.unique(rt.seg_net)}
+        b = {n: rt2.seg[rt2.seg_net == n] for n in np.unique(rt2.seg_net)}
+        for n in a:
+            changed[n] = not np.array_equal(a[n], b[n])
+        self.assertGreater(int(changed.sum()), 0)
+        self.assertLessEqual(int(changed.sum()), self.hs['nets_changed'])     # (a net may be rebuilt as it was)
+
+    def test_no_overflow(self):
+        """Routes without overflow: the same object back."""
+        rt, st = route.global_route(self.d, engine='pattern', verbose=False)
+        self.assertEqual(st['overflow_3d'], 0)
+        rt2, hs = hotspot.repair(self.d, rt, verbose=False)
+        self.assertIs(rt2, rt)
+        self.assertEqual(hs['overflow_3d'], 0)
+        self.assertEqual(hs['nets_changed'], 0)
+
+    def test_workers(self):
+        """The result does not depend on the number of worker processes."""
+        rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, workers=1)
+        self.assertTrue(np.array_equal(rt3.seg, self.rt2.seg) and np.array_equal(rt3.seg_net, self.rt2.seg_net))
+        self.assertEqual(hs3['overflow_3d'], self.hs['overflow_3d'])
+
+    def test_column_generation(self):
+        rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, cg_rounds=5)
+        self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
+        self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
+
+
+class CugrHotspotTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = need(GCD)
+        cls.d.load_reference()
+
+    def test_off_and_clean(self):
+        """hotspot=False is the default; on routes without overflow hotspot=True changes nothing."""
+        rt0, st0 = route.global_route(self.d, engine='cugr', verbose=False)
+        rt1, st1 = route.global_route(self.d, engine='cugr', verbose=False, hotspot=True)
+        self.assertEqual(st0['overflow_3d'], 0)
+        self.assertTrue(np.array_equal(rt0.seg, rt1.seg) and np.array_equal(rt0.seg_net, rt1.seg_net))
+        self.assertNotIn('hotspot', st1)
+
+    def test_option(self):
+        kw = dict(engine='cugr', verbose=False, adjustment=ADJ, iterations=1, maze_rounds=0)
+        rt0, st0 = route.global_route(self.d, **kw)
+        rt1, st1 = route.global_route(self.d, hotspot=True, **kw)
+        self.assertGreater(st0['overflow_3d'], 0)
+        hs = st1['hotspot']
+        self.assertEqual(hs['overflow_3d_before'], st0['overflow_3d'])
+        self.assertEqual(st1['overflow_3d'], hs['overflow_3d'])
+        self.assertLess(st1['overflow_3d'], st0['overflow_3d'])
+        self.assertEqual(st1['vias'], rt1.vias())
+        self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
+
+
+if __name__ == '__main__':
+    unittest.main()

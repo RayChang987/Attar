@@ -1,0 +1,895 @@
+"""Hotspot repair: an exact post-pass on finished global routes (any router's GlobalRoutes): repair(d, routes).
+
+1. Demand: every planar segment of the routes adds one wire to each gcell edge it spans on its layer (as the routers
+   count it; vias add none); overflow_3d is, per layer edge, ceil(demand - capacity) summed.
+2. Hotspots: the gcells at the ends of overflowing edges, widened by `margin`; the boxes of their connected groups,
+   merged while they overlap, cut into tiles of at most `max_side` gcells (the tiling shifted by half a tile every
+   other round, so a tile's border does not stay on a hotspot); each box a region, over all layers. The regions are
+   disjoint: each is solved on its own, in parallel.
+3. A region's nets: those with a wire on one of its full edges (one more wire would overflow), overflowing edges
+   first, at most `max_nets`; every other wire in the region stays (the background). Each net's part inside the
+   region falls into connected pieces; the pins in the region and the gcell / layer where a wire crosses the region's
+   border are a piece's terminals: a piece is re-solved as a tree over its terminals inside the region; everything
+   outside stays as it was, so the net stays connected, on the same layers at the border.
+4. Candidates per piece: its present route, and the trees of rounds of negotiated rip-up and reroute inside the region
+   (PathFinder costs, history and present overflow; a 3D Steiner tree by repeated shortest paths from the tree grown
+   so far over the region's layers, scipy.sparse.csgraph's Dijkstra, a via costing via_weight), then column generation:
+   trees priced by the duals of the region's LP relaxation (scipy.optimize.linprog), added while their reduced cost is
+   negative (cg_rounds).
+5. Selection: an integer program (HiGHS, scipy.optimize.milp) picks one candidate per piece: first the least
+   overflow on the region's edges (ceil(demand - capacity) is demand - floor(capacity) for integer demand: linear),
+   then, with that overflow, the least via_weight x vias + wire (gcells, plus one per straight run as the routes'
+   wirelength counts a segment). The present routes are always a candidate, and a region whose exact overflow would
+   rise keeps them: a region never gets worse.
+Dependencies: numpy and scipy (>= 1.9) only. Regions are solved in forked worker processes.
+6. Rounds while the overflow goes down. The repaired nets' routes are rebuilt from their unit wires and vias (straight
+   runs split where a via or a pin is); every other net keeps its segments as they were.
+"""
+import os
+import time
+
+import numpy as np
+
+INF = float('inf')
+
+
+# ---------------------------------------------------------------------------------------------------- the routes
+class _Units:
+    """The routes as unit wires and vias in gcell / 0-based layer coordinates, sorted by net.
+    wires (n, 5): net, dir (0 h: (x, y) - (x + 1, y); 1 v: (x, y) - (x, y + 1)), layer, x, y; vias (m, 4): net, layer
+    (l - l + 1), x, y."""
+
+    def __init__(self, wires, vias):
+        o = np.argsort(wires[:, 0], kind='stable'); self.w = wires[o]
+        o = np.argsort(vias[:, 0], kind='stable'); self.v = vias[o]
+
+
+def _to_units(routes, g):
+    tile = int(g['tile']); X0, Y0 = int(g['die'][0]), int(g['die'][1])
+    s, sn = routes.seg, routes.seg_net
+    gx0 = (s[:, 0] - X0 - tile // 2) // tile; gy0 = (s[:, 1] - Y0 - tile // 2) // tile
+    gx1 = (s[:, 3] - X0 - tile // 2) // tile; gy1 = (s[:, 4] - Y0 - tile // 2) // tile
+    l0, l1 = s[:, 2] - 1, s[:, 5] - 1
+    via = (gx0 == gx1) & (gy0 == gy1) & (l0 != l1)
+    pl = (l0 == l1) & ((gx0 != gx1) | (gy0 != gy1))
+    # planar: one unit per gcell edge spanned
+    hz = pl & (gy0 == gy1)
+    a = np.where(hz, np.minimum(gx0, gx1), np.minimum(gy0, gy1))
+    b = np.where(hz, np.maximum(gx0, gx1), np.maximum(gy0, gy1))
+    idx = np.nonzero(pl)[0]
+    n = (b - a)[idx]
+    rep = np.repeat(idx, n)
+    k = np.arange(len(rep)) - np.repeat(np.cumsum(n) - n, n)
+    h = hz[rep]
+    w = np.stack([sn[rep], (~h).astype(np.int64), l0[rep], np.where(h, a[rep] + k, gx0[rep]),
+                  np.where(h, gy0[rep], a[rep] + k)], 1)
+    idx = np.nonzero(via)[0]
+    lo = np.minimum(l0, l1)[idx]; n = np.abs(l1 - l0)[idx]
+    rep = np.repeat(np.arange(len(idx)), n)
+    k = np.arange(len(rep)) - np.repeat(np.cumsum(n) - n, n)
+    v = np.stack([sn[idx][rep], lo[rep] + k, gx0[idx][rep], gy0[idx][rep]], 1)
+    return _Units(w.reshape(-1, 5).astype(np.int64), v.reshape(-1, 4).astype(np.int64))
+
+
+def _demand(U, L, nx, ny):
+    dh = np.zeros((L, ny, max(nx - 1, 0)), np.int64); dv = np.zeros((L, max(ny - 1, 0), nx), np.int64)
+    w = U.w
+    m = w[:, 1] == 0
+    np.add.at(dh, (w[m, 2], w[m, 4], w[m, 3]), 1)
+    np.add.at(dv, (w[~m, 2], w[~m, 4], w[~m, 3]), 1)
+    return dh, dv
+
+
+def _overflow(dh, dv, ch, cv):
+    o3 = float(np.ceil(np.clip(dh - ch, 0, None)).sum() + np.ceil(np.clip(dv - cv, 0, None)).sum())
+    o2 = float(np.ceil(np.clip(dh.sum(0) - ch.sum(0), 0, None)).sum()
+               + np.ceil(np.clip(dv.sum(0) - cv.sum(0), 0, None)).sum())
+    return o3, o2
+
+
+# ---------------------------------------------------------------------------------------------------- hotspots
+def _regions(dh, dv, ch, cv, margin, max_side, shift):
+    """Disjoint boxes (x0, y0, x1, y1), inclusive, around the overflowing edges."""
+    from scipy import ndimage
+    L, ny, _ = dh.shape
+    nx = dv.shape[2]
+    hot = np.zeros((ny, nx), bool)
+    oh = (dh > ch).any(0); ov = (dv > cv).any(0)
+    hot[:, :-1] |= oh; hot[:, 1:] |= oh; hot[:-1, :] |= ov; hot[1:, :] |= ov
+    if not hot.any():
+        return []
+    big = ndimage.binary_dilation(hot, np.ones((2 * margin + 1, 2 * margin + 1), bool)) if margin else hot
+    lab, n = ndimage.label(big)
+    boxes = [[s[1].start, s[0].start, s[1].stop - 1, s[0].stop - 1] for s in ndimage.find_objects(lab)]
+    # merge overlapping boxes
+    changed = True
+    while changed:
+        changed = False
+        out = []
+        for b in boxes:
+            for o in out:
+                if b[0] <= o[2] and o[0] <= b[2] and b[1] <= o[3] and o[1] <= b[3]:
+                    o[0], o[1], o[2], o[3] = min(o[0], b[0]), min(o[1], b[1]), max(o[2], b[2]), max(o[3], b[3])
+                    changed = True
+                    break
+            else:
+                out.append(list(b))
+        boxes = out
+    # tiles: a fixed grid of max_side (offset by `shift`), cut out of each box; only tiles with a hot gcell
+    res = []
+    for x0, y0, x1, y1 in boxes:
+        def cuts(a, b):
+            c = [a]
+            k = (a - shift) // max_side + 1
+            while k * max_side + shift <= b:
+                c.append(k * max_side + shift); k += 1
+            c.append(b + 1)
+            return [(c[i], c[i + 1] - 1) for i in range(len(c) - 1) if c[i] <= c[i + 1] - 1]
+        for ya, yb in cuts(y0, y1):
+            for xa, xb in cuts(x0, x1):
+                if hot[ya:yb + 1, xa:xb + 1].any():
+                    res.append((xa, ya, xb, yb))
+    return res
+
+
+# ---------------------------------------------------------------------------------------------------- the search
+class _Graph:
+    """A region's 3D grid graph (scipy CSR; planar edges on the layers of their direction, vias between all layers)
+    and a Steiner tree over it by repeated multi-source shortest paths from the tree so far (each step joins the
+    nearest terminal not yet in it). Edge ids as _edge_nodes."""
+
+    def __init__(self, W, H, L, okh_l, okv_l):
+        from scipy.sparse import csr_matrix
+        self.W, self.H, self.L = W, H, L
+        NH = L * H * (W - 1); NV = L * (H - 1) * W
+        self.NH, self.NV = NH, NV
+        ids = [np.arange(NH)[np.repeat(np.asarray(okh_l, bool), H * (W - 1))],
+               NH + np.arange(NV)[np.repeat(np.asarray(okv_l, bool), (H - 1) * W)],
+               NH + NV + np.arange(max(L - 1, 0) * H * W)]
+        self.eid = np.concatenate(ids).astype(np.int64)
+        a, b = _edge_nodes(self.eid, W, H, L)
+        N = L * H * W
+        m = len(self.eid)
+        # both directions; data: the edge's index + 1, to find each edge's slots in the CSR arrays
+        A = csr_matrix((np.concatenate([np.arange(1, m + 1), np.arange(1, m + 1)]).astype(np.float64),
+                       (np.concatenate([a, b]), np.concatenate([b, a]))), shape=(N, N))
+        A.sort_indices()
+        self.A = A
+        self.slot = A.data.astype(np.int64) - 1                  # per CSR slot, its edge (index into eid)
+        self.N = N
+
+    def tree(self, costh, costv, czb, terms):
+        """Edge ids of a tree over terms (node ids), or [-1] when one cannot be reached."""
+        from scipy.sparse.csgraph import dijkstra
+        NH, NV = self.NH, self.NV
+        c = np.concatenate([np.asarray(costh, np.float64).ravel(), np.asarray(costv, np.float64).ravel(),
+                            np.asarray(czb, np.float64).ravel()])[self.eid]
+        self.A.data = c[self.slot]
+        first = int(terms[0])
+        terms = np.unique(np.asarray(terms, np.int64))
+        if len(terms) < 2:
+            return np.zeros(0, np.int64)
+        intree = np.zeros(self.N, bool)
+        rest = set(terms.tolist())
+        tree = [first]; intree[first] = True; rest.discard(first)
+        out = []
+        W, HW = self.W, self.H * self.W
+        while rest:
+            dist, pred, _ = dijkstra(self.A, directed=True, indices=np.asarray(tree), return_predecessors=True,
+                                     min_only=True)
+            r = np.fromiter(rest, np.int64)
+            j = int(r[np.argmin(dist[r])])
+            if not np.isfinite(dist[j]):
+                return np.full(1, -1, np.int64)
+            n = j
+            while not intree[n]:
+                p = int(pred[n])
+                u, v = min(n, p), max(n, p)
+                dd = v - u
+                if dd == HW:
+                    out.append(NH + NV + u)
+                elif dd == W:
+                    l_, r_ = divmod(u, HW); y, x = divmod(r_, W)
+                    out.append(NH + (l_ * (self.H - 1) + y) * W + x)
+                else:
+                    l_, r_ = divmod(u, HW); y, x = divmod(r_, W)
+                    out.append((l_ * self.H + y) * (W - 1) + x)
+                intree[n] = True; tree.append(n); rest.discard(n)
+                n = p
+        return np.asarray(out, np.int64)
+
+
+def _components(nodes_of_edges, terms):
+    """Union-find over the edges' end nodes and the terminals: per component (its edge indices, its terminals)."""
+    par = {}
+
+    def find(a):
+        while par.get(a, a) != a:
+            par[a] = par.get(par[a], par[a])
+            a = par[a]
+        return a
+    for a, b in nodes_of_edges:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            par[ra] = rb
+    comp_e, comp_t = {}, {}
+    for i, (a, _) in enumerate(nodes_of_edges):
+        comp_e.setdefault(find(a), []).append(i)
+    for t in terms:
+        comp_t.setdefault(find(t), set()).add(t)
+    return [(comp_e.get(r, []), sorted(ts)) for r, ts in comp_t.items()]
+
+
+def _edge_nodes(e, W, H, L):
+    """The two nodes of each local edge id."""
+    NH = L * H * (W - 1); NV = L * (H - 1) * W
+    e = np.asarray(e, np.int64)
+    a = np.empty_like(e); b = np.empty_like(e)
+    m = e < NH
+    l = e[m] // (H * (W - 1)); r = e[m] % (H * (W - 1)); y = r // (W - 1); x = r % (W - 1)
+    a[m] = (l * H + y) * W + x; b[m] = a[m] + 1
+    m2 = (e >= NH) & (e < NH + NV)
+    q = e[m2] - NH
+    l = q // ((H - 1) * W); r = q % ((H - 1) * W); y = r // W; x = r % W
+    a[m2] = (l * H + y) * W + x; b[m2] = a[m2] + W
+    m3 = e >= NH + NV
+    a[m3] = e[m3] - NH - NV; b[m3] = a[m3] + H * W
+    return a, b
+
+
+def _cost(route, W, H, L, terms, via_weight):
+    """(wires, vias, runs, secondary cost) of a route (local edge ids)."""
+    NH = L * H * (W - 1); NV = L * (H - 1) * W
+    r = np.asarray(route, np.int64)
+    pl = r[r < NH + NV]; vz = r[r >= NH + NV]
+    # nodes touched by a via or a terminal end a straight run
+    stop = set((vz - NH - NV).tolist()) | set((vz - NH - NV + H * W).tolist()) | set(terms)
+    s = set(pl.tolist())
+    cont = 0
+    for e in pl.tolist():
+        if e < NH:
+            r = e % (H * (W - 1)); x = r % (W - 1)
+            nxt, ok = e + 1, x + 1 < W - 1
+            bb = (e // (H * (W - 1)) * H + r // (W - 1)) * W + x + 1
+        else:
+            q = e - NH
+            r = q % ((H - 1) * W); y = r // W
+            nxt, ok = e + W, y + 1 < H - 1
+            bb = (q // ((H - 1) * W) * H + y + 1) * W + r % W
+        if ok and nxt in s and bb not in stop:
+            cont += 1
+    runs = len(pl) - cont
+    return len(pl), len(vz), runs, len(pl) + runs + via_weight * len(vz)
+
+
+def _solve_region(job):
+    """One region: candidates by negotiation, then the integer program. Returns (region id, {net: new local edge ids
+    or None (unchanged)}, info)."""
+    t0 = time.time()
+    W, H, L = job['W'], job['H'], job['L']
+    NH = L * H * (W - 1); NV = L * (H - 1) * W
+    ch, cv = job['ch'], job['cv']                       # capacities (float)
+    dh, dv = job['dh'].astype(np.float64), job['dv'].astype(np.float64)
+    okh, okv = job['okh'], job['okv']
+    vw = job['via_weight']
+    rng = np.random.default_rng(job['seed'])
+    G = _Graph(W, H, L, job['okh_l'], job['okv_l'])
+    steiner = G.tree
+    # the background: the region's demand without the movable nets' wires
+    bh, bv = dh.copy(), dv.copy()
+    comms = []                                          # (net, terminals, incumbent edge ids)
+    for net, edges, terms in job['nets']:
+        e_pl = edges[edges < NH + NV]
+        np.subtract.at(bh.reshape(-1), e_pl[e_pl < NH], 1)
+        np.subtract.at(bv.reshape(-1), e_pl[e_pl >= NH] - NH, 1)
+        ue = np.unique(edges)
+        a, b = _edge_nodes(ue, W, H, L)
+        for ce, ts in _components(list(zip(a.tolist(), b.tolist())), terms.tolist()):
+            if len(ts) < 2:
+                continue
+            comms.append((net, np.asarray(ts, np.int64), np.sort(ue[ce])))
+    nets_all = sorted(set(n for n, _, _ in job['nets']))
+    info = {'pieces': len(comms), 'nets': len(nets_all), 'capped': job['capped']}
+    if not comms:
+        return job['rid'], {}, info
+    C = len(comms)
+    cur = [c[2] for c in comms]
+    uh, uv = bh.copy(), bv.copy()
+
+    def add(route, s):
+        p = route[route < NH + NV]
+        np.add.at(uh.reshape(-1), p[p < NH], s)
+        np.add.at(uv.reshape(-1), p[p >= NH] - NH, s)
+    for r in cur:
+        add(r, 1)
+
+    def ov_of(uh_, uv_):
+        return float(np.ceil(np.clip(uh_ - ch, 0, None)).sum() + np.ceil(np.clip(uv_ - cv, 0, None)).sum())
+    info['ov_before'] = ov_of(uh, uv)
+    cands = [{r.tobytes(): r} for r in cur]
+    hh = np.zeros_like(ch); hv = np.zeros_like(cv)
+    pres = job['pres']
+    czb = np.full((max(L - 1, 0), H, W), float(vw))
+    flh = np.floor(ch); flv = np.floor(cv)
+    for it in range(job['cand_rounds']):
+        if it:
+            hh += job['hist'] * (uh > ch); hv += job['hist'] * (uv > cv)
+        order = rng.permutation(C)
+        oh_ = uh > ch; ov_ = uv > cv
+        n_rr = 0
+        for ci in order:
+            r = cur[ci]
+            p = r[r < NH + NV]
+            if it and not (oh_.reshape(-1)[p[p < NH]].any() or ov_.reshape(-1)[p[p >= NH] - NH].any()):
+                continue
+            n_rr += 1
+            add(r, -1)
+            jit = 1.0 + 0.05 * rng.random()
+            costh = np.where(okh, jit + hh + pres * np.clip(uh + 1 - flh, 0, None), INF)
+            costv = np.where(okv, jit + hv + pres * np.clip(uv + 1 - flv, 0, None), INF)
+            t = comms[ci][1]
+            t = np.roll(t, -int(rng.integers(len(t))))
+            nr = steiner(costh, costv, czb, t)
+            if len(nr) and nr[0] < 0:
+                nr = r
+            nr = np.sort(nr)
+            cur[ci] = nr
+            add(nr, 1)
+            cands[ci].setdefault(nr.tobytes(), nr)
+        pres *= job['pres_grow']
+        if it and n_rr == 0:
+            break
+        if ov_of(uh, uv) <= 0 and it >= job['min_rounds']:
+            break
+    info['cands'] = sum(len(c) for c in cands)
+    info['t_cand'] = time.time() - t0
+    info['_okh'], info['_okv'], info['_tree'] = okh, okv, steiner
+    sel = _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, job['time_limit'], info, job['cg_rounds'], rng)
+    out = {}
+    if sel is None:
+        info['t'] = time.time() - t0
+        return job['rid'], out, info
+    by_net = {}
+    for ci, (net, _, inc) in enumerate(comms):
+        by_net.setdefault(net, []).append((ci, inc))
+    raw = {net: edges for net, edges, _ in job['nets']}
+    for net, lst in by_net.items():
+        if all(np.array_equal(sel[ci], inc) for ci, inc in lst):
+            # its pieces as they were: still rebuilt when its wires there are more than its pieces' (a wire twice
+            # on an edge, a stub), which the program counted once / not at all
+            inc_all = np.concatenate([inc for _, inc in lst])
+            if len(raw[net]) == len(inc_all):
+                continue
+        out[net] = [sel[ci] for ci, _ in lst]
+    # the region's overflow, exact, before and after (the changed nets' wires once per edge, the others' as they
+    # were): a region that would get worse (the program's limits) keeps its routes
+    ah, av = dh.copy(), dv.copy()
+    for net, edges, _ in job['nets']:
+        if net not in out:
+            continue
+        e_pl = edges[edges < NH + NV]
+        np.subtract.at(ah.reshape(-1), e_pl[e_pl < NH], 1)
+        np.subtract.at(av.reshape(-1), e_pl[e_pl >= NH] - NH, 1)
+        u = np.unique(np.concatenate(out[net]))
+        u = u[u < NH + NV]
+        np.add.at(ah.reshape(-1), u[u < NH], 1)
+        np.add.at(av.reshape(-1), u[u >= NH] - NH, 1)
+    info['ov_region'] = (ov_of(dh, dv), ov_of(ah, av))
+    if info['ov_region'][1] > info['ov_region'][0]:
+        out = {}
+        info['reverted'] = True
+    info['t'] = time.time() - t0
+    return job['rid'], out, info
+
+
+def _model(cols, ccost, cpiece, C, bg, cap, NHV, stage, bound, M):
+    """The program over the columns: x (one per column, binary in a MIP), o (one per edge that can overflow, >= 0);
+    rows: one per piece (sum x = 1), one per such edge (sum x - o <= floor(capacity) - background); objective:
+    stage 1 sum o, stage 2 the columns' costs with sum o <= bound, stage 0 (the LP of the pricing) M sum o + costs.
+    Returns (objective, matrix (csr), row lower, row upper, the edges, per edge row its rhs, (er, ec): the edge rows'
+    entries)."""
+    from scipy.sparse import coo_matrix
+    K = len(cols)
+    er = np.concatenate([r[r < NHV] for r in cols]) if K else np.zeros(0, np.int64)
+    ec = np.repeat(np.arange(K), [int((r < NHV).sum()) for r in cols])
+    pe = np.unique(er * C + cpiece[ec])
+    maxuse = np.bincount(pe // C, minlength=len(cap))
+    risky = np.nonzero(bg + maxuse > cap)[0]
+    rid = np.full(len(cap), -1, np.int64); rid[risky] = np.arange(len(risky))
+    m = rid[er] >= 0
+    er, ec = rid[er[m]], ec[m]
+    R = len(risky)
+    rhs = cap[risky] - bg[risky]
+    nc = K + R
+    if stage == 1:
+        cost = np.concatenate([np.zeros(K), np.ones(R)])
+    elif stage == 2:
+        cost = np.concatenate([ccost, np.zeros(R)])
+    else:
+        cost = np.concatenate([ccost, np.full(R, float(M))])
+    rows_i = [cpiece, C + er, C + np.arange(R)]
+    cols_i = [np.arange(K), ec, K + np.arange(R)]
+    vals = [np.ones(K), np.ones(len(er)), -np.ones(R)]
+    rl = [np.ones(C), np.full(R, -np.inf)]
+    ru = [np.ones(C), rhs.astype(np.float64)]
+    nr = C + R
+    if stage == 2:
+        rows_i.append(np.full(R, nr)); cols_i.append(K + np.arange(R)); vals.append(np.ones(R))
+        rl.append(np.array([-np.inf])); ru.append(np.array([bound + 1e-6]))
+        nr += 1
+    A = coo_matrix((np.concatenate(vals), (np.concatenate(rows_i), np.concatenate(cols_i))), shape=(nr, nc)).tocsr()
+    return cost, A, np.concatenate(rl), np.concatenate(ru), risky, rhs, er, ec
+
+
+def _lp(cost, A, ru, C, R, time_limit):
+    """The LP relaxation (scipy's HiGHS); None when it has no optimal solution."""
+    from scipy.optimize import linprog
+    K = A.shape[1] - R
+    try:
+        res = linprog(cost, A_ub=A[C:], b_ub=ru[C:], A_eq=A[:C], b_eq=np.ones(C),
+                      bounds=[(0, 1)] * K + [(0, None)] * R, method='highs',
+                      options={'time_limit': float(max(time_limit, 0.5))})
+    except ValueError:
+        return None
+    return res if res.status == 0 else None
+
+
+def _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, rounds, time_limit, info, rng):
+    """Column generation: the LP over the candidates; per piece a tree on the edge prices (its dual) added while its
+    reduced cost is negative. Returns the LP bound on the region's overflow (sum o at the last LP)."""
+    NH = L * H * (W - 1); NV = L * (H - 1) * W
+    steiner = info.pop('_tree')
+    okh, okv = info.pop('_okh'), info.pop('_okv')
+    czb = np.full((max(L - 1, 0), H, W), float(vw))
+    C = len(comms)
+    lpb = None
+    t0 = time.time()
+    info['cg_rounds'] = 0
+    for _ in range(rounds):
+        info['cg_rounds'] += 1
+        cols, ccost, cpiece = cols_of()
+        cost, A, rl, ru, risky, rhs, er, ec = _model(cols, ccost, cpiece, C, bg, cap, NH + NV, 0, None, M)
+        res = _lp(cost, A, ru, C, len(cost) - len(cols), time_limit)
+        if res is None:
+            break
+        K = len(cols)
+        mu = res.eqlin.marginals
+        pi = np.zeros(NH + NV)
+        pi[risky] = np.clip(-res.ineqlin.marginals, 0, None)
+        lpb = float(res.x[K:].sum())
+        costh = np.where(okh, 1.0 + pi[:NH].reshape(L, H, W - 1), INF)
+        costv = np.where(okv, 1.0 + pi[NH:].reshape(L, H - 1, W), INF)
+        added = 0
+        for ci in range(C):
+            t = comms[ci][1]
+            t = np.roll(t, -int(rng.integers(len(t))))
+            nr = steiner(costh, costv, czb, t)
+            if len(nr) and nr[0] < 0:
+                continue
+            nr = np.sort(nr)
+            k = nr.tobytes()
+            if k in cands[ci]:
+                continue
+            p = nr[nr < NH + NV]
+            red = _cost(nr, W, H, L, t.tolist(), vw)[3] + pi[p].sum() - mu[ci]
+            if red < -1e-6:
+                cands[ci][k] = nr; added += 1
+        info['cg_added'] = info.get('cg_added', 0) + added
+        if not added or time.time() - t0 > time_limit:
+            break
+    return lpb
+
+
+def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_rounds=0, rng=None):
+    """The integer program over the candidates (after column generation when cg_rounds). Returns per piece its
+    chosen route (or None: the present ones)."""
+    NH = L * H * (W - 1); NV = L * (H - 1) * W
+    C = len(comms)
+    cap = np.concatenate([np.floor(ch).reshape(-1), np.floor(cv).reshape(-1)])
+    bg = np.concatenate([bh.reshape(-1), bv.reshape(-1)])
+    cache = {}
+
+    def cols_of():
+        cols, ccost, cpiece = [], [], []
+        for ci in range(C):
+            for k, r in cands[ci].items():
+                if (ci, k) not in cache:
+                    cache[(ci, k)] = _cost(r, W, H, L, comms[ci][1].tolist(), vw)[3]
+                cols.append(r); cpiece.append(ci); ccost.append(cache[(ci, k)])
+        return cols, np.asarray(ccost, np.float64), np.asarray(cpiece, np.int64)
+    M = 1000.0
+    t0 = time.time()
+    if cg_rounds:
+        info['lp_bound'] = _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, cg_rounds,
+                                  time_limit, info, rng)
+    else:
+        info.pop('_okh', None); info.pop('_okv', None); info.pop('_tree', None)
+    cols, ccost, cpiece = cols_of()
+    K = len(cols)
+    # the present routes: each piece's first candidate
+    first = np.zeros(C, np.int64); seen = np.zeros(C, bool)
+    for k in range(K):
+        if not seen[cpiece[k]]:
+            first[cpiece[k]] = k; seen[cpiece[k]] = True
+    if (np.bincount(cpiece, minlength=C) <= 1).all():
+        return None
+    x0 = np.zeros(K); x0[first] = 1
+    tl = max(0.5, time_limit - (time.time() - t0))
+
+    def solve(stage, bound, start):
+        from scipy.optimize import Bounds, LinearConstraint, milp
+        cost, A, rl, ru, risky, rhs, er, ec = _model(cols, ccost, cpiece, C, bg, cap, NH + NV, stage, bound, M)
+        R = len(risky)
+        o_s = np.clip(np.bincount(er, weights=start[ec], minlength=R) - rhs, 0, None)
+        info['ilp_rows'] = R
+        res = milp(cost, integrality=np.concatenate([np.ones(K), np.zeros(R)]),
+                   bounds=Bounds(np.zeros(K + R), np.concatenate([np.ones(K), np.full(R, np.inf)])),
+                   constraints=LinearConstraint(A, rl, ru),
+                   options={'time_limit': float(max(tl / 2, 0.5)), 'mip_rel_gap': 0.0, 'disp': False})
+        st = {0: 'optimal', 1: 'limit', 2: 'infeasible', 3: 'unbounded', 4: 'other'}.get(res.status, str(res.status))
+        if res.x is None:
+            return None, o_s.sum(), st
+        x = (res.x[:K] > 0.5).astype(np.float64)
+        o = np.clip(np.bincount(er, weights=x[ec], minlength=R) - rhs, 0, None)
+        if np.bincount(cpiece, weights=x, minlength=C).min() < 1 or o.sum() > o_s.sum() or \
+                (stage == 2 and (x @ ccost > start @ ccost)):
+            x, o = start, o_s                       # (a time limit's worse answer: the start)
+        return x, o.sum(), st
+    info['ilp_cols'] = K
+    x1, ov1, s1 = solve(1, None, x0)
+    if x1 is None:                                   # (no solution within the time limit: the start)
+        x1 = x0                                      # (ov1: the start's)
+    x2, ov2, s2 = solve(2, ov1, x1)
+    x = x2 if x2 is not None and ov2 <= ov1 else x1
+    info['ilp'] = '%s/%s' % (s1, s2)
+    info['ilp_ov'] = ov1
+    out = [None] * C
+    for k in np.nonzero(x > 0.5)[0]:
+        out[cpiece[k]] = cols[k]
+    for ci in range(C):
+        if out[ci] is None:
+            out[ci] = cols[first[ci]]
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------- assembly
+def _segments(w, v, pins, tile, X0, Y0):
+    """One net's segments (dbu, levels) from its unit wires w (n, 4: dir, layer, x, y) and vias v (m, 3: layer, x, y):
+    straight runs of a layer split where a via ends or a pin (layer, x, y) is; unit vias."""
+    w = np.unique(w, axis=0) if len(w) else w.reshape(0, 4)
+    v = np.unique(v, axis=0) if len(v) else v.reshape(0, 3)
+    stop = set()
+    for l, x, y in v.tolist():
+        stop.add((l, x, y)); stop.add((l + 1, x, y))
+    for p in pins:
+        stop.add(tuple(p))
+    out = []
+    c = lambda q, o: q * tile + tile // 2 + o  # noqa: E731
+    for dr in (0, 1):
+        q = w[w[:, 0] == dr]
+        if not len(q):
+            continue
+        # sort by (layer, line, position)
+        line = q[:, 3] if dr == 0 else q[:, 2]; pos = q[:, 2] if dr == 0 else q[:, 3]
+        o = np.lexsort((pos, line, q[:, 1]))
+        q, line, pos = q[o], line[o], pos[o]
+        start = 0
+        for i in range(len(q)):
+            end = i + 1 == len(q) or q[i + 1, 1] != q[i, 1] or line[i + 1] != line[i] or pos[i + 1] != pos[i] + 1
+            if not end:
+                nxt = (q[i, 1], pos[i] + 1, line[i]) if dr == 0 else (q[i, 1], line[i], pos[i] + 1)
+                end = nxt in stop
+            if end:
+                l = int(q[i, 1]); a, b = int(pos[start]), int(pos[i]) + 1; ln = int(line[i])
+                if dr == 0:
+                    out.append((c(a, X0), c(ln, Y0), l + 1, c(b, X0), c(ln, Y0), l + 1))
+                else:
+                    out.append((c(ln, X0), c(a, Y0), l + 1, c(ln, X0), c(b, Y0), l + 1))
+                start = i + 1
+    for l, x, y in v.tolist():
+        out.append((c(x, X0), c(y, Y0), l + 1, c(x, X0), c(y, Y0), l + 2))
+    return np.asarray(out, np.int64).reshape(-1, 6)
+
+
+# ---------------------------------------------------------------------------------------------------- the pass
+def repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
+           grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
+           cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0, pres_grow=1.5,
+           workers=None, seed=0, verbose=True):
+    """Repair the overflow hotspots of routes (GlobalRoutes, from any router, on d's gcell grid and capacities: the
+    same adjustment / layers / pos as the routing) exactly, region by region (see the module docstring). Returns
+    (GlobalRoutes, stats): the routes as they were (the same object) when they have no overflow or nothing
+    improved; stats: overflow_3d / overflow_2d before and after, vias, wirelength_um, regions per round, nets changed,
+    seconds. rounds: hotspot rounds at most (stops when one brings no improvement); margin: gcells around the
+    overflowing edges; max_side: a region's largest side; max_nets: re-solved nets per region at most; cand_rounds /
+    min_rounds: negotiation rounds generating the candidates (at least min_rounds once overflow-free); via_weight: a
+    via's cost in gcells of wire (secondary objective, after overflow); time_limit: seconds per integer program;
+    grow / grow_steps / min_gain: after two rounds that lowered the overflow by less than min_gain of it, regions
+    (margin, side, nets) grow by grow, at most grow_steps times; then it stops; time_budget: seconds after which no
+    new round starts (None: no limit); cg_rounds: column generation rounds per region (0: off); slack: a region's
+    nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
+    hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
+    the CPU count)."""
+    from ..route.groutes import GlobalRoutes
+    from ..rules import routing as R
+    try:
+        from scipy.optimize import milp  # noqa: F401
+    except ImportError:                              # pragma: no cover
+        raise ImportError('attar.naive.hotspot needs scipy >= 1.9 (scipy.optimize.milp, HiGHS)') from None
+    t0 = time.time()
+    g, h3, v3 = R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)
+    lo0, hi0 = g['layers']
+    tile, nx, ny = int(g['tile']), int(g['nx']), int(g['ny'])
+    X0, Y0 = int(g['die'][0]), int(g['die'][1])
+    horiz = np.asarray(g['horizontal']).astype(bool)
+    U = _to_units(routes, g)
+    Lr = max(hi0 + 1, int(U.w[:, 2].max()) + 1 if len(U.w) else 0, int(U.v[:, 1].max()) + 2 if len(U.v) else 0)
+    L = Lr
+    ch = np.zeros((L, ny, nx - 1)); cv = np.zeros((L, ny - 1, nx))
+    nL = min(L, len(h3))
+    ch[:nL] = h3[:nL]; cv[:nL] = v3[:nL]
+    okl = (np.arange(L) >= lo0) & (np.arange(L) <= hi0)
+    okh_l = okl & horiz[:L] if len(horiz) >= L else okl
+    okv_l = okl & ~horiz[:L] if len(horiz) >= L else okl
+    dh, dv = _demand(U, L, nx, ny)
+    o3, o2 = _overflow(dh, dv, ch, cv)
+    stats = {'overflow_3d_before': o3, 'overflow_2d_before': o2, 'overflow_3d': o3, 'overflow_2d': o2,
+             'vias_before': routes.vias(), 'wirelength_um_before': routes.wirelength(tile), 'rounds': [],
+             'nets_changed': 0, 'seconds': 0.0}
+    if o3 <= 0:
+        stats.update(vias=stats['vias_before'], wirelength_um=stats['wirelength_um_before'],
+                     seconds=time.time() - t0)
+        return routes, stats
+    if verbose:
+        print('  hotspot: overflow 3D %d before' % o3)
+    E = routes.E
+    p_net = np.repeat(np.arange(E), np.diff(d.raw['n_ptr'].astype(np.int64)))
+    pg = routes.pin_grid; pl = routes.pin_layer
+    pin_ok = (pg[:, 0] >= 0) & (pl >= 1)
+    pgx = np.where(pin_ok, (pg[:, 0] - X0 - tile // 2) // tile, -1)
+    pgy = np.where(pin_ok, (pg[:, 1] - Y0 - tile // 2) // tile, -1)
+    pin_ok &= routes.routed()[p_net]
+    changed = np.zeros(E, bool)
+    workers = workers or os.cpu_count() or 1
+    import multiprocessing as mp
+    # the regions are solved in forked workers only (with workers=1 too): this process never runs HiGHS, whose thread
+    # pool a later fork would copy in whatever state it is in (a hang); forkserver / spawn would re-run the caller's
+    # unguarded main script in every worker
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', DeprecationWarning)
+        pool = mp.get_context('fork').Pool(workers)
+    try:
+        stage, stall = 0, 0
+        for rd in range(rounds):
+            if time_budget is not None and rd and time.time() - t0 > time_budget:
+                break
+            side = int(round(max_side * grow ** stage)); mg = int(round(margin * grow ** stage))
+            shift = (side // 2) if rd % 2 else 0
+            boxes = _regions(dh, dv, ch, cv, mg, side, shift)
+            if not boxes:
+                break
+            regmap = np.full((ny, nx), -1, np.int64)
+            for i, (x0, y0, x1, y1) in enumerate(boxes):
+                regmap[y0:y1 + 1, x0:x1 + 1] = i
+            jobs = _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx, pgy, pl,
+                         int(round(max_nets * grow ** stage)),
+                         dict(via_weight=via_weight, cand_rounds=cand_rounds, min_rounds=min_rounds, cg_rounds=cg_rounds, slack=slack,
+                              time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow), seed + 1000 * rd)
+            t_r = time.time()
+            res = pool.imap_unordered(_solve_region, jobs, chunksize=1)
+            res = sorted(res, key=lambda r: r[0])
+            # apply: the changed nets' wires / vias inside their regions replaced
+            U_new, nch = _apply(U, boxes, regmap, res, L)
+            dh2, dv2 = _demand(U_new, L, nx, ny)
+            o3n, o2n = _overflow(dh2, dv2, ch, cv)
+            info = {'round': rd, 'side': side, 'regions': len(boxes), 'nets_changed': nch, 'overflow_3d': o3n,
+                    'seconds': round(time.time() - t_r, 2),
+                    'pieces': int(sum(r[2].get('pieces', 0) for r in res)),
+                    'capped': int(sum(r[2].get('capped', 0) for r in res)),
+                    'lp_bound': float(sum(r[2].get('lp_bound') or 0 for r in res)),
+                    'region_seconds_max': round(max([r[2].get('t', 0) for r in res] or [0]), 2)}
+            stats['rounds'].append(info)
+            if verbose:
+                print('  hotspot: round %d (regions of %d gcells), %d regions, %d nets changed, overflow 3D %d -> %d, '
+                      '%.1fs' % (rd, side, len(boxes), nch, o3, o3n, info['seconds']))
+            if o3n > o3:                             # (cannot happen: each region's program starts at its present)
+                break
+            for _, out, _ in res:
+                for net in out:
+                    changed[net] = True
+            U, dh, dv = U_new, dh2, dv2
+            gain = o3 - o3n
+            o3, o2 = o3n, o2n
+            if o3 <= 0:
+                break
+            # two rounds (both tilings) with less than min_gain of the overflow: larger regions, up to grow_steps
+            stall = stall + 1 if gain < min_gain * (o3 + gain) else 0
+            if stall >= 2:
+                stage, stall = stage + 1, 0
+                if stage > grow_steps:
+                    break
+    finally:
+        pool.close(); pool.join()
+    stats['overflow_3d'], stats['overflow_2d'] = o3, o2
+    stats['nets_changed'] = int(changed.sum())
+    if not changed.any():
+        stats.update(vias=stats['vias_before'], wirelength_um=stats['wirelength_um_before'], seconds=time.time() - t0)
+        return routes, stats
+    # rebuild the changed nets' segments
+    cn = np.nonzero(changed)[0]
+    wp = np.searchsorted(U.w[:, 0], np.arange(E + 1)); vp = np.searchsorted(U.v[:, 0], np.arange(E + 1))
+    pin_idx = np.nonzero(pin_ok & changed[p_net])[0]
+    po = np.argsort(p_net[pin_idx], kind='stable'); pin_idx = pin_idx[po]
+    pp = np.searchsorted(p_net[pin_idx], np.arange(E + 1))
+    segs, snet = [], []
+    for n in cn.tolist():
+        pins = [(int(pl[p] - 1), int(pgx[p]), int(pgy[p])) for p in pin_idx[pp[n]:pp[n + 1]]]
+        s = _segments(U.w[wp[n]:wp[n + 1], 1:], U.v[vp[n]:vp[n + 1], 1:], pins, tile, X0, Y0)
+        segs.append(s); snet.append(np.full(len(s), n, np.int64))
+    keep = ~changed[routes.seg_net]
+    sn = np.concatenate([routes.seg_net[keep]] + snet)
+    sg = np.concatenate([routes.seg[keep]] + segs)
+    o = np.argsort(sn, kind='stable')
+    rt = GlobalRoutes(d, sn[o], sg[o], pin_pt=routes.pin_pt, pin_grid=routes.pin_grid, pin_layer=routes.pin_layer,
+                      min_layer=routes.min_layer, source=routes.source + '+hotspot')
+    for k in ('_router_state',):
+        if hasattr(routes, k):
+            pass                                     # (the router's incremental state does not describe these routes)
+    stats.update(vias=rt.vias(), wirelength_um=rt.wirelength(tile), seconds=time.time() - t0)
+    if verbose:
+        print('  hotspot: overflow 3D %d -> %d, vias %d -> %d, WL %d -> %d um, %d nets changed, %.1fs'
+              % (stats['overflow_3d_before'], o3, stats['vias_before'], stats['vias'], stats['wirelength_um_before'],
+                 stats['wirelength_um'], stats['nets_changed'], stats['seconds']))
+    return rt, stats
+
+
+def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx, pgy, pl, max_nets, par, seed):
+    """The regions' subproblems (local coordinates)."""
+    ny, nx = regmap.shape
+    w = U.w
+    hz = w[:, 1] == 0
+    x2 = np.where(hz, w[:, 3] + 1, w[:, 3]); y2 = np.where(hz, w[:, 4], w[:, 4] + 1)
+    r1 = regmap[w[:, 4], w[:, 3]]; r2 = regmap[y2, x2]
+    inside = (r1 == r2) & (r1 >= 0)
+    # edge state: over (demand > capacity), full (one more wire overflows)
+    dem = np.where(hz, dh[w[:, 2], w[:, 4], np.minimum(w[:, 3], nx - 2)],
+                   dv[w[:, 2], np.minimum(w[:, 4], ny - 2), w[:, 3]])
+    cap = np.where(hz, ch[w[:, 2], w[:, 4], np.minimum(w[:, 3], nx - 2)],
+                   cv[w[:, 2], np.minimum(w[:, 4], ny - 2), w[:, 3]])
+    over = inside & (dem > cap); full = inside & (dem + par['slack'] > cap)
+    jobs = []
+    nreg = len(boxes)
+    # per region, its movable nets: nets over an overflowing edge first, then on full edges
+    pri = {}
+    for m_, k in ((over, 0), (full, 1)):
+        idx = np.nonzero(m_)[0]
+        key = np.unique(r1[idx] * (p_net.max() + 2 if len(p_net) else 1) + w[idx, 0])
+        M = (p_net.max() + 2) if len(p_net) else 1
+        for rr, nn in zip((key // M).tolist(), (key % M).tolist()):
+            lst = pri.setdefault(rr, ([], []))
+            lst[k].append(nn)
+    sel = {}
+    for rr, (a, b) in pri.items():
+        sa = list(dict.fromkeys(a)); seen = set(sa)
+        sb = [n for n in b if n not in seen]
+        sel[rr] = set((sa + sb)[:max_nets])
+    if not sel:
+        return jobs
+    E1 = int(max(max(s) for s in sel.values() if s)) + 1 if any(sel.values()) else 0
+    # per (region, net) flags as a dense lookup over the movable pairs
+    pair = {}
+    for rr, s in sel.items():
+        for n in s:
+            pair[(rr, n)] = True
+    mov_net = np.zeros(max(E1, 1), bool)
+    for s in sel.values():
+        mov_net[list(s)] = True
+    wn = w[:, 0]
+    cand = (wn < len(mov_net)) & mov_net[np.minimum(wn, len(mov_net) - 1)]
+    # wires: inside (re-solved) or crossing (terminals) of a movable (region, net)
+    wi = np.nonzero(cand & (inside | (r1 != r2)))[0]
+    vv = U.v
+    rv = regmap[vv[:, 3], vv[:, 2]]
+    vi = np.nonzero((vv[:, 0] < len(mov_net)) & mov_net[np.minimum(vv[:, 0], len(mov_net) - 1)] & (rv >= 0))[0]
+    pi = np.nonzero(pin_ok & (p_net < len(mov_net)))[0]
+    pi = pi[mov_net[p_net[pi]]]
+    rp = regmap[pgy[pi], pgx[pi]]
+    pi, rp = pi[rp >= 0], rp[rp >= 0]
+    per = {rr: {} for rr in sel}
+
+    def ent(rr, n):
+        return per[rr].setdefault(n, ([], [], []))           # edges, vias, terms (global tuples)
+    for i in wi.tolist():
+        n = int(wn[i]); a, b = int(r1[i]), int(r2[i])
+        if a == b:
+            if (a, n) in pair:
+                ent(a, n)[0].append(i)
+        else:
+            if a >= 0 and (a, n) in pair:
+                ent(a, n)[2].append((int(w[i, 2]), int(w[i, 3]), int(w[i, 4])))
+            if b >= 0 and (b, n) in pair:
+                ent(b, n)[2].append((int(w[i, 2]), int(x2[i]), int(y2[i])))
+    for i in vi.tolist():
+        rr = int(rv[i]); n = int(vv[i, 0])
+        if (rr, n) in pair:
+            ent(rr, n)[1].append(i)
+    for i, rr in zip(pi.tolist(), rp.tolist()):
+        n = int(p_net[i])
+        if (rr, n) in pair:
+            ent(rr, n)[2].append((int(pl[i] - 1), int(pgx[i]), int(pgy[i])))
+    for rr in range(nreg):
+        if rr not in sel:
+            continue
+        x0, y0, x1, y1 = boxes[rr]
+        W, H = x1 - x0 + 1, y1 - y0 + 1
+        if W < 1 or H < 1:
+            continue
+        NH = L * H * (W - 1); NV = L * (H - 1) * W
+        nets = []
+        for n, (ei, vi_, ts) in per[rr].items():
+            if not ei:
+                continue
+            ei = np.asarray(ei, np.int64)
+            q = w[ei]
+            lx, ly = q[:, 3] - x0, q[:, 4] - y0
+            eid = np.where(q[:, 1] == 0, (q[:, 2] * H + ly) * (W - 1) + lx, NH + (q[:, 2] * (H - 1) + ly) * W + lx)
+            if vi_:
+                qv = vv[np.asarray(vi_, np.int64)]
+                eid = np.concatenate([eid, NH + NV + (qv[:, 1] * H + qv[:, 3] - y0) * W + qv[:, 2] - x0])
+            tl = np.asarray(sorted(set(ts)), np.int64).reshape(-1, 3)
+            tid = (tl[:, 0] * H + tl[:, 2] - y0) * W + tl[:, 1] - x0
+            nets.append((n, eid.astype(np.int64), tid.astype(np.int64)))
+        if not nets:
+            continue
+        job = dict(par, rid=rr, W=W, H=H, L=L, box=(x0, y0, x1, y1), nets=nets, seed=seed + rr,
+                   ch=ch[:, y0:y1 + 1, x0:x1], cv=cv[:, y0:y1, x0:x1 + 1],
+                   dh=dh[:, y0:y1 + 1, x0:x1], dv=dv[:, y0:y1, x0:x1 + 1],
+                   okh=np.broadcast_to(okh_l[:, None, None], (L, H, W - 1)),
+                   okv=np.broadcast_to(okv_l[:, None, None], (L, H - 1, W)), okh_l=okh_l, okv_l=okv_l)
+        job['capped'] = len(set(pri[rr][0]) | set(pri[rr][1])) > max_nets
+        jobs.append(job)
+    jobs.sort(key=lambda j: -sum(len(e) for _, e, _ in j['nets']))     # (the largest first: less waiting at the end)
+    return jobs
+
+
+def _apply(U, boxes, regmap, res, L):
+    """U with the changed nets' units inside their regions replaced by the chosen routes. Returns (U, nets changed)."""
+    w, v = U.w, U.v
+    drop_w = np.zeros(len(w), bool); drop_v = np.zeros(len(v), bool)
+    add_w, add_v = [], []
+    nch = 0
+    hz = w[:, 1] == 0
+    x2 = np.where(hz, w[:, 3] + 1, w[:, 3]); y2 = np.where(hz, w[:, 4], w[:, 4] + 1)
+    r1 = regmap[w[:, 4], w[:, 3]]; r2 = regmap[y2, x2]
+    rv = regmap[v[:, 3], v[:, 2]]
+    keys_w = {}; keys_v = {}
+    for rid, out, _ in res:
+        for net in out:
+            keys_w.setdefault(rid, set()).add(net)
+    if not keys_w:
+        return U, 0
+    M = int(max(w[:, 0].max() if len(w) else 0, v[:, 0].max() if len(v) else 0)) + 1
+    pairs = np.asarray([r * M + n for r, s in keys_w.items() for n in s], np.int64)
+    inside = (r1 == r2) & (r1 >= 0)
+    drop_w = inside & np.isin(r1 * M + w[:, 0], pairs)
+    drop_v = (rv >= 0) & np.isin(rv * M + v[:, 0], pairs)
+    del keys_v
+    for rid, out, _ in res:
+        x0, y0, x1, y1 = boxes[rid]
+        W, H = x1 - x0 + 1, y1 - y0 + 1
+        NH = L * H * (W - 1); NV = L * (H - 1) * W
+        for net, routes_ in out.items():
+            nch += 1
+            e = np.unique(np.concatenate(routes_))
+            h = e[e < NH]; vv = e[(e >= NH) & (e < NH + NV)] - NH; z = e[e >= NH + NV] - NH - NV
+            l = h // (H * (W - 1)); r = h % (H * (W - 1))
+            add_w.append(np.stack([np.full(len(h), net), np.zeros(len(h), np.int64), l, r % (W - 1) + x0,
+                                   r // (W - 1) + y0], 1))
+            l = vv // ((H - 1) * W); r = vv % ((H - 1) * W)
+            add_w.append(np.stack([np.full(len(vv), net), np.ones(len(vv), np.int64), l, r % W + x0, r // W + y0], 1))
+            l = z // (H * W); r = z % (H * W)
+            add_v.append(np.stack([np.full(len(z), net), l, r % W + x0, r // W + y0], 1))
+    w2 = np.concatenate([w[~drop_w]] + [a.reshape(-1, 5) for a in add_w]).astype(np.int64)
+    v2 = np.concatenate([v[~drop_v]] + [a.reshape(-1, 4) for a in add_v]).astype(np.int64)
+    return _Units(w2, v2), nch
