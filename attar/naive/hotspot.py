@@ -592,10 +592,8 @@ def _segments(w, v, pins, tile, X0, Y0):
 
 
 # ---------------------------------------------------------------------------------------------------- the pass
-def repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
-           grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
-           cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0, pres_grow=1.5,
-           workers=None, seed=0, verbose=True):
+def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', freeze_w=0.5, timing_steps=(0.05, 0.005),
+           timing_tol=1.0, verbose=True, **kw):
     """Repair the overflow hotspots of routes (GlobalRoutes, from any router, on d's gcell grid and capacities: the
     same adjustment / layers / pos as the routing) exactly, region by region (see the module docstring). Returns
     (GlobalRoutes, stats): the routes as they were (the same object) when they have no overflow or nothing
@@ -609,7 +607,78 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=
     new round starts (None: no limit); cg_rounds: column generation rounds per region (0: off); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
-    the CPU count)."""
+    the CPU count).
+    timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
+    timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
+    (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
+    again, and if their WNS is worse by more than timing_tol ps or their TNS by more than timing_tol ps + 1%, the
+    repair runs again from the same routes with more nets frozen (freeze_w lowered to each of timing_steps), then
+    the routes are returned as they were. None: timing-blind (as on a design without timing). Or an array (E,) of per-net weights (frozen: weight >= freeze_w; no guard).
+    stats then also hold timing_frozen_nets, timing_freeze_w and, when timed, wns / tns before and after
+    (wns_before, tns_before, wns, tns) and timing_tries (per try: freeze_w, frozen nets, overflow_3d, wns, tns)."""
+    if timing is None or timing is False:
+        return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
+    if not isinstance(timing, (bool, str)):
+        nw = np.asarray(timing, np.float64)
+        rt, st = _repair(d, routes, pos, adjustment, layers, frozen=nw >= freeze_w, verbose=verbose, **kw)
+        st.update(timing_frozen_nets=int((nw >= freeze_w).sum()), timing_freeze_w=freeze_w)
+        return rt, st
+    try:
+        d.require('sta')
+    except Exception:
+        return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
+    if _overflow_3d(d, routes, pos, adjustment, layers) <= 0:     # (nothing to repair: not timed)
+        return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
+    from .tdgr import pin_weights
+    tm0 = d.timing(pos, routes=routes)
+    w0, t0_ = float(tm0.wns), float(tm0.tns)
+    pw = pin_weights(tm0)
+    nw = np.zeros(routes.E); np.maximum.at(nw, d.p_net.cpu().numpy(), pw)
+    tries = []
+    for fw in (freeze_w,) + tuple(timing_steps):
+        fz = nw >= fw
+        rt, st = _repair(d, routes, pos, adjustment, layers, frozen=fz, verbose=verbose, **kw)
+        if rt is routes:
+            wn, tn = w0, t0_
+        else:
+            tm = d.timing(pos, routes=rt)
+            wn, tn = float(tm.wns), float(tm.tns)
+        tries.append({'freeze_w': fw, 'frozen': int(fz.sum()), 'overflow_3d': st['overflow_3d'], 'wns': wn, 'tns': tn})
+        if verbose:
+            print('  hotspot: timing, %d nets frozen (weight >= %g): WNS %.1f -> %.1f ps, TNS %.0f -> %.0f ps'
+                  % (fz.sum(), fw, w0, wn, t0_, tn))
+        ok = wn >= w0 - timing_tol and tn >= t0_ - timing_tol - 0.01 * abs(t0_)
+        if ok:
+            break
+    else:
+        rt, wn, tn = routes, w0, t0_                # every try worse in timing: the routes as they were
+        st.update(overflow_3d=st['overflow_3d_before'], overflow_2d=st['overflow_2d_before'], vias=st['vias_before'],
+                  wirelength_um=st['wirelength_um_before'], nets_changed=0)
+    if rt is routes:                                 # (the timer keeps the last routes it timed)
+        d.timing(pos, routes=routes)
+    st.update(timing_frozen_nets=int(fz.sum()) if rt is not routes else 0, timing_freeze_w=fw if rt is not routes else None,
+              wns_before=w0, tns_before=t0_, wns=wn, tns=tn, timing_tries=tries)
+    return rt, st
+
+
+def _overflow_3d(d, routes, pos, adjustment, layers):
+    from ..rules import routing as R
+    g, h3, v3 = R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)
+    nx, ny = int(g['nx']), int(g['ny'])
+    U = _to_units(routes, g)
+    L = max(g['layers'][1] + 1, int(U.w[:, 2].max()) + 1 if len(U.w) else 0, int(U.v[:, 1].max()) + 2 if len(U.v) else 0)
+    ch = np.zeros((L, ny, nx - 1)); cv = np.zeros((L, ny - 1, nx))
+    nL = min(L, len(h3))
+    ch[:nL] = h3[:nL]; cv[:nL] = v3[:nL]
+    dh, dv = _demand(U, L, nx, ny)
+    return _overflow(dh, dv, ch, cv)[0]
+
+
+def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
+            grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
+            cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
+            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None):
+    """repair's timing-blind pass (frozen: per net, True keeps its routes)."""
     from ..route.groutes import GlobalRoutes
     from ..rules import routing as R
     try:
@@ -675,7 +744,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=
             jobs = _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx, pgy, pl,
                          int(round(max_nets * grow ** stage)),
                          dict(via_weight=via_weight, cand_rounds=cand_rounds, min_rounds=min_rounds, cg_rounds=cg_rounds, slack=slack,
-                              time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow), seed + 1000 * rd)
+                              time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow), seed + 1000 * rd, frozen)
             t_r = time.time()
             res = pool.imap_unordered(_solve_region, jobs, chunksize=1)
             res = sorted(res, key=lambda r: r[0])
@@ -744,7 +813,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=
     return rt, stats
 
 
-def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx, pgy, pl, max_nets, par, seed):
+def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx, pgy, pl, max_nets, par, seed,
+          frozen=None):
     """The regions' subproblems (local coordinates)."""
     ny, nx = regmap.shape
     w = U.w
@@ -764,6 +834,8 @@ def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx,
     pri = {}
     for m_, k in ((over, 0), (full, 1)):
         idx = np.nonzero(m_)[0]
+        if frozen is not None:                       # (frozen nets keep their routes: never movable)
+            idx = idx[~frozen[w[idx, 0]]]
         key = np.unique(r1[idx] * (p_net.max() + 2 if len(p_net) else 1) + w[idx, 0])
         M = (p_net.max() + 2) if len(p_net) else 1
         for rr, nn in zip((key // M).tolist(), (key % M).tolist()):

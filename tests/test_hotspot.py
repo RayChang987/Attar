@@ -106,6 +106,24 @@ class HotspotTest(unittest.TestCase):
         self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
 
+    def test_timing(self):
+        """timing='auto' on a design with timing: the critical nets frozen, WNS / TNS within the tolerance; timing=None
+        is the timing-blind repair; a per-net weight array freezing every net changes nothing."""
+        hs = self.hs
+        if 'wns_before' not in hs:
+            self.skipTest('no static timing on this design')
+        self.assertGreaterEqual(hs['wns'], hs['wns_before'] - 1.0)
+        self.assertGreaterEqual(hs['tns'], hs['tns_before'] - 1.0 - 0.01 * abs(hs['tns_before']))
+        self.assertTrue(hs['timing_tries'])
+        tm = self.d.timing(routes=self.rt2)
+        self.assertAlmostEqual(float(tm.wns), hs['wns'], places=3)
+        rb, hb = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None)
+        self.assertNotIn('wns_before', hb)
+        self.assertLessEqual(hb['overflow_3d'], hs['overflow_3d'])
+        rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(self.rt.E))
+        self.assertIs(rt3, self.rt)
+        self.assertEqual(hs3['timing_frozen_nets'], self.rt.E)
+
 
 class CugrHotspotTest(unittest.TestCase):
     @classmethod
