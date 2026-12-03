@@ -887,6 +887,38 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         pos = np.searchsorted(tn, nn[o])
         st['by_net'] = (T['net'], np.insert(order, pos, n0 + o), np.insert(tn, pos, nn[o]))
 
+    def replace(new):
+        """New trees (as _maze_trees returns them) for their nets: the old ones' nodes dead (net -1)."""
+        old = net_nodes(new['nets'])                     # (the nets' old trees: dead, net -1)
+        old_t = _h2d(old, dev)
+        st['alive'][old_t] = False
+        T['net'][old] = -1
+        n0 = len(T['x'])
+        new['parent'] = np.where(new['parent'] >= 0, new['parent'] + n0, -1)
+        for k in ('net', 'x', 'y', 'fl', 'fh', 'depth', 'parent'):
+            T[k] = np.concatenate([T[k], new[k]])
+        if tg is not None:          # the new nodes' sink weights by (net, gcell), then the sensitivities
+            kk = (new['net'] * ny + new['y']) * nx + new['x']
+            nk = len(tg['keys'])        # (none: no sink of a weight on a node of the earlier trees)
+            j = np.searchsorted(tg['keys'], kk).clip(max=max(nk - 1, 0))
+            hit = tg['keys'][j] == kk if nk else np.zeros(len(kk), bool)
+            kw_, kc_ = (tg['kw'][j], tg['kc'][j]) if nk else (np.zeros(len(kk)), np.zeros(len(kk)))
+            tn_ = {'parent': np.where(new['parent'] >= 0, new['parent'] - n0, -1), 'depth': new['depth'],
+                   'net': new['net'], 'x': new['x'], 'y': new['y'], 'tw': np.where(hit, kw_, 0.0),
+                   'tc': np.where(hit, kc_, 0.0)}
+            _tsens(tn_, tg)                 # (the new trees are whole nets: their sensitivities alone)
+            for k in ('tw', 'tc', 'aR', 'aC', 'aV'):
+                T[k] = np.concatenate([T[k], tn_[k]])
+            T['tim_t'] = torch.cat([T['tim_t'], _h2d(np.stack([tn_['aR'], tn_['aC'], tn_['aV']], 1)
+                                                     .astype(np.float64), dev)])
+        upd = _h2d(np.concatenate([new[k] for k in ('x', 'y', 'parent', 'net')]), dev).view(4, -1)
+        for k, v in zip(('x', 'y', 'parent', 'net'), upd):  # (new tensors: saved states share the old)
+            T[k + '_t'] = torch.cat([T[k + '_t'], v])
+        T['net_t'][old_t] = -1
+        net_index_add(np.sort(new['nets']), n0)
+        st['alive'] = torch.cat([st['alive'], torch.ones(len(new['x']), dtype=torch.bool, device=dev)])
+        sol.grow(len(T['x']))
+
     def net_nodes(sel):
         """The tree nodes of the nets sel, ascending (T's nodes by net, cached until T changes)."""
         if st.get('by_net') is None or st['by_net'][0] is not T['net']:
@@ -1105,35 +1137,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             t1_ = time.time(); tm['maze'] += t1_ - t_
             n_mazed += len(new['nets'])
             if len(new['x']):
-                old = net_nodes(new['nets'])                     # (the nets' old trees: dead, net -1)
-                old_t = _h2d(old, dev)
-                st['alive'][old_t] = False
-                T['net'][old] = -1
-                n0 = len(T['x'])
-                new['parent'] = np.where(new['parent'] >= 0, new['parent'] + n0, -1)
-                for k in ('net', 'x', 'y', 'fl', 'fh', 'depth', 'parent'):
-                    T[k] = np.concatenate([T[k], new[k]])
-                if tg is not None:          # the new nodes' sink weights by (net, gcell), then the sensitivities
-                    kk = (new['net'] * ny + new['y']) * nx + new['x']
-                    nk = len(tg['keys'])        # (none: no sink of a weight on a node of the earlier trees)
-                    j = np.searchsorted(tg['keys'], kk).clip(max=max(nk - 1, 0))
-                    hit = tg['keys'][j] == kk if nk else np.zeros(len(kk), bool)
-                    kw_, kc_ = (tg['kw'][j], tg['kc'][j]) if nk else (np.zeros(len(kk)), np.zeros(len(kk)))
-                    tn_ = {'parent': np.where(new['parent'] >= 0, new['parent'] - n0, -1), 'depth': new['depth'],
-                           'net': new['net'], 'x': new['x'], 'y': new['y'], 'tw': np.where(hit, kw_, 0.0),
-                           'tc': np.where(hit, kc_, 0.0)}
-                    _tsens(tn_, tg)                 # (the new trees are whole nets: their sensitivities alone)
-                    for k in ('tw', 'tc', 'aR', 'aC', 'aV'):
-                        T[k] = np.concatenate([T[k], tn_[k]])
-                    T['tim_t'] = torch.cat([T['tim_t'], _h2d(np.stack([tn_['aR'], tn_['aC'], tn_['aV']], 1)
-                                                             .astype(np.float64), dev)])
-                upd = _h2d(np.concatenate([new[k] for k in ('x', 'y', 'parent', 'net')]), dev).view(4, -1)
-                for k, v in zip(('x', 'y', 'parent', 'net'), upd):  # (new tensors: saved states share the old)
-                    T[k + '_t'] = torch.cat([T[k + '_t'], v])
-                T['net_t'][old_t] = -1
-                net_index_add(np.sort(new['nets']), n0)
-                st['alive'] = torch.cat([st['alive'], torch.ones(len(new['x']), dtype=torch.bool, device=dev)])
-                sol.grow(len(T['x']))
+                replace(new)
                 route(new['nets'], 1, 0)
             rest = np.setdiff1d(bn, new['nets'])                 # nets the maze left alone: back as they were
             if len(rest):
