@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.1
 
 Changes
 - `d.global_route(timing=True)`: timing-driven global routing on the cugr engine (`attar.naive.tdgr`). It implies
