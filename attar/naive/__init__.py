@@ -16,7 +16,7 @@ Each engine requires facts, works on the tensors, and writes its answer back int
   global_route   cugr: CUGR-style 3D global routing on OpenROAD's gcell grid, capacities, pins and trees (a layer DP
                  over L / Z paths, negotiated rip-up and reroute, a maze stage); much less overflow and fewer vias
                  than the OpenROAD-aligned evaluation router; returns (routes, stats); d.global_route(engine='cugr')
-                 (attar/naive/cugr.py)
+                 (attar/naive/cugr.py); timing-driven with d.global_route(timing=True) (attar/naive/tdgr.py)
 """
 from .floorplan import make_die, place_io, place_macros
 from .flow import floorplan, place

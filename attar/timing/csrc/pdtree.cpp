@@ -267,8 +267,9 @@ struct EdgeLess {
 };
 
 // The tree: graph and node points after buildSpanningTree and steinerize. Pins are nodes 0..n-1.
+// pal (nullable): per point its own alpha (the point joining the tree weighs len + pal[point] x path length).
 void pd_tree(const vector<int>& X, const vector<int>& Y, int driver, float alpha, Graph& g, vector<int>& PX,
-             vector<int>& PY) {
+             vector<int>& PY, const vector<float>* pal = nullptr) {
   const int n = X.size();
   PX = X; PY = Y;
   for (int i = 0; i < n; ++i) g.addNode();
@@ -292,7 +293,7 @@ void pd_tree(const vector<int>& X, const vector<int>& Y, int driver, float alpha
       if (visited[nb]) continue;
       const int len = std::abs(X[nb] - X[e.node]) + std::abs(Y[nb] - Y[e.node]);
       const int npl = len + e.path_length;
-      const float nw = len + alpha * e.path_length;
+      const float nw = len + (pal ? (*pal)[nb] : alpha) * e.path_length;
       if (sh[nb] < 0) {
         sh[nb] = heap.push({nw, npl, e.node, nb});
       } else if (nw <= heap.ent[sh[nb]].weight) {
@@ -429,8 +430,10 @@ int attar_pd_rc(int n_nets, const int64_t* ptr, const int64_t* drv, const int32_
 // check (pass 1, nullable): per net 1 where stt::SteinerTreeBuilder::checkTree rejects the tree (two non-adjacent edges
 // whose boxes intersect without sharing a corner; trees over more than 100 points pass), on which OpenROAD's
 // makeSteinerTree falls back to FLUTE.
+// palpha (nullable): per point its own alpha (alpha ignored), e.g. by the criticality of the point's sinks.
 int attar_pd_edges(int n_nets, const int64_t* ptr, const int32_t* x, const int32_t* y, float alpha, int64_t* cnt,
-                   const int64_t* off, int32_t* out, int threads, const int64_t* drv, int sort, int8_t* check) {
+                   const int64_t* off, int32_t* out, int threads, const int64_t* drv, int sort, int8_t* check,
+                   const float* palpha) {
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
   for (int k = 0; k < n_nets; ++k) {
     const int64_t b = ptr[k];
@@ -443,15 +446,17 @@ int attar_pd_edges(int n_nets, const int64_t* ptr, const int32_t* x, const int32
         return std::make_pair(x[b + i], y[b + i]) < std::make_pair(x[b + j], y[b + j]);
       });
     vector<int> X(n), Y(n);
+    vector<float> pal(palpha ? n : 0);
     int root = 0;
     const int64_t want = drv ? drv[k] : 0;
     for (int i = 0; i < n; ++i) {
       X[i] = x[b + ord[i]]; Y[i] = y[b + ord[i]];
+      if (palpha) pal[i] = palpha[b + ord[i]];
       if (ord[i] == want) root = i;
     }
     Graph g;
     vector<int> PX, PY;
-    pd_tree(X, Y, root, alpha, g, PX, PY);
+    pd_tree(X, Y, root, alpha, g, PX, PY, palpha ? &pal : nullptr);
     const int N = g.nodes.size();
     vector<char> seen(N, 0);
     vector<int> order, seen_at(N, N);

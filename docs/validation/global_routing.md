@@ -396,6 +396,119 @@ OpenROAD's on the large designs; the excess is in nets of 11 pins or more, and t
 layers by their line-to-via pitch (Metal6 / Metal8 2.5x less capacity than Attar's track count), which keeps its
 routes lower.
 
+### `timing=True`: timing-driven GR on the cugr engine (`attar.naive.tdgr`)
+
+`d.global_route(timing=True)` (`attar.naive.tdgr`; it implies `engine='cugr'`) is cugr with one more cost term. Each
+sink pin gets a criticality weight from its setup slack in the timing of plain cugr's routes:
+`sigmoid(10 (-slack / |WNS| - 0.5))`, boosted by the number of violating worst paths through the pin. Every wire and
+via of a tree edge then also costs `lam` times its first-order change of the sinks' weighted Elmore delay. This uses
+the per-layer r and c of the GR parasitics, the downstream weights and capacitance, the upstream wire resistance,
+and the driver's resistance (the slope of its Liberty delay table). So critical nets take low-R layers and short
+paths. The weight decays over the rip-up rounds, so critical nets still give way where overflow remains.
+
+The tree of each critical net is picked among several by its weighted Elmore delay plus length. The candidates
+are Prim-Dijkstra trees of alpha 0.3 (grt's), 0, 0.45, 0.6, 0.8 and 1, plus one tree with a per-sink alpha (the
+sink's weight over the net's largest). That last tree gives the critical sinks short paths from the driver and joins
+the other sinks as a spanning tree. The weights come from routed timing (placement slack misses critical pins:
+asap7 riscv32i has no violation at placement). TDGR first routes with plain cugr and times its routes. The timed run
+then starts from that run's final state: only the nets with a weight of at least 0.5 are ripped up and routed again
+with the timing term, first, and the negotiation and maze stages clean up the overflow as usual. Where overflow
+remains, a guard routes again with the same weights on grt's trees (then also at decay 0.5), and otherwise returns
+the plain run, keeping the lowest overflow.
+
+Starting from cugr's state halves the run time against routing from scratch with weights from the evaluation router
+(the table's numbers), with the same results: on 30 designs WNS x0.657 against x0.659 and TNS x0.609 against x0.604
+of cugr's, vias +2.6% against +2.8%, overflow 0. Over seeds 1 and 2 on nine noisy designs it is within 0.4%. On 12
+designs timed one at a time on one GPU it takes 2.3x cugr's time (from 4.1x); most of the rest is the plain run, the
+timing analysis, and the timed run, which still rips up most nets on designs where most paths fail (coralnpu: 94% of
+the pins carry a weight).
+
+Most of the extra vias are on the most critical nets, which climb to the low-resistance layers. That climb is the
+gain: a via cost in the timing term (a fictitious via resistance; the ICCAD 2025 tech's vias have none) gives the
+gain up at once (aes_cipher_top WNS -57 back to -100 ps). Ripping up fewer nets (a weight of 0.8 or 0.95 instead of
+0.5) saves only 0.3-0.6% of vias. Instead TDGR routes with a via cost of 2.5 instead of cugr's 1.5 (`via_cost=`), in
+both runs. Critical nets still climb, and the others keep fewer vias. On 30 designs at seeds 0, 1 and 2:
+
+| seed | vias vs cugr (1.5 / 2.5) | WNS vs cugr (1.5 / 2.5) | TNS vs cugr (1.5 / 2.5) | WL (1.5 / 2.5) |
+|---|---|---|---|---|
+| 0 | +2.56% / +0.56% | x0.657 / x0.660 | x0.609 / x0.616 | +0.02% / +0.43% |
+| 1 | +2.62% / +0.52% | x0.650 / x0.653 | x0.608 / x0.614 | +0.04% / +0.50% |
+| 2 | +2.59% / +0.53% | x0.652 / x0.655 | x0.605 / x0.613 | +0.04% / +0.47% |
+
+Designs without per-layer RC (e.g. ICCAD 2015 superblue: only `set_wire_rc`): the routed parasitics have no wire RC,
+as in OpenROAD (`estimate_parasitics -global_routing` takes `set_layer_rc`, else the LEF's layer RC, never
+`set_wire_rc`), so `timing=True` is plain cugr there (at `via_cost=2.5`, or at cugr's own where the gate picks it).
+
+On NS3K (91 designs of the full zoo) vias grow 12% on average: that tech's lower layers are 37x as resistive as M11
+and most nets are critical, so the climb pays (WNS x0.16-0.19 of cugr's). `max_rip=0.25` (at most a quarter of the
+nets ripped up) halves the extra vias on ns3k swerv at the same WNS, but ns3k aes then keeps half its gain (x0.086
+instead of x0.044); it stays off by default.
+
+Overflow is 0 on all of them. The dearer via only in the timed run (the plain run at 1.5) gives vias +0.9% at
+slightly worse timing. Re-weighting after the timed run (time it, rip up the nets that became critical, from the
+timed run's state) gained nothing.
+
+The table compares it with cugr on 30 designs (at cugr's via cost). ORFS designs use the reference placements; the ICCAD 2025 designs use
+a `d.place()` placement. WNS and TNS come from `d.timing(routes=...)`, in ps:
+
+| design | WNS cugr / tdgr | TNS cugr / tdgr | vias tdgr vs cugr | WL | overflow cugr / tdgr |
+|---|---|---|---|---|---|
+| asap7 aes | -7.2 / -6.3 | -62 / -50 | -0.0% | +0.0% | 0 / 0 |
+| asap7 cva6 | -63.5 / -61.1 | -3,557 / -3,288 | +0.0% | +0.0% | 0 / 0 |
+| asap7 jpeg | -93.5 / -87.5 | -21,218 / -19,301 | +0.7% | +0.1% | 0 / 0 |
+| asap7 riscv32i | -10.1 / 0.0 | -1,378 / 0 | +0.1% | +0.1% | 0 / 0 |
+| asap7 riscv32i-mock-sram | -63.4 / -30.1 | -18,828 / -3,722 | +1.1% | +0.2% | 0 / 0 |
+| asap7 swerv | -112.8 / -105.3 | -1,426 / -1,247 | +0.0% | +0.0% | 0 / 0 |
+| nangate45 jpeg | -81.4 / -76.1 | -29,508 / -25,698 | +0.8% | -0.1% | 0 / 0 |
+| nangate45 swerv | -700.7 / -666.0 | -399,109 / -340,697 | -0.1% | -0.3% | 0 / 0 |
+| iccad2025 aes | -98.3 / -48.0 | -11,578 / -3,462 | +1.9% | -0.0% | 0 / 0 |
+| iccad2025 aes_cipher_top | -135.7 / -56.1 | -17,697 / -5,489 | +3.3% | -0.3% | 0 / 0 |
+| iccad2025 ac97_top | -372.8 / -153.8 | -269,451 / -129,634 | +12.0% | +0.0% | 0 / 0 |
+| iccad2025 fpu | -511.7 / -465.1 | -11,044 / -8,679 | +2.5% | -0.2% | 0 / 0 |
+| iccad2025 mc_top | -168.2 / -135.2 | -68,298 / -49,277 | +5.6% | -0.3% | 0 / 0 |
+| iccad2025 pci_bridge32 | -819.7 / -257.5 | -739,448 / -185,517 | +7.2% | +0.2% | 0 / 0 |
+| iccad2025 ariane | -303.8 / -276.4 | -302,494 / -248,386 | +0.9% | -0.1% | 0 / 0 |
+
+Geometric means over the 29 designs with negative WNS, leaving out riscv32i (which closes):
+
+- WNS x0.82 and TNS x0.75 of cugr's.
+- By suite: asap7 x0.91 / x0.83; nangate45 x0.98 / x0.94; iccad2025 x0.64 / x0.58.
+- Vias +2.9% (iccad2025 +6.8%, the others +1.0%).
+- Wirelength +0.0%.
+- Run time 2.3x cugr's on the GPU (see above).
+- Overflow 0 on all 30; the guard acted on ariane, mc_top and nangate45 swerv.
+
+The gains hold on placements the defaults were not tuned on. On 16 designs placed by `d.place()` at another seed
+(the ORFS ones without their reference placement), WNS goes to x0.70 and TNS to x0.60 of cugr's, with vias +4.3%.
+WNS improves on all 16 (ac97 -387 to -149, pci -776 to -312, nangate45 ibex -74 to -23), and overflow is 0
+throughout.
+
+On the congested ICCAD 2025 designs, cugr with 16 maze rounds now routes mempool_tile_wrap to an overflow of 1-3
+and NV_NVDLA_partition_c to 14-20, far below the gate (1e-4 of the vias, about 110-135). TDGR therefore runs on
+both. Over three seeds (WNS ps, TNS M ps):
+
+| design | seed | cugr WNS / TNS / ov | TDGR at via cost 1.5 | TDGR at 2.5 (default) |
+|---|---|---|---|---|
+| mempool_tile_wrap | 0 | -1320 / -12.88 / 3 | -1273 / -12.62 / 1, vias +7.4% | -1276 / -13.00 / 1, vias +2.6% |
+| mempool_tile_wrap | 1 | -1310 / -13.18 / 1 | -1277 / -13.06 / 0, vias +8.5% | -1314 / -13.21 / 1, vias -1.5% |
+| mempool_tile_wrap | 2 | -1313 / -13.18 / 1 | -1274 / -13.07 / 0, vias +8.5% | -1281 / -12.70 / 0, vias +1.7% |
+| NV_NVDLA_partition_c | 0 | -1964 / -43.79 / 20 | -1972 / -43.73 / 1, vias +3.7% | -1851 / -43.13 / 2, vias -0.3% |
+| NV_NVDLA_partition_c | 1 | -1958 / -43.61 / 17 | -1928 / -42.93 / 5, vias +3.6% | -1803 / -43.47 / 2, vias -0.4% |
+| NV_NVDLA_partition_c | 2 | -1986 / -43.56 / 14 | -1809 / -43.19 / 0, vias +3.5% | -1776 / -43.70 / 2, vias -0.2% |
+
+Overflow is never above cugr's (the guard's retry on grt's trees often brings it lower). The gains there are small,
+because most of the path delay is not in the wires. The gate (`congested=1e-4`) stays: it only catches the old
+regime, where cugr leaves an overflow of about 1000 and the timing term adds more. Where it fires, plain cugr also
+routes at its own via cost (1.5) and the plain run of the lower overflow is returned (the 1.5 one on a tie), so the
+overflow is never above `engine='cugr'`'s; WNS can then differ from cugr's when the 2.5 run wins (large designs
+below).
+
+WNS is worse than cugr's on two designs, asap7 and nangate45 picorv32, by 1.3 and 0.9 ps. Hold slack is never worse.
+
+The gain depends on how much of the path delay is wire resistance. Scaling the routed wires' R by 0.3 on the
+violating nets bounds it: riscv32i-mock-sram -63 to -23 ps, pci_bridge32 -820 to -228 ps, but nangate45 jpeg only
+-81 to -78 ps. There, cell delay dominates.
+
 ## 3. Ranking placements as OpenROAD's router does
 
 `tools/rank_router.py`: 7 placements of the same netlist per design: ORFS's global placement, the same with 10% of

@@ -37,6 +37,10 @@ Its routes are a GlobalRoutes as the evaluation router's: d.timing(routes=routes
    starts from that state too).
 6. Routes: per leg a planar segment between gcell centers, per node / bend its via stack (unit vias, duplicates
    merged); nets within one gcell as the evaluation router (attar.route.router._routes_from_3d).
+7. Timing (timing=, built by attar.naive.tdgr from a timing result): every wire and via of a tree edge also costs
+   lam x its first-order change of the sinks' criticality-weighted Elmore delays (per layer r, c; per node the
+   downstream weights and capacitance, the upstream resistance from the driver's), so critical nets take low-R
+   layers and short paths; the weight decays over the rip-up rounds (decay) so they still yield to overflow.
 Not done (future work): a GPU maze (sweep / coarse-to-fine), CUGR's Steiner point movement and edge shifting, via
 demand on the edges, incremental routing (previous=).
 """
@@ -203,7 +207,7 @@ def _trees(e, enet, gp, play, p_net, ok, drv, E, nx, ny, L):
     # pins -> nodes; the root: a driver pin's node (the last driver, as grt), else the net's first pin's
     pk = (p_net * ny + gp[:, 1]) * nx + gp[:, 0]
     j = np.searchsorted(keys, pk).clip(max=max(N - 1, 0))
-    pnode = np.where(ok & (N > 0) & (keys[j] == pk), j, -1)
+    pnode = np.where(ok & (keys[j] == pk), j, -1) if N else np.full(len(pk), -1, np.int64)
     fl = np.full(N, L - 1, np.int64); fh = np.zeros(N, np.int64)
     hp = pnode >= 0
     pl = np.clip(play - 1, 0, L - 1)
@@ -319,6 +323,12 @@ class _Batch:
         self.cptr = buf[6 * n:7 * n + 1]
         self.cidx = buf[7 * n + 1:]
         self.margin, self.zk, self.chunk = margin, zk, chunk
+        self.tim = None
+        if 'tim_t' in T:                    # timing (global_route timing=): per node its R / C sensitivities
+            tg = T['tim']
+            lam = tg['lam'] * tg.get('scale', 1.0)
+            a = T['tim_t'][self.gidx]
+            self.tim = (a[:, 0], a[:, 1], a[:, 2], tg['r_t'], tg['c_t'], tg['vr_t'], lam * tg['um'], lam)
 
     def run(self):
         """The DP, then the traceback: per node its layer (to the parent; the root's: its best), span, and per edge
@@ -354,6 +364,9 @@ class _Batch:
         bk = torch.zeros(n, L, dtype=torch.long, device=dev)
         a1 = torch.zeros(n, K, L, dtype=torch.uint8, device=dev); a2 = torch.zeros_like(a1)
         Vn = G.vias(self.x, self.y)
+        tim = self.tim
+        if tim is not None:                 # the via stacks' resistance, weighted by the node's downstream load
+            Vn = Vn + tim[7] * tim[2][:, None] * tim[5][None, :]
         ar = torch.arange(L, device=dev)
         le = ar[:, None] <= ar[None, :]                                    # [lo][hi], [lo][l]: lo below
         rank_t = torch.as_tensor(self.rank, device=dev)
@@ -382,6 +395,12 @@ class _Batch:
                                         self.typ[J].reshape(-1), self.mid[J].reshape(-1))
                 W = [G.leg(*lg) for lg in legs]
                 V1, V2 = G.vias(*bends[0]), G.vias(*bends[1])
+                if tim is not None:         # timing: per leg its length x (aR r_l + aC c_l), bends' vias x aR
+                    aR, aC = rep(tim[0]), rep(tim[1])
+                    wl_l = aR[:, None] * tim[3][None, :] + aC[:, None] * tim[4][None, :]
+                    W = [w + tim[6] * (lg[3] - lg[2]).abs()[:, None].double() * wl_l for w, lg in zip(W, legs)]
+                    vb = tim[7] * aR[:, None] * tim[5][None, :]
+                    V1, V2 = V1 + vb, V2 + vb
                 A3 = W[2] + cost[J][:, None, :].expand(m, K, L).reshape(-1, L)
                 B2, g2 = ((V2[:, None, :] - V2[:, :, None]).abs() + A3[:, None, :]).min(2)   # [l2] min over l3
                 A2 = W[1] + B2
@@ -422,6 +441,80 @@ class _Batch:
         self.slo = slo.gather(1, lay[:, None]).squeeze(1); self.shi = shi.gather(1, lay[:, None]).squeeze(1)
         ar_n = torch.arange(n, device=dev)
         self.ctyp, self.cmid = self.typ[ar_n, k_], self.mid[ar_n, k_]
+
+
+def _tsens(T, tg):
+    """Timing sensitivities of every tree node's wire to its parent (Elmore, on the tree with the mean layer's r, c):
+    aR = W (Cdown + c len / 2) (ps per kohm of the wire), aC = U(parent) + r len W / 2 (ps per fF), aV = W Cdown
+    (ps per kohm of the node's via stack); W: the criticality weights of the sinks downstream, Cdown: their pin and
+    wire capacitance, U: the driver's resistance x the net's W plus the upstream wires' r len W. Into T (aR, aC, aV)."""
+    par, dep, net = T['parent'], T['depth'], T['net']
+    N = len(par)
+    nr = par >= 0
+    pp = np.maximum(par, 0)
+    ln = np.where(nr, np.abs(T['x'] - T['x'][pp]) + np.abs(T['y'] - T['y'][pp]), 0) * tg['um']
+    rb, cb = tg['rbar'], tg['cbar']
+    W = T['tw'].astype(np.float64).copy(); C = T['tc'].astype(np.float64).copy()
+    order = np.argsort(-dep, kind='stable')
+    ds = dep[order]
+    bounds = np.r_[0, np.nonzero(np.diff(ds))[0] + 1, N]
+    for i in range(len(bounds) - 1):                                   # deepest first
+        v = order[bounds[i]:bounds[i + 1]]
+        v = v[nr[v]]
+        if len(v):
+            np.add.at(W, par[v], W[v]); np.add.at(C, par[v], C[v] + cb * ln[v])
+    U = np.zeros(N)
+    root = ~nr
+    rd = tg['rdrv']
+    U[root] = np.where(net[root] >= 0, rd[np.maximum(net[root], 0)], 0.0) * W[root]
+    for i in range(len(bounds) - 2, -1, -1):                           # root first
+        v = order[bounds[i]:bounds[i + 1]]
+        v = v[nr[v]]
+        if len(v):
+            U[v] = U[par[v]] + rb * ln[v] * W[v]
+    T['aR'] = np.where(nr, W * (C + cb * ln / 2), 0.0)
+    T['aC'] = np.where(nr, U[pp] + rb * ln * W / 2, 0.0)
+    T['aV'] = W * C
+
+
+def _tree_cost(T, pnode, tg, drv, E):
+    """Per net (E,): the criticality-weighted Elmore delay of its tree (sum over sinks of w x delay, mean-layer r, c,
+    the driver's resistance) and the tree's length (gcells)."""
+    N = len(T['x'])
+    sink = (pnode >= 0) & ~np.asarray(drv, bool)
+    tw = np.bincount(pnode[sink], tg['w'][sink], minlength=N)
+    tc = np.bincount(pnode[sink], tg['cap'][sink], minlength=N)
+    par, dep, net = T['parent'], T['depth'], T['net']
+    nr = par >= 0
+    pp = np.maximum(par, 0)
+    lg = np.where(nr, np.abs(T['x'] - T['x'][pp]) + np.abs(T['y'] - T['y'][pp]), 0)
+    ln = lg * tg['um']
+    rb, cb = tg['rbar'], tg['cbar']
+    W, C = tw.copy(), tc.copy()
+    order = np.argsort(-dep, kind='stable')
+    ds = dep[order]
+    bounds = np.r_[0, np.nonzero(np.diff(ds))[0] + 1, N]
+    for i in range(len(bounds) - 1):
+        v = order[bounds[i]:bounds[i + 1]]
+        v = v[nr[v]]
+        if len(v):
+            np.add.at(W, par[v], W[v]); np.add.at(C, par[v], C[v] + cb * ln[v])
+    per = np.where(nr, rb * ln * W * (C + cb * ln / 2), 0.0)
+    root = ~nr
+    per = per + np.where(root, tg['rdrv'][np.maximum(net, 0)] * W * C, 0.0)
+    return np.bincount(net, per, minlength=E), np.bincount(net, lg.astype(np.float64), minlength=E)
+
+
+def _tnode_weights(T, pnode, tg, drv, nx, ny):
+    """Per tree node the summed criticality weight (tw) and capacitance (tc) of the sink pins on it; and the lookup
+    (keys, tw, tc) by (net, y, x) for trees made later (maze)."""
+    N = len(T['x'])
+    sink = (pnode >= 0) & ~np.asarray(drv, bool)
+    T['tw'] = np.bincount(pnode[sink], tg['w'][sink], minlength=N)
+    T['tc'] = np.bincount(pnode[sink], tg['cap'][sink], minlength=N)
+    k = (T['net'] * ny + T['y']) * nx + T['x']
+    o = np.argsort(k)
+    tg['keys'], tg['kw'], tg['kc'] = k[o], T['tw'][o], T['tc'][o]
 
 
 class _Solution:
@@ -600,7 +693,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                  hist=0.3, pres=1.0, pres_grow=1.15, pres_max=1000.0, maze_rounds=16, maze_iterations=10,
                  maze_margin=10, maze_grow=4, maze_states=1 << 23, maze_workers=16, maze_batches=64, stall=5,
                  maze_from_best=True, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, first_zk=0,
-                 alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0):
+                 alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None):
     """Route every net of d at pos (default: its placement) as CUGR (see the module docstring). Returns
     (GlobalRoutes, stats); stats as attar.route.router's, where overflow_initial is the 3D overflow after the first
     pattern pass, overflow_2d / overflow_3d the final ones (2D: per direction, layers summed), iterations the
@@ -632,10 +725,24 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     in conflict-free batches as InstantGR: largest first, each into the first batch with no overlapping net box).
     seed: the hashed batches' seed (0: as always; others, for a spread of results on congested designs, where tiny
     differences grow). chunk: elements per DP chunk (memory). alpha: the trees' Prim-Dijkstra alpha (None: grt's,
-    0.3; 0.1 on the ORFS designs: wirelength -0.5 to -0.9%, WNS up to 2 ps worse)."""
+    0.3; 0.1 on the ORFS designs: wirelength -0.5 to -0.9%, WNS up to 2 ps worse).
+    timing: timing-driven costs (attar.naive.tdgr builds this from a timing result): a dict with w (P,) per sink pin
+    its criticality weight, cap (P,) its capacitance (fF), rdrv (E,) per net its driver's resistance (kohm), r, c (L,)
+    per layer the wire's kohm / um and fF / um, vr (L - 1,) the via resistance between l and l + 1 (kohm), lam (cost
+    per ps of weighted Elmore delay), um (gcell length, um). Each wire and via of a tree edge then also costs lam x
+    its first-order change of the sinks' weighted Elmore delays (see _tsens); nets with weight 0 route as without.
+    Optional: decay (lam x decay^round in the rip-up rounds, so critical nets give way where overflow remains),
+    alpha_nets / alpha (those nets' trees with that Prim-Dijkstra alpha), first (those nets routed first).
+    keep_state: also return the final routing state (stats['state']: trees, routes, demand, history). warm: such a
+    state of an earlier run on the same design and parameters: start from it, rip up only the nets with timing
+    weights (their trees built anew, as without warm) and route them first, then negotiate and maze as usual (the
+    other nets keep their routes unless they overflow). Needs timing."""
     t0 = time.time()
     dev = torch.device(device) if device is not None else d.device
-    g, h3, v3, pt, gp, play, p_net, deg, ok, E = _setup(d, pos, adjustment, layers)
+    if warm is not None and warm.get('setup') is not None:     # (the same design and placement: its inputs)
+        g, h3, v3, pt, gp, play, p_net, deg, ok, E = warm['setup']
+    else:
+        g, h3, v3, pt, gp, play, p_net, deg, ok, E = _setup(d, pos, adjustment, layers)
     lo0, hi0 = g['layers']
     lo = lo0 + 1
     tile, nx, ny = g['tile'], g['nx'], g['ny']
@@ -648,12 +755,70 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         short_cost = 500.0 * pitch[:L] / p2
     short_cost = np.broadcast_to(np.asarray(short_cost, np.float64), (L,)).copy()
     t_cap = time.time() - t0
-    iterm, drv = grt_pin_roles(d)
-    e, enet, n_flute = _net_branches(gp, p_net, deg, E, nx, ny, play=play, iterm=iterm, drv=drv, check=True,
-                                     alpha=GRT_ALPHA if alpha is None else alpha)
+    iterm, drv = warm['roles'] if warm is not None and warm.get('roles') is not None else grt_pin_roles(d)
+    a0 = GRT_ALPHA if alpha is None else alpha
+    tg = None
+    if timing is not None:
+        tg = dict(timing)
+        tg.setdefault('um', tile / float(d.dbu))
+        r_, c_ = np.asarray(tg['r'], np.float64)[:L], np.asarray(tg['c'], np.float64)[:L]
+        okl = np.zeros(L, bool); okl[lo0:hi0 + 1] = True
+        tg['rbar'] = float(tg.get('rbar', r_[okl].mean())); tg['cbar'] = float(tg.get('cbar', c_[okl].mean()))
+        tg['rdrv'] = np.broadcast_to(np.asarray(tg['rdrv'], np.float64), (E,))
+        tg['w'] = np.asarray(tg['w'], np.float64); tg['cap'] = np.asarray(tg['cap'], np.float64)
+    wmask = None
+    if warm is not None and tg is not None:     # warm: trees for the nets to rip up only (a weight >= warm_w)
+        nw_ = np.zeros(E); np.maximum.at(nw_, p_net, tg['w'])
+        wmask = nw_ >= float(tg['warm_w']) if tg.get('warm_w') else nw_ > 0
+    if tg is not None and tg.get('alpha_nets') is not None and np.asarray(tg['alpha_nets'], bool).any():
+        # timing: the critical nets' trees with their own Prim-Dijkstra alpha (shorter paths from the driver); with
+        # alpha_pick, per net the tree (that alpha's or the default's) of the lower lam x weighted Elmore + length
+        an = np.asarray(tg['alpha_nets'], bool)
+        if wmask is not None:
+            an = an & wmask
+        e1, n1, f1 = _net_branches(gp, p_net, deg, E, nx, ny, nets=~an if wmask is None else ~an & wmask, play=play,
+                                   iterm=iterm, drv=drv, check=True, alpha=a0)
+        alphas = [float(a) for a in np.atleast_1d(tg['alpha'])]
+        if tg.get('alpha_pick'):            # candidates: the default alpha and each of alphas; per net the cheapest
+            cand = [_net_branches(gp, p_net, deg, E, nx, ny, nets=an, play=play, iterm=iterm, drv=drv, check=True,
+                                  alpha=a) for a in [a0] + alphas]
+            if tg.get('alpha_sink') is not None:   # + per scale s: per-pin alphas s x weight / the net's max weight
+                wn = np.zeros(E); np.maximum.at(wn, p_net, tg['w'])
+                wr = tg['w'] / np.maximum(wn[p_net], 1e-12)
+                for a in tg['alpha_sink']:          # s, or (s, p): alphas s x (weight / net's max) ^ p
+                    sa, pw = (float(a), 1.0) if np.ndim(a) == 0 else (float(a[0]), float(a[1]))
+                    cand.append(_net_branches(gp, p_net, deg, E, nx, ny, nets=an, play=play, iterm=iterm, drv=drv,
+                                              check=True, palpha=sa * wr ** pw))
+            sc = []
+            for ee, nn, _ in cand:
+                T_, pn_ = _trees(ee, nn, gp, play, p_net, ok, drv, E, nx, ny, L)
+                dl, wl_ = _tree_cost(T_, pn_, tg, drv, E)
+                sc.append(tg['lam'] * dl + wl * wl_)
+            best = np.argmin(np.stack(sc), 0)                       # (first on ties: the default)
+            e2 = np.concatenate([ee[best[nn] == i] for i, (ee, nn, _) in enumerate(cand)])
+            n2 = np.concatenate([nn[best[nn] == i] for i, (ee, nn, _) in enumerate(cand)])
+            f2 = cand[0][2]
+            tg['alpha_used'] = np.bincount(best[an], minlength=len(cand))
+        else:
+            e2, n2, f2 = _net_branches(gp, p_net, deg, E, nx, ny, nets=an, play=play, iterm=iterm, drv=drv,
+                                       check=True, alpha=alphas[0])
+        e, enet, n_flute = np.concatenate([e1, e2]), np.concatenate([n1, n2]), f1 + f2
+        o = np.argsort(enet, kind='stable')
+        e, enet = e[o], enet[o]
+    else:
+        e, enet, n_flute = _net_branches(gp, p_net, deg, E, nx, ny, nets=wmask, play=play, iterm=iterm, drv=drv,
+                                         check=True, alpha=a0)
     T, pnode = _trees(e, enet, gp, play, p_net, ok, drv, E, nx, ny, L)
     for k in ('x', 'y', 'parent', 'net'):
         T[k + '_t'] = torch.as_tensor(T[k], device=dev)
+    if tg is not None:
+        vr = np.zeros(L); vr[1:] = np.cumsum(np.asarray(tg['vr'], np.float64)[:L - 1])
+        tg['r_t'] = torch.as_tensor(r_, device=dev); tg['c_t'] = torch.as_tensor(c_, device=dev)
+        tg['vr_t'] = torch.as_tensor(vr, device=dev)
+        _tnode_weights(T, pnode, tg, drv, nx, ny)
+        T['tim'] = tg
+        _tsens(T, tg)
+        T['tim_t'] = _h2d(np.stack([T['aR'], T['aC'], T['aV']], 1).astype(np.float64), dev)
     nets = np.unique(T['net'])
     nptr = np.searchsorted(T['net'], np.arange(E + 1))          # (the first trees are grouped by net)
     N = len(T['x'])
@@ -667,6 +832,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         f = nptr[nets]
         nbox[nets] = np.stack([np.minimum.reduceat(T['x'], f), np.minimum.reduceat(T['y'], f),
                                np.maximum.reduceat(T['x'], f), np.maximum.reduceat(T['y'], f)], 1)
+    if warm is not None and warm.get('hpwl') is not None:     # (all nets': the earlier run's)
+        hpwl, nbox, nets = warm['hpwl'], warm['nbox'], warm['nets']
     t_tree = time.time() - t0
     G = _Grid3D(g, h3, v3, dev, wl, via_cost, short_cost, slope, via_area)
     G.pres = pres
@@ -676,8 +843,12 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     def alive_idx():
         return torch.nonzero(st['alive']).flatten()
 
+    first = np.zeros(E, bool)
+    if tg is not None and tg.get('first') is not None:     # timing: these nets first (in the first batches)
+        first = np.asarray(tg['first'], bool)
+
     def route(net_list, nb, zk_):
-        o = net_list[np.argsort(hpwl[net_list], kind='stable')]
+        o = net_list[np.lexsort((hpwl[net_list], ~first[net_list]))]
         nb = max(1, min(nb, len(o)))
         for bi in range(nb):
             sel = o[bi * len(o) // nb:(bi + 1) * len(o) // nb]
@@ -803,6 +974,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                     break
             G.add_history(hist)
             G.pres = log['pres']
+            if tg is not None:              # timing: its weight decays over the rip-up rounds (convergence)
+                tg['scale'] = float(tg.get('decay', 1.0)) ** (it + 1)
             n_rip = 0
             hb = (net_hash + it * 7919) % max(1, rrr_batches)
             if rrr_batching == 'boxes':
@@ -826,7 +999,52 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             log['it'] += 1
         tm['rrr'] += clock() - t_
 
-    route(nets, batches, first_zk)
+    if warm is not None and tg is None:
+        raise ValueError('cugr: warm= needs timing=')
+    if warm is not None:
+        # start from the earlier run's state; the nets with timing weights: their old routes ripped up, their new
+        # trees (built above) appended and routed first
+        Tn = T
+        R = np.unique(Tn['net'][Tn['tw'] > 0]) if tg is not None else np.zeros(0, np.int64)
+        if tg is not None and tg.get('warm_w'):          # only the nets of a weight at least warm_w (net's max)
+            nw_ = np.zeros(E); np.maximum.at(nw_, p_net, np.asarray(tg['w'], np.float64))
+            R = R[nw_[R] >= float(tg['warm_w'])]
+        W_ = warm
+        T = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in W_['T'].items()
+             if not k.endswith('_t') and k not in ('tim', 'aR', 'aC', 'aV', 'tw', 'tc', 'tim_t')}
+        for k in ('x', 'y', 'parent', 'net'):
+            T[k + '_t'] = torch.as_tensor(T[k], device=dev)
+        for k, v in W_['sol'].items():
+            setattr(sol, k, v.clone())
+        st['alive'] = W_['alive'].clone()
+        G.dh.copy_(W_['dh']); G.dv.copy_(W_['dv']); G.hh.copy_(W_['hh']); G.hv.copy_(W_['hv'])
+        G.full_costs = True
+        st['by_net'] = None
+        old_nodes = net_nodes(R)
+        old_nodes = old_nodes[st['alive'][_h2d(old_nodes, dev)].cpu().numpy()] if len(old_nodes) else old_nodes
+        if len(old_nodes):
+            _commit(G, T, sol, _h2d(old_nodes, dev), -1)
+            st['alive'][_h2d(old_nodes, dev)] = False
+            T['net'][old_nodes] = -1
+        sel = np.nonzero(np.isin(Tn['net'], R))[0]
+        n0 = len(T['x'])
+        mp = np.full(len(Tn['x']), -1, np.int64); mp[sel] = n0 + np.arange(len(sel))
+        for k in ('net', 'x', 'y', 'fl', 'fh', 'depth'):
+            T[k] = np.concatenate([T[k], Tn[k][sel]])
+        pn_ = Tn['parent'][sel]
+        T['parent'] = np.concatenate([T['parent'], np.where(pn_ >= 0, mp[np.maximum(pn_, 0)], -1)])
+        T['tw'] = np.concatenate([np.zeros(n0), Tn['tw'][sel]]); T['tc'] = np.concatenate([np.zeros(n0), Tn['tc'][sel]])
+        T['tim'] = tg
+        _tsens(T, tg)
+        T['tim_t'] = _h2d(np.stack([T['aR'], T['aC'], T['aV']], 1).astype(np.float64), dev)
+        for k in ('x', 'y', 'parent', 'net'):
+            T[k + '_t'] = torch.as_tensor(T[k], device=dev)
+        st['alive'] = torch.cat([st['alive'], torch.ones(len(sel), dtype=torch.bool, device=dev)])
+        sol.grow(len(T['x']))
+        st['by_net'] = None
+        route(R, max(1, min(batches, len(R) // 64)), first_zk)
+    else:
+        route(nets, batches, first_zk)
     if dev.type == 'cuda':
         torch.cuda.synchronize(dev)
     t_2d = time.time() - t0
@@ -875,6 +1093,17 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                 new['parent'] = np.where(new['parent'] >= 0, new['parent'] + n0, -1)
                 for k in ('net', 'x', 'y', 'fl', 'fh', 'depth', 'parent'):
                     T[k] = np.concatenate([T[k], new[k]])
+                if tg is not None:          # the new nodes' sink weights by (net, gcell), then the sensitivities
+                    kk = (new['net'] * ny + new['y']) * nx + new['x']
+                    j = np.searchsorted(tg['keys'], kk).clip(max=len(tg['keys']) - 1)
+                    hit = tg['keys'][j] == kk
+                    tn_ = {'parent': np.where(new['parent'] >= 0, new['parent'] - n0, -1), 'depth': new['depth'], 'net': new['net'], 'x': new['x'],
+                           'y': new['y'], 'tw': np.where(hit, tg['kw'][j], 0.0), 'tc': np.where(hit, tg['kc'][j], 0.0)}
+                    _tsens(tn_, tg)                 # (the new trees are whole nets: their sensitivities alone)
+                    for k in ('tw', 'tc', 'aR', 'aC', 'aV'):
+                        T[k] = np.concatenate([T[k], tn_[k]])
+                    T['tim_t'] = torch.cat([T['tim_t'], _h2d(np.stack([tn_['aR'], tn_['aC'], tn_['aV']], 1)
+                                                             .astype(np.float64), dev)])
                 upd = _h2d(np.concatenate([new[k] for k in ('x', 'y', 'parent', 'net')]), dev).view(4, -1)
                 for k, v in zip(('x', 'y', 'parent', 'net'), upd):  # (new tensors: saved states share the old)
                     T[k + '_t'] = torch.cat([T[k + '_t'], v])
@@ -969,4 +1198,11 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     if verbose:
         print('  cugr: %d nets, %d tree nodes, WL %d um, %d vias, overflow 2D %d / 3D %d, %.2fs'
               % (stats['nets_routed'], N, stats['wirelength_um'], stats['vias'], o2, o3, stats['seconds']))
+    if keep_state:
+        stats['state'] = {'T': {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in T.items()
+                                if not k.endswith('_t') and k != 'tim'},
+                          'sol': {k: getattr(sol, k).clone() for k in sol.__dict__}, 'alive': st['alive'].clone(),
+                          'dh': G.dh.clone(), 'dv': G.dv.clone(), 'hh': G.hh.clone(), 'hv': G.hv.clone(),
+                          'pres': log['pres'], 'setup': (g, h3, v3, pt, gp, play, p_net, deg, ok, E),
+                          'roles': (iterm, drv), 'hpwl': hpwl, 'nbox': nbox, 'nets': nets}
     return rt, stats
