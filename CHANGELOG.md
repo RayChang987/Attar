@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.3
 
 Changes
 - cugr: `reselect=N` (off by default; `attar.naive.cugr_reselect`): up to N rounds of net-level concurrent
