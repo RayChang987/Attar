@@ -82,18 +82,22 @@ class CugrTest(unittest.TestCase):
     def test_reselect(self):
         """reselect (attar.naive.cugr_reselect) on a capacity-reduced gcd that one maze round leaves overflowing: less
         overflow, routes in one piece reaching every pin; with no candidates (no maze window) it changes nothing:
-        the routes without it. On a design that routes clean it does not run (the same routes)."""
+        the routes without it; its WL / via guard (the default) keeps both at most about those without it. On a design that routes clean it does not run (the same routes)."""
         d = self.d
         kw = dict(verbose=False, adjustment=0.8, batches=1, iterations=0, maze_rounds=1)
         r0, s0 = naive.global_route(d, **kw)
         self.assertGreater(s0['overflow_3d'], 0)
-        rt, st = naive.global_route(d, reselect=4, **kw)
+        rt, st = naive.global_route(d, reselect=4, reselect_kw={'tol': None}, **kw)    # (no WL / via guard)
         self.assertLess(st['overflow_3d'], s0['overflow_3d'])
         self.assertGreater(st['reselect'][0]['changed'], 0)
         with open(os.path.join(d.path, 'timing.json')) as f:
             self.assertEqual(grpar.build(d, rt, json.load(f)['rc'])['pins_missing'], 0)
         rt._n_ptr = d.raw['n_ptr']
         self.assertTrue((components(rt)[rt.routed()] == 1).all())
+        rg, sg = naive.global_route(d, reselect=4, **kw)         # the guard: no more wirelength or vias than before
+        self.assertLessEqual(sg['overflow_3d'], s0['overflow_3d'])
+        for k in ('wirelength_um', 'vias'):
+            self.assertLessEqual(sg[k], s0[k] * 1.002)
         r1, s1 = naive.global_route(d, reselect=4, reselect_kw={'margins': ()}, **kw)
         self.assertEqual(s1['overflow_3d'], s0['overflow_3d'])
         self.assertTrue(np.array_equal(r1.seg, r0.seg) and np.array_equal(r1.seg_net, r0.seg_net))

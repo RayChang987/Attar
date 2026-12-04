@@ -750,8 +750,10 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     other nets keep their routes unless they overflow). Needs timing.
     reselect: rounds at most of attar.naive.cugr_reselect after the maze stage while overflow remains (0: off; a round
     that changes nothing ends them; the result is the first state of the lowest overflow, so never more overflow than without them, and the
-    same routes when they find none lower), each followed by maze_iterations rounds of negotiation; reselect_kw: its
-    parameters (cugr_reselect.reselect's)."""
+    same routes when they find none lower), each followed by maze_iterations rounds of negotiation; a state of lower
+    overflow counts only when its wirelength and vias are each at most (1 + tol) x those before the stage, so the
+    stage never trades them for overflow; reselect_kw: cugr_reselect.reselect's parameters, and tol (0; None:
+    no such guard)."""
     if rrr_batching not in ('hash', 'boxes'):
         raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
     t0 = time.time()
@@ -990,8 +992,41 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         st['alive'] = alive.clone(); G.dh.copy_(dh); G.dv.copy_(dv); G.full_costs = True
 
     def keep_best(o3):
-        if o3 < log['best'][0]:
+        if o3 < log['best'][0] and (log.get('gate') is None or log['gate']()):
             log['best'] = (o3, save())
+
+    def build_routes(all_idx):
+        """The GlobalRoutes of the state (the routes of the nodes all_idx) and the nets routed."""
+        # routes: legs and via stacks
+        legs, bends, idx = _legs(T, sol, all_idx, dev)
+        pl_net, pl = [], []
+        netv = torch.as_tensor(T['net'], device=dev)
+        for hz, line, a, b, lay, ii in legs:
+            m = a != b
+            hz, line, a, b, lay, ii = hz[m], line[m], a[m], b[m], lay[m], ii[m]
+            x0 = torch.where(hz, a, line); y0 = torch.where(hz, line, a)
+            x1 = torch.where(hz, b, line); y1 = torch.where(hz, line, b)
+            pl.append(torch.stack([x0, y0, lay + 1, x1, y1, lay + 1], 1)); pl_net.append(netv[ii])
+        # vias: (net, x, y, lo, hi) spans at nodes and bends
+        l1, l2, l3 = sol.l1[idx], sol.l2[idx], sol.l3[idx]
+        sp = [torch.stack([netv[all_idx], T['x_t'][all_idx], T['y_t'][all_idx], sol.slo[all_idx], sol.shi[all_idx]], 1),
+              torch.stack([netv[idx], bends[0][0], bends[0][1], torch.minimum(l1, l2), torch.maximum(l1, l2)], 1),
+              torch.stack([netv[idx], bends[1][0], bends[1][1], torch.minimum(l2, l3), torch.maximum(l2, l3)], 1)]
+        sp = _d2h(torch.cat(sp))
+        nv = sp[:, 4] - sp[:, 3]
+        rep = np.repeat(np.arange(len(sp)), nv)
+        stp = np.arange(len(rep)) - np.repeat(np.cumsum(nv) - nv, nv)
+        vias = np.stack([sp[rep, 0], sp[rep, 1], sp[rep, 2], sp[rep, 3] + stp + 1], 1)
+        planar = _d2h(torch.cat(pl)) if pl else np.zeros((0, 6), np.int64)
+        br_net = _d2h(torch.cat(pl_net)) if pl_net else np.zeros(0, np.int64)
+        rt, routed = _routes_from_3d(d, br_net, planar, pt, gp, play, p_net, ok, E, g, lo, vias=vias,
+                                     source='attar.naive.global_route')
+        return rt, routed
+
+    def wire_vias():
+        """The wirelength and vias of the state's routes, as the result counts them."""
+        rt_, _ = build_routes(alive_idx())
+        return rt_.wirelength(tile), rt_.vias()
 
     tm = {'rrr': 0.0, 'maze': 0.0, 'maze_layers': 0.0}
 
@@ -1184,12 +1219,17 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         else:
             log['best'] = (o3, save())
         from . import cugr_reselect
+        rk = dict(reselect_kw or {})
+        tol = rk.pop('tol', 0.0)
+        if tol is not None:            # a state of lower overflow counts only at no more wirelength and vias
+            w0, v0 = wire_vias()
+            log['gate'] = lambda: all(x <= y * (1 + tol) for x, y in zip(wire_vias(), (w0, v0)))
         for r in range(reselect):
             if G.overflow()[0] <= 0:
                 break
             G.costs()
             new, s_ = cugr_reselect.reselect(T, G, sol, alive_idx(), via_cost, seed=seed * 1000 + r,
-                                             verbose=verbose, **(reselect_kw or {}))
+                                             verbose=verbose, **rk)
             log['reselect'].append(s_)
             if new is None:
                 break
@@ -1199,6 +1239,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             route(bn, 8, 0)
             negotiate(maze_iterations)
             keep_best(G.overflow()[0])
+        log['gate'] = None
         restore(log['best'][1])                       # the lowest overflow seen (the first state with it)
     t_rs = clock() - t_rs
     o3 = G.overflow()[0]
@@ -1217,30 +1258,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     if dev.type == 'cuda':
         torch.cuda.synchronize(dev)
     t_la = time.time() - t0
-    # routes: legs and via stacks
-    legs, bends, idx = _legs(T, sol, all_idx, dev)
-    pl_net, pl = [], []
-    netv = torch.as_tensor(T['net'], device=dev)
-    for hz, line, a, b, lay, ii in legs:
-        m = a != b
-        hz, line, a, b, lay, ii = hz[m], line[m], a[m], b[m], lay[m], ii[m]
-        x0 = torch.where(hz, a, line); y0 = torch.where(hz, line, a)
-        x1 = torch.where(hz, b, line); y1 = torch.where(hz, line, b)
-        pl.append(torch.stack([x0, y0, lay + 1, x1, y1, lay + 1], 1)); pl_net.append(netv[ii])
-    # vias: (net, x, y, lo, hi) spans at nodes and bends
-    l1, l2, l3 = sol.l1[idx], sol.l2[idx], sol.l3[idx]
-    sp = [torch.stack([netv[all_idx], T['x_t'][all_idx], T['y_t'][all_idx], sol.slo[all_idx], sol.shi[all_idx]], 1),
-          torch.stack([netv[idx], bends[0][0], bends[0][1], torch.minimum(l1, l2), torch.maximum(l1, l2)], 1),
-          torch.stack([netv[idx], bends[1][0], bends[1][1], torch.minimum(l2, l3), torch.maximum(l2, l3)], 1)]
-    sp = _d2h(torch.cat(sp))
-    nv = sp[:, 4] - sp[:, 3]
-    rep = np.repeat(np.arange(len(sp)), nv)
-    stp = np.arange(len(rep)) - np.repeat(np.cumsum(nv) - nv, nv)
-    vias = np.stack([sp[rep, 0], sp[rep, 1], sp[rep, 2], sp[rep, 3] + stp + 1], 1)
-    planar = _d2h(torch.cat(pl)) if pl else np.zeros((0, 6), np.int64)
-    br_net = _d2h(torch.cat(pl_net)) if pl_net else np.zeros(0, np.int64)
-    rt, routed = _routes_from_3d(d, br_net, planar, pt, gp, play, p_net, ok, E, g, lo, vias=vias,
-                                 source='attar.naive.global_route')
+    rt, routed = build_routes(all_idx)
     routed |= np.isin(np.arange(E), nets)
     if dev.type == 'cuda':
         torch.cuda.synchronize(dev)
