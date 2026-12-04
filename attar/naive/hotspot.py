@@ -618,7 +618,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
     the CPU count); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
     'auto', the default: uncapped, except under a time_budget that 20 rounds at the first round's pace would
-    exceed: then rounds with wl_cap=0 (much faster on large designs) from the second, and from the first of them that
+    exceed: then rounds with wl_cap=0 (much faster on large designs) from the second (from the first when it
+    re-solves cap_nets (region, net) pairs or more, judged before solving it), and from the first of them that
     lowers the overflow by less than cap_gain of it, uncapped ones again; the capped rounds are not counted in rounds).
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
@@ -689,7 +690,8 @@ def _overflow_3d(d, routes, pos, adjustment, layers):
 def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
-            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.05):
+            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02,
+            cap_nets=10000):
     """repair's timing-blind pass (frozen: per net, True keeps its routes)."""
     from ..route.groutes import GlobalRoutes
     from ..rules import routing as R
@@ -765,6 +767,11 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
                          dict(via_weight=via_weight, cand_rounds=cand_rounds, min_rounds=min_rounds, cg_rounds=cg_rounds, slack=slack,
                               time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow, wl_cap=cap),
                          seed + 1000 * rd, frozen)
+            if auto and rd == 0 and sum(len(j['nets']) for j in jobs) >= cap_nets:
+                # (a first round this large would take much of the budget uncapped: capped from it on)
+                cap, capped, auto = 0, True, False
+                for j in jobs:
+                    j['wl_cap'] = 0
             t_r = time.time()
             res = pool.imap_unordered(_solve_region, jobs, chunksize=1)
             res = sorted(res, key=lambda r: r[0])

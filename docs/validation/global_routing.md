@@ -573,7 +573,7 @@ touched: 156 zoo designs (seed 0) bit for bit with `hotspot=True`. The region pr
 limit (`time_limit=20` s), so on a loaded machine a result can be a little weaker (pci_bridge32_a seed 0: 1110 alone,
 1194 next to other jobs). Without timing (`timing=None`) the repair is timing-blind: on netcard_fast WNS went from
 -91.1 to -150.8 ns; with the critical nets frozen it does not move. `wl_cap='auto'`: on netcard_fast the uncapped
-rounds alone reach 206142 in the budget, capped-first 118260; with no budget, or a budget the first round's pace
+rounds alone reach 206142 in the budget, capped from the first round (it re-solves over 10000 nets) 109413; with no budget, or a budget the first round's pace
 fits, it is not used (results as uncapped, bit for bit).
 
 ## 3. Ranking placements as OpenROAD's router does
