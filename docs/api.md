@@ -141,9 +141,11 @@ format (`d.timing(routes=routes)` times them). Much lower overflow and fewer via
 timing-driven (its detours can lengthen a critical net; `timing=True` below is). Its params: `batches=256,
 iterations=30, rrr_batches=32, margin=10, zk=21, wl=1.0, via_cost=1.5, short_cost=5.0, slope=1.0, via_area=0.1,
 hist=0.3, pres=1.0, pres_grow=1.15, pres_max=1000, maze_rounds=16, maze_iterations=10, maze_margin=10, maze_grow=4,
-maze_margin_max=160, maze_batches=64, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, alpha=None, seed=0` (see its docstring;
+maze_margin_max=160, maze_batches=64, reselect=0, reselect_kw=None, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, alpha=None, seed=0` (see its docstring;
 `maze_slack` stops the maze once a round brings no new lowest overflow and the time since the last lowest exceeds
-`maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap). On a GPU its DP, costs, commits and maze
+`maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap; `reselect=8` adds up to 8 rounds of
+net-level concurrent rerouting after the maze where overflow remains, `attar.naive.cugr_reselect`: never more
+overflow, wirelength or vias than without it). On a GPU its DP, costs, commits and maze
 run as Triton kernels; without Triton, or on the CPU, the same algorithm runs in torch (the maze in CPU processes). No
 incremental mode. stats add `nets_ripped`, `nets_mazed`, `maze_best`, `maze_seconds`, `tree_nodes`, `seconds_rrr`,
 `seconds_maze`, `seconds_maze_layers`, `seconds_routes`.

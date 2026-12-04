@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Changes
+- cugr: `reselect=N` (off by default; `attar.naive.cugr_reselect`): up to N rounds of net-level concurrent
+  rerouting after the maze stage while overflow remains. The nets over an overflowing edge get candidate trees from
+  the maze on several cost maps; a relaxed joint choice (as DGR, DAC 2024) picks one per net, accepted in groups
+  only where the exact 2D overflow drops; then the layer DP and negotiation. A state counts only at lower overflow
+  and no more wirelength and vias than before the stage, so the result is never worse in any of the three. On the
+  15 zoo designs with overflow after cugr (three seeds): overflow -14% (des_perf_a) to -57% (matrix_mult_b),
+  -2.7 to -3.2% vias and -2.3 to -2.7% wirelength on des_perf_a, unchanged on 4; routes without overflow are not
+  touched (171 designs bit for bit). The maze's tree replacement is a function now (`replace`), as is the final
+  routes' construction (`build_routes`); with `reselect=0` the routes are bit for bit 1.1.2's.
+
 ## 1.1.2
 
 Changes
