@@ -347,7 +347,7 @@ def _solve_region(job):
     info['t_cand'] = time.time() - t0
     info['_okh'], info['_okv'], info['_tree'] = okh, okv, steiner
     sel = _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, job['time_limit'], info, job['cg_rounds'], rng,
-                  job.get('wl_cap'))
+                  job.get('wl_cap'), job.get('work_limit'))
     out = {}
     if sel is None:
         info['t'] = time.time() - t0
@@ -424,20 +424,20 @@ def _model(cols, ccost, cpiece, C, bg, cap, NHV, stage, bound, M):
     return cost, A, np.concatenate(rl), np.concatenate(ru), risky, rhs, er, ec
 
 
-def _lp(cost, A, ru, C, R, time_limit):
+def _lp(cost, A, ru, C, R, time_limit, det=False):
     """The LP relaxation (scipy's HiGHS); None when it has no optimal solution."""
     from scipy.optimize import linprog
     K = A.shape[1] - R
     try:
         res = linprog(cost, A_ub=A[C:], b_ub=ru[C:], A_eq=A[:C], b_eq=np.ones(C),
                       bounds=[(0, 1)] * K + [(0, None)] * R, method='highs',
-                      options={'time_limit': float(max(time_limit, 0.5))})
+                      options={} if det else {'time_limit': float(max(time_limit, 0.5))})
     except ValueError:
         return None
     return res if res.status == 0 else None
 
 
-def _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, rounds, time_limit, info, rng):
+def _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, rounds, time_limit, info, rng, det=False):
     """Column generation: the LP over the candidates; per piece a tree on the edge prices (its dual) added while its
     reduced cost is negative. Returns the LP bound on the region's overflow (sum o at the last LP)."""
     NH = L * H * (W - 1); NV = L * (H - 1) * W
@@ -452,7 +452,7 @@ def _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, rounds, time_
         info['cg_rounds'] += 1
         cols, ccost, cpiece = cols_of()
         cost, A, rl, ru, risky, rhs, er, ec = _model(cols, ccost, cpiece, C, bg, cap, NH + NV, 0, None, M)
-        res = _lp(cost, A, ru, C, len(cost) - len(cols), time_limit)
+        res = _lp(cost, A, ru, C, len(cost) - len(cols), time_limit, det)
         if res is None:
             break
         K = len(cols)
@@ -478,12 +478,13 @@ def _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, rounds, time_
             if red < -1e-6:
                 cands[ci][k] = nr; added += 1
         info['cg_added'] = info.get('cg_added', 0) + added
-        if not added or time.time() - t0 > time_limit:
+        if not added or (not det and time.time() - t0 > time_limit):
             break
     return lpb
 
 
-def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_rounds=0, rng=None, wl_cap=None):
+def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_rounds=0, rng=None, wl_cap=None,
+            work_limit=None):
     """The integer program over the candidates (after column generation when cg_rounds). Returns per piece its
     chosen route (or None: the present ones). wl_cap: a piece's candidates at most that many gcells of wire longer
     than its present route (None: any)."""
@@ -512,7 +513,7 @@ def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_roun
     t0 = time.time()
     if cg_rounds:
         info['lp_bound'] = _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, cg_rounds,
-                                  time_limit, info, rng)
+                                  time_limit, info, rng, work_limit is not None)
     else:
         info.pop('_okh', None); info.pop('_okv', None); info.pop('_tree', None)
     cols, ccost, cpiece = cols_of()
@@ -536,7 +537,8 @@ def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_roun
         res = milp(cost, integrality=np.concatenate([np.ones(K), np.zeros(R)]),
                    bounds=Bounds(np.zeros(K + R), np.concatenate([np.ones(K), np.full(R, np.inf)])),
                    constraints=LinearConstraint(A, rl, ru),
-                   options={'time_limit': float(max(tl / 2, 0.5)), 'mip_rel_gap': 0.0, 'disp': False})
+                   options={'node_limit': int(work_limit), 'mip_rel_gap': 0.0, 'disp': False} if work_limit is not None
+                   else {'time_limit': float(max(tl / 2, 0.5)), 'mip_rel_gap': 0.0, 'disp': False})
         st = {0: 'optimal', 1: 'limit', 2: 'infeasible', 3: 'unbounded', 4: 'other'}.get(res.status, str(res.status))
         if res.x is None:
             return None, o_s.sum(), st
@@ -627,6 +629,10 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     exceed: then rounds with wl_cap=0 (much faster on large designs) from the second (from the first when it
     re-solves cap_nets (region, net) pairs or more, judged before solving it), and from the first of them that
     lowers the overflow by less than cap_gain of it, uncapped ones again; the capped rounds are not counted in rounds).
+    work_limit: None (the default): each region's programs stop at time_limit seconds (wall clock), and time_budget
+    ends the rounds, so a loaded or slower machine can give other routes. A number: deterministic instead, the same
+    routes on any machine and load: each integer program stops after that many branch-and-bound nodes, the LPs and
+    column generation run to their end, time_budget is ignored, and wl_cap='auto' caps by size only (cap_nets).
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
     (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
@@ -717,7 +723,7 @@ def _pool(workers):
 def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
-            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02,
+            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=None,
             cap_nets=10000):
     """repair's timing-blind pass (frozen: per net, True keeps its routes)."""
     from ..route.groutes import GlobalRoutes
@@ -767,7 +773,9 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
         # wl_cap='auto': under a time budget that 20 rounds at the first (uncapped) round's pace would exceed, rounds
         # with wl_cap=0 (fast, no piece longer) next, then uncapped ones again once they slow down (the capped rounds
         # not counted in rounds); else uncapped throughout
-        auto = isinstance(wl_cap, str) and time_budget is not None
+        if work_limit is not None:                   # (deterministic: no wall clock in any decision)
+            time_budget = None
+        auto = isinstance(wl_cap, str) and (time_budget is not None or work_limit is not None)
         cap, capped, n_capped = (None, False, 0) if isinstance(wl_cap, str) else (wl_cap, False, 0)
         rd = -1
         while rd + 1 < rounds + n_capped:
@@ -785,7 +793,8 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             jobs = _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx, pgy, pl,
                          int(round(max_nets * grow ** stage)),
                          dict(via_weight=via_weight, cand_rounds=cand_rounds, min_rounds=min_rounds, cg_rounds=cg_rounds, slack=slack,
-                              time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow, wl_cap=cap),
+                              time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow, wl_cap=cap,
+                              work_limit=work_limit),
                          seed + 1000 * rd, frozen)
             if auto and rd == 0 and sum(len(j['nets']) for j in jobs) >= cap_nets:
                 # (a first round this large would take much of the budget uncapped: capped from it on)
@@ -825,7 +834,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
                 n_capped += 1
             if capped and gain < cap_gain * (o3 + gain):    # capped rounds slowing down: uncapped from here
                 cap, capped, stall, auto = None, False, 0, False
-            elif auto and rd == 0 and 20 * (time.time() - t0) > time_budget:
+            elif auto and rd == 0 and work_limit is None and 20 * (time.time() - t0) > time_budget:
                 cap, capped, stall, auto = 0, True, 0, False
             elif stall >= 2:
                 stage, stall = stage + 1, 0
