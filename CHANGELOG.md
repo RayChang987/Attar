@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.2
 
 Changes
 - cugr (`engine='cugr'`, and `timing=True`, which routes with it): the maze window's margin, 10 x 4^round gcells,
