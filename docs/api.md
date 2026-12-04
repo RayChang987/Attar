@@ -176,7 +176,7 @@ edges grouped into disjoint regions; per region its nets on full edges re-solved
 fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
 overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow;
 routes without overflow are returned as they are (bit for bit). numpy / scipy only (`scipy.optimize.milp`), regions
-in forked worker processes (`workers`, default the CPU count). Its params: `rounds=12, margin=3, max_side=24,
+in worker processes (`workers`, default the CPU count). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds=10,
 slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto'` (under a `time_budget` that 20 rounds at the
 first round's pace would exceed, rounds where no re-solved piece gets longer, much faster on large designs, until they

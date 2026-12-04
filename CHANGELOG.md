@@ -7,7 +7,7 @@ Changes
   repair of the overflow left after routing. The overflowing gcell edges are grouped into disjoint regions; in each,
   the nets on full edges are re-solved inside the region (pins and border crossings fixed, layers kept) by an
   integer program over candidate trees (negotiated rerouting plus column generation; `scipy.optimize.milp`): least
-  overflow first, then vias and wire. A region never gets worse, regions are solved in forked processes, rounds run
+  overflow first, then vias and wire. A region never gets worse, regions are solved in parallel processes, rounds run
   while the overflow goes down. On designs with static timing the routes are timed first and the critical nets keep
   their routes; a WNS / TNS guard repairs again with more nets frozen, or keeps the routes (`timing='auto'`). Under
   a `time_budget` that the first round's pace would overrun, rounds where no piece gets longer come first

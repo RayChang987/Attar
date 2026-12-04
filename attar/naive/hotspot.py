@@ -21,7 +21,7 @@
    then, with that overflow, the least via_weight x vias + wire (gcells, plus one per straight run as the routes'
    wirelength counts a segment). The present routes are always a candidate, and a region whose exact overflow would
    rise keeps them: a region never gets worse.
-Dependencies: numpy and scipy (>= 1.9) only. Regions are solved in forked worker processes.
+Dependencies: numpy and scipy (>= 1.9) only. Regions are solved in worker processes (spawned).
 6. Rounds while the overflow goes down. The repaired nets' routes are rebuilt from their unit wires and vias (straight
    runs split where a via or a pin is); every other net keeps its segments as they were.
 """
@@ -687,6 +687,25 @@ def _overflow_3d(d, routes, pos, adjustment, layers):
     return _overflow(dh, dv, ch, cv)[0]
 
 
+def _pool(workers):
+    """The regions' worker processes, started fresh (spawn): a forked worker inherits the caller's thread pools
+    (HiGHS', OpenMP's) in whatever state they are in and can hang in them. The caller's main script is not run again
+    in the workers (its path is hidden while they start; they need only this module)."""
+    import multiprocessing as mp
+    import sys
+    main = sys.modules.get('__main__')
+    saved = {k: getattr(main, k) for k in ('__file__', '__spec__') if main is not None and hasattr(main, k)}
+    try:
+        for k in saved:
+            if k == '__spec__' and saved[k] is not None and saved[k].name.endswith('__main__'):
+                continue                             # (python -m pkg: workers skip a '__main__' module by name)
+            setattr(main, k, None) if k == '__spec__' else delattr(main, k)
+        return mp.get_context('spawn').Pool(workers)
+    finally:
+        for k, v in saved.items():
+            setattr(main, k, v)
+
+
 def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
@@ -734,14 +753,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     pin_ok &= routes.routed()[p_net]
     changed = np.zeros(E, bool)
     workers = workers or os.cpu_count() or 1
-    import multiprocessing as mp
-    # the regions are solved in forked workers only (with workers=1 too): this process never runs HiGHS, whose thread
-    # pool a later fork would copy in whatever state it is in (a hang); forkserver / spawn would re-run the caller's
-    # unguarded main script in every worker
-    import warnings
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', DeprecationWarning)
-        pool = mp.get_context('fork').Pool(workers)
+    pool = _pool(workers)
     try:
         stage, stall = 0, 0
         # wl_cap='auto': under a time budget that 20 rounds at the first (uncapped) round's pace would exceed, rounds
