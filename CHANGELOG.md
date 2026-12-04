@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.4
 
 Changes
 - cugr: `hotspot=True` (off by default; `attar.naive.hotspot.repair`, also callable on any router's routes): an exact
