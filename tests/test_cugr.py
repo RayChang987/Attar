@@ -232,5 +232,18 @@ class CugrTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             naive.global_route(self.d, rrr_batching='box', verbose=False)
 
+    def test_maze_margin_max(self):
+        """maze_margin_max caps the maze window's margin (10 x 4^round: 160 from the 3rd round on); a design whose maze
+        ends before it binds routes the same with it off (None); a cap of the first margin routes the same as a
+        single growth-free stage would."""
+        kw = dict(verbose=False, adjustment=0.8, batches=1, iterations=0)
+        r0, s0 = naive.global_route(self.d, **kw)
+        r1, s1 = naive.global_route(self.d, maze_margin_max=None, **kw)
+        self.assertTrue(np.array_equal(r0.seg, r1.seg) and s0['overflow_3d'] == s1['overflow_3d'])
+        r2, s2 = naive.global_route(self.d, maze_margin_max=10, **kw)
+        r3, s3 = naive.global_route(self.d, maze_grow=1, **kw)
+        self.assertTrue(np.array_equal(r2.seg, r3.seg) and s2['overflow_3d'] == s3['overflow_3d'])
+
+
 if __name__ == '__main__':
     unittest.main()

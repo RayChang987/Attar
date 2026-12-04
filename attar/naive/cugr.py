@@ -695,7 +695,8 @@ def _maze_trees(G, T, nets, margin, via_cost, L, max_pins=256, max_states=1 << 2
 def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose=True, batches=256, iterations=30,
                  rrr_batches=32, margin=10, zk=21, wl=1.0, via_cost=1.5, short_cost=5.0, slope=1.0, via_area=0.1,
                  hist=0.3, pres=1.0, pres_grow=1.15, pres_max=1000.0, maze_rounds=16, maze_iterations=10,
-                 maze_margin=10, maze_grow=4, maze_states=1 << 23, maze_workers=16, maze_batches=64, stall=5,
+                 maze_margin=10, maze_grow=4, maze_margin_max=160, maze_states=1 << 23, maze_workers=16, maze_batches=64,
+                 stall=5,
                  maze_from_best=True, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, first_zk=0,
                  alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None):
     """Route every net of d at pos (default: its placement) as CUGR (see the module docstring). Returns
@@ -712,8 +713,9 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     the history added per round on an overflowing edge; maze_rounds / maze_iterations / maze_margin / maze_grow /
     maze_states: maze rounds (each followed by maze_iterations negotiation rounds) while overflow remains, the maze
     window's margin in the first round, x maze_grow per round (nets blocked by a wide obstacle find their way around
-    it), and its (gcell, direction) states at most; maze_workers: processes for the CPU maze (the same trees; not used
-    on a GPU, where the Triton maze routes a batch's nets at once);
+    it) up to maze_margin_max (None: no cap; wider windows, from the 4th round, can take hours on the most congested
+    designs, ns3k bp_quad), and its (gcell, direction) states at most; maze_workers: processes for the CPU maze (the
+    same trees; not used on a GPU, where the Triton maze routes a batch's nets at once);
     maze_batches: hashed batches per maze round, each routed against the ones before it; stall: a negotiation stops
     after that many rounds without a new lowest overflow; maze_from_best: a maze round after one that left more
     overflow than the lowest seen starts from the state of the lowest (the result is that state in any case);
@@ -1082,6 +1084,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         bn_all = bad_nets()
         bn_all = bn_all[np.argsort(hpwl[bn_all], kind='stable')]
         hb = _hash(bn_all.astype(np.int64), 31 + mr + 1000 * seed) % max(1, maze_batches)
+        mg = maze_margin * maze_grow ** mr
+        mg = mg if maze_margin_max is None else min(mg, maze_margin_max)
         n_mazed = 0
         for b in range(max(1, maze_batches)):
             # in hashed batches, each against the routes of the batches before it (less herding)
@@ -1095,7 +1099,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             rip(bn)
             G.costs()
             t_ = clock()
-            new = _maze_trees(G, T, bn, maze_margin * maze_grow ** mr, via_cost, L, max_states=maze_states,
+            new = _maze_trees(G, T, bn, mg, via_cost, L, max_states=maze_states,
                                workers=maze_workers)
             t1_ = time.time(); tm['maze'] += t1_ - t_
             n_mazed += len(new['nets'])
