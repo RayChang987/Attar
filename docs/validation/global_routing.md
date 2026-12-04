@@ -541,6 +541,41 @@ The gain depends on how much of the path delay is wire resistance. Scaling the r
 violating nets bounds it: riscv32i-mock-sram -63 to -23 ps, pci_bridge32 -820 to -228 ps, but nangate45 jpeg only
 -81 to -78 ps. There, cell delay dominates.
 
+**Hotspot repair** (`hotspot=True`, 1.1.4; off by default; `attar.naive.hotspot.repair`). After routing, while
+overflow remains: the overflowing gcell edges grouped into disjoint regions; in each, its nets on full edges
+re-solved inside it, pins and border crossings fixed, by an integer program over candidate trees (least overflow,
+then vias and wire); a region never gets worse. On designs with static timing the critical nets keep their routes
+and a WNS / TNS guard checks the result. Zoo designs with overflow after cugr, `time_budget=1800`, GB10 (1.1.1
+base; spot checks on 1.1.4 match):
+
+| design | overflow 3D, cugr -> hotspot (seeds 0 / 1 / 2) | vias | WL | WNS / TNS |
+|---|---|---|---|---|
+| ispd2019 test5 | 227 / 230 / 227 -> 202 / 202 / 202 (lower bound 202) | -0.4 to -0.5% | -0.01 to -0.08% | – |
+| ispd2019 test4 | 310 / 303 / 308 -> 241 / 241 / 241 | -0.5% | -0.15% | – |
+| ispd2019 test10 | 16 / 16 / 16 -> 16 / 0 / 0 | 0% | 0% | – |
+| mgc_pci_bridge32_a | 1596 / 1452 / 1562 -> 1110 / 1120 / 1296 | -1.6 to -2.0% | -1.0 to -1.2% | – |
+| mgc_pci_bridge32_b | 122 / 127 / 131 -> 116 / 117 / 116 | -0.3 to -0.4% | -0.3% | – |
+| mgc_fft_a | 176 / 177 / 176 -> 166 / 166 / 166 | -1.1 to -1.3% | -1.0 to -1.4% | – |
+| mgc_fft_b | 3897 / 3845 / 3801 -> 2898 / 2855 / 2867 | -7.0 to -7.7% | -2.2 to -2.6% | – |
+| mgc_des_perf_a | 10295 / 10363 / 10504 -> 7498 / 7458 / 7545 | -4.3 to -4.9% | -2.2 to -2.5% | – |
+| mgc_edit_dist_a | 84333 / 84131 / 84047 -> 70988 / 70267 / 70197 | -3.7 to -4.3% | -2.4 to -2.8% | – |
+| mgc_matrix_mult_a | 1537 / 1537 / 1529 -> 1307 / 1307 / 1306 | -0.6 to -0.8% | -0.3 to -0.4% | – |
+| mgc_matrix_mult_b | 17058 / 14861 / 17906 -> 5182 / 4776 / 5053 | -4.1 to -4.8% | -4.3 to -5.0% | – |
+| mgc_matrix_mult_c | 1207 / 1213 / 1214 -> 1031 / 1031 / 1031 | -0.4% | -0.2% | – |
+| iccad2025 NV_NVDLA_partition_c | 10 / 13 / 29 -> 2 / 3 / 17 | -0.02 to -0.04% | -0.02 to -0.05% | same / same |
+| iccad2025 mempool_tile_wrap | 1 / 3 / 0 -> 0 / 0 / 0 | +4 / +8 vias | 0% | same / same |
+| iccad2025 netcard_fast (placed) | 285543 / 284690 / 290479 -> 118260 / 128337 / 126490 | -5.8 to -6.9% | -0.04 to -0.26% | same / same |
+| ns3k pl_u80 bp_quad | 1383105 / 1381567 / 1391801 -> 1047334 / 1034545 / 1040839 | -3.3 to -3.9% | -0.4 to -0.5% | same or better / -9 to -10% |
+
+With `timing=True, hotspot=True`: netcard_fast overflow -58 to -60% (vias -4.0 to -5.8%, WL +0.03 to +0.26%, WNS
+the same), bp_quad -25% (TNS -10%), NV_NVDLA_partition_c 1 / 4 / 4 -> 0 / 0 / 4. Routes without overflow are not
+touched: 156 zoo designs (seed 0) bit for bit with `hotspot=True`. The region programs run under a per-program time
+limit (`time_limit=20` s), so on a loaded machine a result can be a little weaker (pci_bridge32_a seed 0: 1110 alone,
+1194 next to other jobs). Without timing (`timing=None`) the repair is timing-blind: on netcard_fast WNS went from
+-91.1 to -150.8 ns; with the critical nets frozen it does not move. `wl_cap='auto'`: on netcard_fast the uncapped
+rounds alone reach 206142 in the budget, capped-first 118260; with no budget, or a budget the first round's pace
+fits, it is not used (results as uncapped, bit for bit).
+
 ## 3. Ranking placements as OpenROAD's router does
 
 `tools/rank_router.py`: 7 placements of the same netlist per design: ORFS's global placement, the same with 10% of
