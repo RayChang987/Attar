@@ -178,12 +178,16 @@ overflow first, then vias and wire; rounds while the overflow goes down, the reg
 routes without overflow are returned as they are (bit for bit). numpy / scipy only (`scipy.optimize.milp`), regions
 in worker processes (`workers`, default `torch.get_num_threads()`, each single-threaded). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
-slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50`. **Deterministic by default**:
+slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50, work_budget=None`. **Deterministic by default**:
 `work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, there is no
 column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran to its end and took most of the time on
 congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
-program, `time_budget` ends the rounds (a loaded machine can then give other routes). `wl_cap='auto'`: with
+program, `time_budget` ends the rounds (a loaded machine can then give other routes). `work_budget`: no new round once the rounds so far re-solved
+that many pieces. The deterministic default is slower than the wall-clock mode with a `time_budget` (GB10, cugr routes,
+`work_limit=50` vs `work_limit=None, time_budget=1800`): des_perf_a 7488 in 397 s (7498, 230 s), matrix_mult_b 4893 in
+707 s (5003, 388 s), edit_dist_a 63114 in 5699 s (68061, 660 s); on netcard_fast over 4 hours: bound it with
+`work_budget`, or use the wall-clock mode. `wl_cap='auto'`: with
 `work_limit`, rounds where no re-solved piece gets longer when the first round re-solves 10,000 (region, net) pairs
 or more; with `work_limit=None`, under a `time_budget` that 20 rounds at the first round's pace would exceed, rounds where no re-solved piece gets longer, much faster on large designs, until they
 slow down, then unrestricted ones; else unrestricted throughout; a number: that cap throughout, `None`: no cap). Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and

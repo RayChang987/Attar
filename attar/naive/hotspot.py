@@ -629,6 +629,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     LPs run to their end (no column generation: cg_rounds), time_budget is ignored, and wl_cap='auto' caps by size only
     (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
+    work_budget: no new round once the rounds so far re-solved that many pieces in all (deterministic; None: no
+    limit); with work_limit, it takes time_budget's place.
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
     (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
@@ -738,7 +740,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds='auto', slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
             pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
-            cap_nets=10000, capacity=None):
+            work_budget=None, cap_nets=10000, capacity=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
     None)."""
     from ..route.groutes import GlobalRoutes
@@ -801,6 +803,8 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             rd += 1
             if time_budget is not None and rd and time.time() - t0 > time_budget:
                 break
+            if work_budget is not None and rd and sum(x['pieces'] for x in stats['rounds']) >= work_budget:
+                break                                # (deterministic: the pieces re-solved so far)
             side = int(round(max_side * grow ** stage)); mg = int(round(margin * grow ** stage))
             shift = (side // 2) if rd % 2 else 0
             boxes = _regions(dh, dv, ch, cv, mg, side, shift)

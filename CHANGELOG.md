@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Changes
+- naive.hotspot: `work_limit=N` (off by default): deterministic repair, the same routes on any machine and under any
+  load (integer programs node-limited, no wall clock in any decision); `work_budget` bounds the rounds by re-solved
+  pieces. Opt-in reproducibility mode: lower overflow than the time-budgeted default but slower (work_limit=50:
+  des_perf_a 1.7x, matrix_mult_b 1.8x, edit_dist_a 8.6x the time of `time_budget=1800`); impractical on netcard_fast.
+  With `work_limit=None` the routes are bit for bit 1.1.4's.
+
 ## 1.1.4
 
 Changes
