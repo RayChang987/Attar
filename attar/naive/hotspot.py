@@ -159,6 +159,7 @@ class _Graph:
         self.A = A
         self.slot = A.data.astype(np.int64) - 1                  # per CSR slot, its edge (index into eid)
         self.N = N
+        self.ratio = 1.5                                         # (path cost / planar distance, running: the limit)
 
     def tree(self, costh, costv, czb, terms):
         """Edge ids of a tree over terms (node ids), or [-1] when one cannot be reached."""
@@ -177,12 +178,27 @@ class _Graph:
         out = []
         W, HW = self.W, self.H * self.W
         while rest:
-            dist, pred, _ = dijkstra(self.A, directed=True, indices=np.asarray(tree), return_predecessors=True,
-                                     min_only=True)
             r = np.fromiter(rest, np.int64)
-            j = int(r[np.argmin(dist[r])])
-            if not np.isfinite(dist[j]):
+            tr = np.asarray(tree)
+            # the search stops at a distance limit (raised until a terminal is in reach): the nodes it settles, the
+            # order and the predecessors are those of the full search up to it (only farther nodes are left out)
+            lb = 0
+            if len(tr) * len(r) < 4000000:
+                lb = int((np.abs((tr % HW) // W - ((r % HW) // W)[:, None]) + np.abs(tr % W - (r % W)[:, None])).min())
+            lim = (lb + 2) * self.ratio * 1.15
+            while True:
+                dist, pred, _ = dijkstra(self.A, directed=True, indices=tr, return_predecessors=True, min_only=True,
+                                         limit=lim)
+                dr = dist[r]
+                if np.isfinite(dr).any() or lim == np.inf:
+                    break
+                lim = lim * 2 if lim < 1e7 else np.inf
+            k = int(np.argmin(dr))
+            j = int(r[k])
+            if not np.isfinite(dr[k]):
                 return np.full(1, -1, np.int64)
+            if lb > 0:
+                self.ratio = 0.9 * self.ratio + 0.1 * float(dr[k]) / (lb + 2)
             n = j
             while not intree[n]:
                 p = int(pred[n])
