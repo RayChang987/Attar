@@ -106,6 +106,11 @@ class HotspotTest(unittest.TestCase):
         self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
 
+    def test_region_time(self):
+        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=5.0)
+        self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
+        self.assertEqual(hs['vias'], rt.vias())
+
     def test_wl_cap(self):
         """wl_cap=0: no re-solved piece longer than it was; still less overflow."""
         rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, wl_cap=0, timing=None)
