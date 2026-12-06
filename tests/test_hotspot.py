@@ -1,4 +1,4 @@
-"""The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(engine='cugr', hotspot=True))."""
+"""The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(hotspot=True))."""
 import json
 import os
 import unittest
@@ -202,6 +202,40 @@ class SegmentsTest(unittest.TestCase):
         self.assertEqual(seg.tolist(), [[0, 2, 2, 5, 2, 2]])
         seg = hotspot._segments(w, np.asarray([(0, 3, 2)], np.int64), [], 1, 0, 0)
         self.assertEqual(sorted(seg.tolist()), [[0, 2, 2, 3, 2, 2], [3, 2, 1, 3, 2, 2], [3, 2, 2, 5, 2, 2]])
+
+
+class PatternHotspotTest(unittest.TestCase):
+    """global_route(engine='pattern', hotspot=True): the repair on the evaluation router's routes."""
+    @classmethod
+    def setUpClass(cls):
+        cls.d = need(GCD)
+        cls.d.load_reference()
+
+    def test_off_and_clean(self):
+        rt0, st0 = route.global_route(self.d, verbose=False)
+        rt1, st1 = route.global_route(self.d, verbose=False, hotspot=True)
+        self.assertEqual(st0['overflow_3d'], 0)
+        self.assertTrue(np.array_equal(rt0.seg, rt1.seg) and np.array_equal(rt0.seg_net, rt1.seg_net))
+        self.assertNotIn('hotspot', st1)
+        self.assertTrue(hasattr(rt1, '_router_state'))           # (unrepaired: still incremental)
+
+    def test_option(self):
+        kw = dict(verbose=False, adjustment=ADJ, iterations=2, la_iterations=2)
+        rt0, st0 = route.global_route(self.d, **kw)
+        rt1, st1 = route.global_route(self.d, hotspot=True, hotspot_params={'rounds': 2}, **kw)
+        self.assertGreater(st0['overflow_3d'], 0)
+        hs = st1['hotspot']
+        self.assertEqual(hs['overflow_3d_before'], st0['overflow_3d'])
+        self.assertEqual(st1['overflow_3d'], hs['overflow_3d'])
+        self.assertLess(st1['overflow_3d'], st0['overflow_3d'])
+        self.assertLessEqual(len(hs['rounds']), 2)
+        self.assertEqual(st1['vias'], rt1.vias())
+        self.assertEqual(st1['engine'], 'pattern')
+        self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
+        # the same through the design's method, positional pos
+        rt2, st2 = self.d.global_route(None, verbose=False, adjustment=ADJ, iterations=2, la_iterations=2, hotspot=True,
+                                       hotspot_params={'rounds': 2})
+        self.assertEqual(st2['overflow_3d'], st1['overflow_3d'])
 
 
 if __name__ == '__main__':

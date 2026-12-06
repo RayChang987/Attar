@@ -195,7 +195,9 @@ the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their ro
 are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
 0.005)`), else keeps the routes; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
 timing-driven routing. stats then hold the repaired routes' overflow, vias and
-wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `rounds`, `nets_changed`, `seconds`).
+wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `rounds`, `nets_changed`, `seconds`). The default
+engine takes it too: `d.global_route(hotspot=True)` repairs the pattern router's routes the same way (same
+`hotspot_params`); the repaired routes carry no incremental state (`previous=` with them routes in full).
 
 Each engine checks its facts first and writes its answer back into the design (`global_route`: returns its routes).
 

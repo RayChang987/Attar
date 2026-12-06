@@ -549,7 +549,10 @@ def global_route(d, *args, engine=None, timing=False, **kw):
     timing=True: timing-driven global routing on the cugr engine (attar.naive.tdgr.route; it implies engine='cugr',
     and engine='pattern' with it is an error): plain cugr, static timing on its routes, then cugr again with each wire
     and via of the critical nets also costing its change of their sinks' weighted Elmore delay (needs the design's
-    timing; tdgr.route's arguments, and cugr's, by keyword). stats['engine'] names the one that ran."""
+    timing; tdgr.route's arguments, and cugr's, by keyword). stats['engine'] names the one that ran.
+    hotspot=True (any engine; hotspot_params: its parameters): when overflow remains, attar.naive.hotspot.repair on
+    the routes (never more overflow; routes without overflow as they are). With engine='pattern' the repaired routes
+    carry no router state: previous= with them routes in full."""
     if isinstance(timing, (bool, int, np.bool_, np.integer)):     # (timing=1, np.True_: as True; 0: as False)
         timing = bool(timing)
     elif timing is not None and not isinstance(timing, dict):
@@ -572,15 +575,8 @@ def global_route(d, *args, engine=None, timing=False, **kw):
             kw[k] = v
         hotspot, hp = kw.pop('hotspot', False), kw.pop('hotspot_params', None)
         rt, st = tdgr_route(d, **kw)
-        if hotspot and st['overflow_3d'] > 0:   # (after the timing-driven routing, as cugr's hotspot=True)
-            import time
-            from ..naive.hotspot import repair
-            t0 = time.time()
-            rt, hs = repair(d, rt, pos=kw.get('pos'), adjustment=kw.get('adjustment'), layers=kw.get('layers'),
-                            verbose=kw.get('verbose', False), **(hp or {}))
-            st.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
-                      wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
-                      seconds=st.get('seconds', 0.0) + time.time() - t0)
+        if hotspot:                             # (after the timing-driven routing, as cugr's hotspot=True)
+            rt, st = _hotspot(d, rt, st, hp, kw)
         return rt, st
     if timing not in (False, None):     # the cugr engine's own timing= dict (attar.naive.tdgr.timing_inputs)
         if engine != 'cugr':
@@ -596,7 +592,28 @@ def global_route(d, *args, engine=None, timing=False, **kw):
         return cugr_route(d, *args, **kw)
     if engine != 'pattern':
         raise ValueError("global_route: engine is 'pattern' or 'cugr', not %r" % (engine,))
-    return _route_pattern(d, *args, **kw)
+    hotspot, hp = kw.pop('hotspot', False), kw.pop('hotspot_params', None)
+    rt, st = _route_pattern(d, *args, **kw)
+    if hotspot:
+        kw.update(zip(('pos', 'adjustment', 'layers'), args))
+        rt, st = _hotspot(d, rt, st, hp, kw)
+    return rt, st
+
+
+def _hotspot(d, rt, st, hp, kw):
+    """hotspot=True: attar.naive.hotspot.repair on rt when overflow remains (hp: its parameters); the stats then hold
+    the repaired routes' overflow, vias and wirelength, and stats['hotspot'] its own. Routes without overflow are
+    returned as they are."""
+    if st['overflow_3d'] <= 0:
+        return rt, st
+    from ..naive.hotspot import repair
+    t0 = time.time()
+    rt, hs = repair(d, rt, pos=kw.get('pos'), adjustment=kw.get('adjustment'), layers=kw.get('layers'),
+                    verbose=kw.get('verbose', False), **(hp or {}))
+    st.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
+              wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
+              seconds=st.get('seconds', 0.0) + time.time() - t0)
+    return rt, st
 
 
 def _route_pattern(d, pos=None, adjustment=None, layers=None, iterations=30, batches=8, margin=10, via=2.0, pres=0.5,
