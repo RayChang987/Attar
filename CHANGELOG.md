@@ -15,6 +15,9 @@ Changes
   generation and the integer programs in what is left), so rounds wait less on one large region. T=20 vs 1.1.4
   (time_budget 1800): edit_dist_a 540 s / overflow 66439 (640-665 s / 68024-68191), des_perf_a 182 s (229 s), fft_b
   101 s (120 s), superblue12 overflow 50605 (56910); netcard_fast overflow +1%. Default routes unchanged.
+- naive.hotspot: the candidate negotiation's Steiner steps search only to a distance limit (raised until a terminal
+  is in reach): the same trees, negotiation 1.3-2.7x faster on large regions (hotspot end to end: test4 -18%,
+  des_perf_a -15%, fft_b -31%, edit_dist_a -7%).
 
 ## 1.1.4
 
