@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.6
+
+Fixes
+- timing: pin clock latencies (`set_clock_latency` on pins; timing.json `pin_latency`, by pin index) now follow
+  netlist edits (`d.edit()`, which renumbers pins: `Edit.pin_map`), in timing.json's in-memory copy and in
+  `set_timing`'s. Before, the timer rebuilt after an edit read the old indices, so the latencies landed on other
+  pins, silently (ICCAD 2025 aes, cadc1007's changelist: TNS -11776 ps instead of -230 ps). Latencies on removed
+  pins are dropped with a warning (`d.pin_latency_dropped` counts them). Other constraints are by cell or port index
+  (not renumbered) and were not affected.
+
 ## 1.1.5
 
 Changes

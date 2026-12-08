@@ -14,6 +14,7 @@ import difflib
 import gzip
 import json
 import os
+import warnings
 
 import numpy as np
 import torch
@@ -753,6 +754,7 @@ class Design:
         """After Edit.apply: the timer follows the edit in place where it can (attar.timing.inplace; the next timing()
         re-times the edited nets' cone), else it is released as on any netlist change; a global-routing timer is
         released (route again). _timer_edit: '' when followed in place, else why not."""
+        self._remap_pin_latency(e)
         T = self._timer
         self._timer_edit = why = 'no timer'
         if T is not None:
@@ -764,6 +766,36 @@ class Design:
                 raise
             self._timer_edit = why
         self._release_timers('the netlist was edited', main=bool(why))
+
+    def _remap_pin_latency(self, e):
+        """Pin clock latencies (timing.json 'pin_latency', by pin index) follow the edit's renumbering (e.pin_map) in
+        the in-memory constraints (the files' copy and set_timing's); latencies on removed pins are dropped (warned)."""
+        pm = e.pin_map
+        if pm is None or (len(pm) == e.P0 and np.array_equal(pm, np.arange(e.P0))):
+            return
+        if self.__dict__.get('_timing_json') is None and not os.path.exists(os.path.join(self.path, 'timing.json')):
+            return
+        self._timing_info(('pin_latency', ))                  # (reads timing.json once)
+        pm = np.asarray(pm, np.int64)
+        dropped = 0
+        for src in (self._timing_json, getattr(self, '_timing_over', None) or {}):
+            pl = src.get('pin_latency')
+            if not pl:
+                continue
+            out = []
+            for x in pl:
+                p = int(x['pin'])
+                q = int(pm[p]) if 0 <= p < len(pm) else -1
+                if q < 0:
+                    dropped += 1
+                    continue
+                out.append(dict(x, pin=q))
+            src['pin_latency'] = out
+        if dropped:
+            warnings.warn('netlist edit: %d pin clock latenc%s dropped (%s pin%s removed)'
+                          % (dropped, 'y' if dropped == 1 else 'ies', 'its' if dropped == 1 else 'their',
+                             '' if dropped == 1 else 's'), stacklevel=4)
+        self.pin_latency_dropped = getattr(self, 'pin_latency_dropped', 0) + dropped
 
     def _netlist_changed(self, why):
         """The netlist or a master changed: the timer is released (its GPU memory freed before the next one is built;
