@@ -3,9 +3,10 @@
 ## Unreleased
 
 Changes
-- naive.hotspot: `work_limit=N` (off by default): deterministic repair, the same routes on any machine and under any
-  load (integer programs node-limited, no wall clock in any decision); `work_budget` bounds the rounds by re-solved
-  pieces. Opt-in reproducibility mode: lower overflow than the time-budgeted default but slower (work_limit=50:
+- naive.hotspot: `work_limit=N` (off by default): deterministic repair, the same routes on every machine of one CPU
+  architecture and under any load (integer programs node-limited, no wall clock in any decision; bit-identical on two
+  aarch64 machines, but x86 and aarch64 can give different routes of the same overflow); `work_budget` bounds the
+  rounds by re-solved pieces. Opt-in reproducibility mode: lower overflow than the time-budgeted default but slower (work_limit=50:
   des_perf_a 1.7x, matrix_mult_b 1.8x, edit_dist_a 8.6x the time of `time_budget=1800`); impractical on netcard_fast.
   With `work_limit=None` the routes are bit for bit 1.1.4's.
 - route: `global_route(hotspot=True)` (off by default) on the default pattern engine too: `attar.naive.hotspot.repair`
