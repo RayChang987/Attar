@@ -654,9 +654,10 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
     work_budget: no new round once the rounds so far re-solved that many pieces in all (deterministic; None: no
     limit); with work_limit, it takes time_budget's place.
-    region_time: None (the default; ignored with work_limit) or seconds per region in all: its negotiation stops at
-    0.4 of it, the rest goes to column generation (half of it at most) and the integer programs (at most time_limit);
-    rounds then wait less on a single large region (edit_dist_a, region_time=20: 540 s instead of 640-665 s at lower overflow).
+    region_time: seconds per region in all (20, the default; ignored with work_limit; None: no per-region budget, as
+    1.1.4): its negotiation stops at 0.4 of it, the rest goes to column generation (half of it at most) and the
+    integer programs (at most time_limit); rounds then wait less on a single large region (edit_dist_a: 540 s instead
+    of 640-665 s at lower overflow).
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
     (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
@@ -767,7 +768,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             cand_rounds=12, min_rounds=3, cg_rounds='auto', slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
             pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
             work_budget=None,
-            region_time=None, cap_nets=10000, capacity=None):
+            region_time=20.0, cap_nets=10000, capacity=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
     None)."""
     from ..route.groutes import GlobalRoutes
