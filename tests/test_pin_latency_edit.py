@@ -87,16 +87,42 @@ class PinLatencyEditTest(unittest.TestCase):
         regs = sorted(set(T.k_fr.cpu().numpy().tolist()))
         ck = T.clock_names[int(T.clk_of[regs[0]])]
         c = int(d.raw['p_cell'][regs[0]])
-        d.set_timing(pin_latency=[{'pin': p, 'clock': ck, 'value': 9.0, 'rf': [0, 1], 'mm': ['max', 'min']}
-                                  for p in regs])
-        n0 = len(regs) - int((d.raw['p_cell'][regs] == c).sum())
+        pl = [{'pin': p, 'clock': ck, 'value': 9.0, 'rf': [0, 1], 'mm': ['max', 'min']} for p in regs]
+        d.set_timing(pin_latency=pl)
+        d._timing_info(('pin_latency', ))
+        d._timing_json['pin_latency'] = [dict(x) for x in pl]       # the same latencies in both copies
+        self.assertEqual(d.pin_latency_dropped, 0)
+        gone = int((d.raw['p_cell'][regs] == c).sum())
+        n0 = len(regs) - gone
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter('always')
             with d.edit() as e:
                 e.remove_cell(c)
-        self.assertTrue(any('pin clock latenc' in str(x.message) for x in w))
+        msg = [str(x.message) for x in w if 'pin clock latenc' in str(x.message)]
+        self.assertEqual(len(msg), 1)
+        self.assertIn('%d pin clock latenc' % gone, msg[0])
         self.assertEqual(len(d.timing_settings()['pin_latency']), n0)
-        self.assertGreaterEqual(d.pin_latency_dropped, 1)
+        self.assertEqual(d.pin_latency_dropped, gone)                    # counted once over the two copies
+
+    def test_dropped_warning_as_error(self):
+        """Under warnings-as-errors the warning escapes d.edit() only after the timer is released."""
+        from common import SMALL, need
+        d = need(SMALL)
+        T = d.timing().timer
+        regs = sorted(set(T.k_fr.cpu().numpy().tolist()))
+        ck = T.clock_names[int(T.clk_of[regs[0]])]
+        d.set_timing(pin_latency=[{'pin': p, 'clock': ck, 'value': 9.0, 'rf': [0, 1], 'mm': ['max', 'min']}
+                                  for p in regs])
+        d.timing()
+        c = int(d.raw['p_cell'][regs[0]])
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            with self.assertRaises(UserWarning):
+                with d.edit() as e:
+                    e.remove_cell(c)
+        s1 = d.timing().setup.cpu().numpy().copy()                     # the timer d keeps after the edit
+        d._netlist_changed('test')
+        np.testing.assert_allclose(s1, d.timing().setup.cpu().numpy(), atol=1e-3)     # = one built afresh
 
     def test_iccad2025_aes(self):
         """ICCAD 2025 aes (18 latencies in its SDC): 5 buffers on the clock net, each in front of latency pins."""
