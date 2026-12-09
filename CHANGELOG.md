@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 **Upgrading.** An IR whose first Liberty file is not in fF and kohm (SKY130: `capacitive_load_unit (1, pf)`) and
 that was given an RC script needs `attar.timing.attach` run again: the wire RC stored before is in the Liberty's
@@ -12,6 +12,49 @@ Changes
   SKY130 the wire capacitance used to be 1000x too small while the summary still said `exact`: on 6 ORFS sky130hd
   designs WNS errors of 8.5-100% against OpenROAD's placement timing are now 0.00-0.29% (endpoint MAE 0.2-1.5 ns to
   under 3 ps). Contributed by SheridanM551 (#1).
+- cugr, a new global routing engine in `attar.naive` (`attar.naive.global_route`; `d.global_route(engine='cugr')`):
+  a CUGR / CUGR 2.0-style 3D global router on the evaluation router's grid, capacities, pins and trees, with much
+  lower overflow and fewer vias. A batched layer DP over L / Z candidate paths of each tree (all nets of a batch at
+  once, level by level), negotiated rip-up and reroute, and a maze stage (new trees) for what remains; it returns the
+  state of the lowest overflow seen. `d.global_route()` remains the OpenROAD-aligned evaluation router
+  (`engine='pattern'`, the default), its routes unchanged, bit for bit; `stats['engine']` names the one that ran. On
+  a GPU the DP, costs, commits and maze run as Triton kernels; without Triton, and on the CPU, the same algorithm runs
+  in torch (the maze in CPU processes). No incremental mode (`previous=` stays the evaluation router's). On 177 zoo
+  designs against the evaluation router: overflow 0 on 156 (it: 12), total 3D overflow 6.82M against 9.63M, 7.9%
+  fewer vias, wirelength +0.15% (geomean; ISPD 2015 +3.8%, the maze detours), about the same time (0.98x geomean;
+  ISPD 2015 4.6x, where the maze runs) and 1.36x peak GPU memory (docs/validation/global_routing.md). On the 14 ORFS
+  placements no overflow (the evaluation router: up to 378), vias within -2.2 / +2.2% of OpenROAD's, wirelength
+  within -1.4 / +0.3%. It is not timing-driven: WNS is better on 85, the same on 18 and worse on 31 of 134 timed
+  designs; on asap7 jpeg_x20 -13.1 ns against -5.9 ns (its 20-way `ena` input net runs on the low layers: 9.0 ns of
+  wire delay against 2.8 ns), on ICCAD 2025 ariane -44 ps against -28 ps (a timing-driven cugr, `timing=True`, is
+  planned for 1.2).
+  Its maze stage runs up to 16 rounds of 64 hashed batches while they lower the overflow: it stops after 4 without a new
+  lowest (`maze_stall`), 3 that never went below the overflow before them (`maze_patience`), or once a round brings no
+  new lowest and the time since the last lowest exceeds `maze_slack` (2) x the time up to it: each round widens the
+  window 4x, so on designs the maze cannot repair the rounds grew to hours (ICCAD 2015 superblue18: over 2.5 h -> 962 s,
+  overflow 1.29M against the evaluation router's 1.71M; Attar's netcard_fast placement 1,722 -> 945 s, same routes).
+  `maze_time=` caps the maze stage's seconds (default: no cap).
+- `attar.rules.routing.capacity` (the capacities of both): below 4M standard-cell shapes (`GPU_SHAPES`) on the CPU
+  as before (a second or two, no GPU memory: `d.global_route()`'s peak GPU memory is 1.0.13's); above, on a CUDA
+  design, on the GPU in batches of 1M shapes (`GPU_CHUNK`; each rectangle keeps its place in the order, each edge's
+  blocked intervals are merged whole), a macro's OBS shapes as arrays: the same capacities, bit for bit. ISPD 2019
+  test6-10 (12-61M shapes) on a GB10: 12-36 s -> 3.5-6.4 s at 1.2-1.5 GB (all at once would take 6-15 GB; test10
+  overflowed a 12 GB GPU). `capacity(chunk=)`: 0 numpy, -1 all at once, n batches of n shapes. Standard-cell
+  pins from the IR's shapes are placed on the GPU from 1M pins, also bit for bit (test10 1.8 -> 1.0 s).
+- cugr on older Triton (review of #4, on an RTX 3080 Ti with torch 2.4.1 / Triton 3.0.0): the GPU maze's kernels use
+  blocks of at least 32 (a warp): with 16-wide blocks on Triton 3.0 the trace-back's threads disagreed and a launch
+  never returned. Same routes on newer Triton; below Triton 3.0 cugr takes its torch / CPU paths. The maze's host
+  sweep loop is capped (an error, not a hang); the Triton DP's candidate index is 32-bit (`zk` >= 127 wrapped in 8
+  bits); `_trees` with no net spanning two gcells no longer raises; `rrr_batching` other than `'hash'` / `'boxes'`
+  raises; `maze_time` is also checked between the maze's negotiation rounds; `stats['restores']` counts returns to
+  the lowest-overflow state. Tests: a congested gcd (rip-up, Z candidates, maze, restore) for the Triton-vs-torch
+  DP, determinism, CPU and both mazes.
+- Large GPU-to-host copies in timer setup, global routing (both engines) and the PDN pin-access repair after
+  legalization go through `attar._d2h.numpy`, which touches the host pages before the copy. On a GB10 (unified memory) a
+  copy into never-touched pageable memory runs at about 100 MB/s: on superblue7 the first `d.timing()` spent 2-2.4 s and
+  `d.global_route()` 3.4-3.7 s in such copies, now 0.05 s each (the first timing on large designs about 16% faster: 14.5
+  s -> 12.2 s; routing 66 s -> 64 s); cugr's copies (ISPD 2019 test10: 4 s for 450 MB) too. Results are bit for bit the
+  same.
 - The Liberty reader returns `res_unit_kohm` (`pulling_resistance_unit`; 1 when absent), and library units carry
   `res_kohm`; RC script resistances are scaled by it.
 
