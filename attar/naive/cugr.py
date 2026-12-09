@@ -695,10 +695,11 @@ def _maze_trees(G, T, nets, margin, via_cost, L, max_pins=256, max_states=1 << 2
 def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose=True, batches=256, iterations=30,
                  rrr_batches=32, margin=10, zk=21, wl=1.0, via_cost=1.5, short_cost=5.0, slope=1.0, via_area=0.1,
                  hist=0.3, pres=1.0, pres_grow=1.15, pres_max=1000.0, maze_rounds=16, maze_iterations=10,
-                 maze_margin=10, maze_grow=4, maze_margin_max=160, maze_states=1 << 23, maze_workers=16, maze_batches=64,
+                 maze_margin=10, maze_grow=4, maze_states=1 << 23, maze_workers=16, maze_batches=64,
                  stall=5,
                  maze_from_best=True, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, first_zk=0,
-                 alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None):
+                 alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None,
+                 maze_margin_max=160):
     """Route every net of d at pos (default: its placement) as CUGR (see the module docstring). Returns
     (GlobalRoutes, stats); stats as attar.route.router's, where overflow_initial is the 3D overflow after the first
     pattern pass, overflow_2d / overflow_3d the final ones (2D: per direction, layers summed), iterations the

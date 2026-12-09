@@ -114,12 +114,7 @@ overflow: it stops after 4 rounds without a new lowest (`maze_stall`), after 3 t
 before the maze (`maze_patience`), or once a round brings no new lowest and the time since the last lowest exceeds
 `maze_slack` (2) x the time from the start up to it; `maze_time=` caps the maze in seconds (default: no cap). Each
 round widens the maze window 4x (`maze_grow`), so on designs the maze cannot repair a round costs 4x the last; the
-slack rule stops those. Since 1.1.2 the window's margin stops growing at 160 gcells (`maze_margin_max`; None: no
-cap): the slack rule is checked only between rounds, and on NS3K bp_quad (1.4M nets, ~200k still over an
-overflowing edge) a single round of 640-gcell windows took hours. On the zoo (172 designs, seed 0) 168 route bit for
-bit as before; ISPD 2015 mgc_fft_a (overflow 176 -> 177), mgc_fft_b (3,897 -> 3,888), mgc_matrix_mult_a (1,537 ->
-1,550) and mgc_superblue16_a (2,109 -> 1,987; 804 s -> 179 s) change; ns3k_pl_u60 bp_quad now finishes (overflow
-467,691) where it did not in 6 hours. On 76 zoo designs (ORFS, ISPD 2015 / 2018 / 2019 / 2024, ICCAD 2025, jpeg_x20) the routes
+slack rule stops those. On 76 zoo designs (ORFS, ISPD 2015 / 2018 / 2019 / 2024, ICCAD 2025, jpeg_x20) the routes
 are bit for bit those without it, three ISPD 2015 superblue placements aside (their cached placement loses the
 cell orientations, so they differ with or without the rule). cugr times, before and after the slack rule (GB10):
 
@@ -135,6 +130,12 @@ cell orientations, so they differ with or without the rule). cugr times, before 
 | ICCAD 2015 superblue18 (pattern: 1.71M) | 1,289,144 | over 2.5 h | 962 s |
 | NS3K bp_quad, Attar placement at 70% utilization (pattern: 1.86M) | 1,391,672 | over 1 h | 518 s |
 | ICCAD 2025 netcard_fast, Attar placement | 285,543 | 1,722 s | 945 s |
+
+Since 1.1.2 the window's margin stops growing at 160 gcells (`maze_margin_max`; None: no cap): the slack rule is
+checked only between rounds, and on NS3K bp_quad (1.4M nets, ~200k still over an overflowing edge) a single round of
+640-gcell windows took hours. On the zoo (172 designs, seed 0) 168 route bit for bit as before; ISPD 2015 mgc_fft_a
+(overflow 176 -> 177), mgc_fft_b (3,897 -> 3,888), mgc_matrix_mult_a (1,537 -> 1,550) and mgc_superblue16_a (2,109 ->
+1,987; 804 s -> 179 s) change; ns3k_pl_u60 bp_quad now finishes (overflow 467,691) where it did not in 6 hours.
 
 On Attar's own placements of the congested ICCAD 2025 designs, over hashing seeds (`seed` 0-2): mempool_tile_wrap
 877-1321 (pattern) -> 0 / 4 / 3 (50-55 s), NV_NVDLA_partition_c 4040 -> 53 / 8 / 78 (370-396 s), netcard_fast
