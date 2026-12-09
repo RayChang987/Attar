@@ -550,6 +550,11 @@ def global_route(d, *args, engine=None, timing=False, **kw):
     and engine='pattern' with it is an error): plain cugr, static timing on its routes, then cugr again with each wire
     and via of the critical nets also costing its change of their sinks' weighted Elmore delay (needs the design's
     timing; tdgr.route's arguments, and cugr's, by keyword). stats['engine'] names the one that ran."""
+    if isinstance(timing, (bool, int, np.bool_, np.integer)):     # (timing=1, np.True_: as True; 0: as False)
+        timing = bool(timing)
+    elif timing is not None and not isinstance(timing, dict):
+        raise TypeError('global_route: timing is True / False or the cugr engine\'s timing= dict, not %r'
+                        % type(timing).__name__)
     if timing is True:
         if engine not in (None, 'cugr'):
             raise ValueError("global_route(timing=True) routes with the cugr engine, not engine=%r" % (engine,))
@@ -557,7 +562,14 @@ def global_route(d, *args, engine=None, timing=False, **kw):
             raise ValueError("global_route(timing=True) does not route incrementally: previous= is for "
                              "engine='pattern'")
         from ..naive.tdgr import route as tdgr_route
-        kw.update(zip(('pos', 'adjustment', 'layers', 'device', 'verbose'), args))
+        names = ('pos', 'adjustment', 'layers', 'device', 'verbose')
+        if len(args) > len(names):
+            raise TypeError('global_route(timing=True) takes at most %d positional arguments after d (%s), not %d'
+                            % (len(names), ', '.join(names), len(args)))
+        for k, v in zip(names, args):
+            if k in kw:
+                raise TypeError('global_route() got multiple values for argument %r' % k)
+            kw[k] = v
         return tdgr_route(d, **kw)
     if timing not in (False, None):     # the cugr engine's own timing= dict (attar.naive.tdgr.timing_inputs)
         if engine != 'cugr':

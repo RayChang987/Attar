@@ -22,8 +22,17 @@ Changes
     as resistive as its top one: +12%, WNS x0.16-0.19; the others +0.5%), wirelength +0.4%, overflow never above
     cugr's;
   - designs without per-layer RC (ICCAD 2015 superblue: `set_wire_rc` only): the routed parasitics have no wire RC,
-    as in OpenROAD, so `timing=True` is plain cugr there (at via cost 2.5, or at cugr's own where the gate picks
-    it).
+    as in OpenROAD, so wires carry no timing cost; nets made critical by cell delay are still ripped up and routed
+    again (their picked trees, via terms where cut resistances are given), so routes can differ from plain cugr at
+    via cost 2.5.
+
+  Review fixes (#5): the design's timing is checked before the plain run (`MissingFacts` at once, no plain routes
+  returned in its place); `timing=` takes 1 / `np.True_` as True and other non-dict values raise `TypeError`, as do
+  more than five positional arguments, a positional argument also given by keyword, and `timing=` / `warm=` /
+  `keep_state=` passed through to `tdgr.route` (it sets them); the Triton DP's `lam` terms are float64 (they were
+  float32 scalars; the same routes on the designs checked); no `IndexError` in the maze stage when no node of the
+  earlier trees carries a weight. A WNS between about -0.7 ps and 0 counts as met (1 ps normaliser: no pin reaches
+  `warm_w`), documented.
 
 ## 1.1.0
 

@@ -137,8 +137,16 @@ def route(d, pos=None, verbose=False, lam=10.0, k=10.0, b=0.5, tns=0.5, decay=0.
     Returns (routes, stats): cugr's stats, plus stats['timing_guard'] (the retries' overflow and which was returned)
     when the guard acted, stats['timing_congested'] (the plain run's overflow share) and stats['timing_gate'] (both
     plain runs' overflow and which was returned) when the gate fired;
-    stats['timing_critical_nets'] 0 when no net had a sink of weight warm_w (the plain run returned)."""
+    stats['timing_critical_nets'] 0 when no net had a sink of weight warm_w (the plain run returned). Small
+    violations count as met: the weights' normaliser is at least 1 ps, so with WNS between about -0.7 ps and 0 every
+    pin weighs below 0.5 (warm_w) and the plain run is returned although setup is violated.
+    Needs the design's timing (d.require('sta'), checked before any routing); timing / warm / keep_state are set
+    here, not arguments."""
     from .cugr import global_route as cugr
+    own = sorted(set(kw) & {'timing', 'warm', 'keep_state'})
+    if own:                             # (tdgr sets these for its runs itself)
+        raise TypeError('tdgr.route sets %s itself: not an argument of global_route(timing=True)' % ', '.join(own))
+    d.require('sta')                    # (before the plain run: no timing, no plain routes in its place)
     kw0, kw = kw, dict(kw, via_cost=via_cost)
     rp, sp = cugr(d, pos=pos, verbose=False, keep_state=True, **kw)
     state = sp.pop('state')

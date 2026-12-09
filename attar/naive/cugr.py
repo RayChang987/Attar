@@ -1110,10 +1110,13 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                     T[k] = np.concatenate([T[k], new[k]])
                 if tg is not None:          # the new nodes' sink weights by (net, gcell), then the sensitivities
                     kk = (new['net'] * ny + new['y']) * nx + new['x']
-                    j = np.searchsorted(tg['keys'], kk).clip(max=len(tg['keys']) - 1)
-                    hit = tg['keys'][j] == kk
-                    tn_ = {'parent': np.where(new['parent'] >= 0, new['parent'] - n0, -1), 'depth': new['depth'], 'net': new['net'], 'x': new['x'],
-                           'y': new['y'], 'tw': np.where(hit, tg['kw'][j], 0.0), 'tc': np.where(hit, tg['kc'][j], 0.0)}
+                    nk = len(tg['keys'])        # (none: no sink of a weight on a node of the earlier trees)
+                    j = np.searchsorted(tg['keys'], kk).clip(max=max(nk - 1, 0))
+                    hit = tg['keys'][j] == kk if nk else np.zeros(len(kk), bool)
+                    kw_, kc_ = (tg['kw'][j], tg['kc'][j]) if nk else (np.zeros(len(kk)), np.zeros(len(kk)))
+                    tn_ = {'parent': np.where(new['parent'] >= 0, new['parent'] - n0, -1), 'depth': new['depth'],
+                           'net': new['net'], 'x': new['x'], 'y': new['y'], 'tw': np.where(hit, kw_, 0.0),
+                           'tc': np.where(hit, kc_, 0.0)}
                     _tsens(tn_, tg)                 # (the new trees are whole nets: their sensitivities alone)
                     for k in ('tw', 'tc', 'aR', 'aC', 'aV'):
                         T[k] = np.concatenate([T[k], tn_[k]])

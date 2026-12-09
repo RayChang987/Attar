@@ -160,9 +160,13 @@ also routes at its own via cost (1.5) and the plain run of the lower overflow is
 `engine='cugr'`'s; its WNS can differ from cugr's when the 2.5 run wins); `guard`: the timed run's overflow is kept
 at most the plain run's; `max_rip`: at most that share of the nets ripped up (fewer vias where many nets are
 critical, e.g. 0.25). stats add `timing_guard`, `timing_congested`, `timing_gate` and `timing_critical_nets` when
-those acted. Needs the design's timing (Liberty, SDC, RC). Designs without per-layer RC (e.g. ICCAD 2015 superblue):
-routed parasitics have no wire RC, as in OpenROAD, so `timing=True` is plain cugr there (at `via_cost=2.5`, or at
-cugr's own where the gate picks it).
+those acted. Needs the design's timing (Liberty, SDC, RC): checked before any routing (`MissingFacts`). Designs
+without per-layer RC (e.g. ICCAD 2015 superblue): routed parasitics have no wire RC, as in OpenROAD, so wires carry
+no timing cost there; nets made critical by cell delay are still ripped up and routed again from the plain run's
+state, with their alpha-picked trees and the via terms where the design gives cut resistances, so the routes can
+differ from plain cugr at `via_cost=2.5` (the overflow guard holds as everywhere). A WNS between about -0.7 ps and 0
+counts as met (the weights' normaliser is at least 1 ps: no pin reaches `warm_w=0.5`): the plain run is returned,
+`stats['timing_critical_nets'] = 0`.
 
 Each engine checks its facts first and writes its answer back into the design (`global_route`: returns its routes).
 
