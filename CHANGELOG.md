@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.1.1
+
+Changes
+- `d.global_route(timing=True)`: timing-driven global routing on the cugr engine (`attar.naive.tdgr`). It implies
+  `engine='cugr'`, and `engine='pattern'` with it is an error; the default (the evaluation router) is unchanged. Plain
+  cugr routes first, keeping its state (cugr's new `keep_state=` / `warm=`), and its routes are timed. Each sink pin
+  gets a criticality weight from that setup slack. cugr then routes again from that state: only the critical nets are
+  ripped up, and each of their wires and vias also costs its first-order change of the sinks' weighted Elmore delay
+  (cugr's new `timing=` term: per-layer r and c, via resistance, the driver's Liberty resistance; in the torch DP and
+  the Triton kernels). Each critical net's tree is the one of the lowest weighted Elmore delay plus length among
+  Prim-Dijkstra trees of several alphas and one with a per-sink alpha by criticality
+  (`steiner_big.pd_edges(palpha=)`). Vias cost 2.5 instead of cugr's 1.5 in both runs. A guard keeps the overflow at
+  most the plain run's; where the plain run's overflow is above 1e-4 of its vias, a gate returns the plain run of the
+  lower overflow at via cost 2.5 or at cugr's 1.5 (so never above `engine='cugr'`'s), and a design with no critical
+  net gets the plain run. `max_rip=` caps the share of nets ripped up (fewer vias where many nets are critical; off by
+  default). Geomean against cugr:
+  - 30 ORFS / ICCAD 2025 designs over three seeds: WNS x0.65-0.66, TNS x0.61, vias +0.5%, wirelength +0.5%,
+    overflow 0, 2.3x cugr's time on the GPU (asap7 riscv32i closes timing: -10.1 ps to 0);
+  - the zoo's 127 timed designs below 1M cells: WNS x0.25, TNS x0.23, vias +8.7% (NS3K, whose lower layers are 37x
+    as resistive as its top one: +12%, WNS x0.16-0.19; the others +0.5%), wirelength +0.4%, overflow never above
+    cugr's;
+  - designs without per-layer RC (ICCAD 2015 superblue: `set_wire_rc` only): the routed parasitics have no wire RC,
+    as in OpenROAD, so wires carry no timing cost; nets made critical by cell delay are still ripped up and routed
+    again (their picked trees, via terms where cut resistances are given), so routes can differ from plain cugr at
+    via cost 2.5.
+
+  Review fixes (#5): the design's timing is checked before the plain run (`MissingFacts` at once, no plain routes
+  returned in its place); `timing=` takes 1 / `np.True_` as True and other non-dict values raise `TypeError`, as do
+  more than five positional arguments, a positional argument also given by keyword, and `timing=` / `warm=` /
+  `keep_state=` passed through to `tdgr.route` (it sets them); the Triton DP's `lam` terms are float64 (they were
+  float32 scalars; the same routes on the designs checked); no `IndexError` in the maze stage when no node of the
+  earlier trees carries a weight. A WNS between about -0.7 ps and 0 counts as met (1 ps normaliser: no pin reaches
+  `warm_w`), documented.
+
 ## 1.1.0
 
 **Upgrading.** An IR whose first Liberty file is not in fF and kohm (SKY130: `capacitive_load_unit (1, pf)`) and

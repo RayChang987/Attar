@@ -50,8 +50,8 @@ def _leg(PH, PV, okh, okv, hz, line, a, b, nx, ny, lv, L: tl.constexpr, DT: tl.c
 
 
 @triton.jit(do_not_specialize=['s', 'nx', 'ny'])
-def _dp_node(s, VC, X, Y, FL, FH, CPTR, CIDX, COST, SLO, SHI, RM, nx, ny, L: tl.constexpr, LP: tl.constexpr,
-             DT: tl.constexpr):
+def _dp_node(s, VC, X, Y, FL, FH, CPTR, CIDX, COST, SLO, SHI, RM, nx, ny, AV, VRP, LAM, L: tl.constexpr,
+             LP: tl.constexpr, DT: tl.constexpr, TIM: tl.constexpr):
     """Node DP: tot[lo, hi] = vias lo..hi + the children's range minima (spans cover the pins' layers); per layer l
     the lowest span through l (COST, SLO, SHI)."""
     i = s + tl.program_id(0)
@@ -69,6 +69,9 @@ def _dp_node(s, VC, X, Y, FL, FH, CPTR, CIDX, COST, SLO, SHI, RM, nx, ny, L: tl.
         cc = tl.load(CIDX + c)
         S += tl.load(RM + cc * L * L + lo * L + hi, mask=lm2, other=0.0)
     vn = tl.load(VC + y * nx + x + ar * ny * nx, mask=ar < L, other=0.0).to(DT)
+    if TIM:     # timing: the via stacks' resistance, weighted by the node's downstream load (cugr._Batch.run)
+        vrp = tl.load(VRP + ar, mask=ar < L, other=0.0)
+        vn = vn + (tl.load(LAM + 1) * tl.load(AV + i) * vrp).to(DT)
     vlo = vn[:, None]
     vhi = vn[None, :]
     fl = tl.load(FL + i)
@@ -84,9 +87,9 @@ def _dp_node(s, VC, X, Y, FL, FH, CPTR, CIDX, COST, SLO, SHI, RM, nx, ny, L: tl.
 
 
 @triton.jit(do_not_specialize=['s', 'nx', 'ny', 'margin'])
-def _dp_edge(s, PH, PV, VC, okh, okv, X, Y, PAR, COST, A1, A2, PM, PK, nx, ny, margin, L: tl.constexpr,
-             LP: tl.constexpr, ZK: tl.constexpr, ZD: tl.constexpr, DT: tl.constexpr, KB: tl.constexpr,
-             NB: tl.constexpr):
+def _dp_edge(s, PH, PV, VC, okh, okv, X, Y, PAR, COST, A1, A2, PM, PK, nx, ny, margin, AR, AC, RL, CL, VRP, LAM,
+             L: tl.constexpr, LP: tl.constexpr, ZK: tl.constexpr, ZD: tl.constexpr, DT: tl.constexpr,
+             KB: tl.constexpr, NB: tl.constexpr, TIM: tl.constexpr):
     """Edge DP of the candidates blk * KB.. of the node's edge to its parent: per candidate its legs and bends with
     the node's COST at the far end; per parent-side layer the block's lowest (PM, PK: the first lowest k)."""
     i = s + tl.program_id(0)
@@ -117,6 +120,19 @@ def _dp_edge(s, PH, PV, VC, okh, okv, X, Y, PAR, COST, A1, A2, PM, PK, nx, ny, m
         lm_ = (lr < L) & km[:, None]
         v1 = tl.load(b1 + lr * ny * nx, mask=lm_, other=0.0).to(DT)
         v2 = tl.load(b2 + lr * ny * nx, mask=lm_, other=0.0).to(DT)
+        if TIM:     # timing: per leg its length x lam um (aR r_l + aC c_l); the bends' vias x lam aR
+            lmv = ar < L
+            ari = tl.load(AR + i)
+            lamu = tl.load(LAM)                 # (lam x um, lam: float64, as the torch DP's)
+            lam = tl.load(LAM + 1)
+            wl_l = (lamu * (ari * tl.load(RL + ar, mask=lmv, other=0.0)
+                            + tl.load(AC + i) * tl.load(CL + ar, mask=lmv, other=0.0))).to(DT)[None, :]
+            vb = (lam * ari * tl.load(VRP + ar, mask=lmv, other=0.0)).to(DT)[None, :]
+            W1 += tl.abs(mid2 - tl.where(t0, px, py)).to(DT) * wl_l
+            W2 += tl.abs(tl.where(t0, y, x) - tl.where(t0, py, px)).to(DT) * wl_l
+            W3 += tl.abs(tl.where(t0, x, y) - mid2).to(DT) * wl_l
+            v1 += vb
+            v2 += vb
         C3 = tl.where(lr < L, W3 + costv[None, :], INF)
         B2, g2 = tl.min(tl.abs(v2[:, None, :] - v2[:, :, None]) + C3[:, None, :], 2, return_indices=True,
                         return_indices_tie_break_left=True)
@@ -209,11 +225,21 @@ def run(B, margin, zk, fp32=True):
     DT = tl.float32 if fp32 else tl.float64
     PM = torch.empty((n, NB, LP), dtype=dt, device=dev)
     PK = torch.empty((n, NB, LP), dtype=torch.int32, device=dev)
+    tim = getattr(B, 'tim', None)
+    if tim is not None:     # (aR, aC, aV per node; r, c, via-resistance prefix per layer; lam x um, lam)
+        f = lambda v: v.to(torch.float64).contiguous()  # noqa: E731
+        AR_, AC_, AV_, RL_, CL_, VRP_ = (f(t) for t in tim[:6])
+        LAM = torch.tensor([float(tim[6]), float(tim[7])], dtype=torch.float64, device=dev)   # (a float argument
+    else:                                                                                   # would be float32)
+        AR_ = AC_ = AV_ = RL_ = CL_ = VRP_ = torch.zeros(1, dtype=torch.float64, device=dev)
+        LAM = torch.zeros(2, dtype=torch.float64, device=dev)
+    TIM = tim is not None
     for _, s, e in reversed(B.levels):
-        _dp_node[(e - s,)](s, VC, B.x, B.y, B.fl, B.fh, B.cptr, B.cidx, cost, slo, shi, RM, nx, ny, L=L, LP=LP, DT=DT,
-                           num_warps=1)
-        _dp_edge[(e - s, NB)](s, PH, PV, VC, okh, okv, B.x, B.y, B.parent, cost, A1, A2, PM, PK, nx, ny, margin, L=L,
-                              LP=LP, ZK=zk, ZD=max(zk, 1), DT=DT, KB=KB, NB=NB, num_warps=4 if zk else 2)
+        _dp_node[(e - s,)](s, VC, B.x, B.y, B.fl, B.fh, B.cptr, B.cidx, cost, slo, shi, RM, nx, ny, AV_, VRP_, LAM,
+                           L=L, LP=LP, DT=DT, TIM=TIM, num_warps=1)
+        _dp_edge[(e - s, NB)](s, PH, PV, VC, okh, okv, B.x, B.y, B.parent, cost, A1, A2, PM, PK, nx, ny, margin, AR_,
+                              AC_, RL_, CL_, VRP_, LAM, L=L, LP=LP, ZK=zk, ZD=max(zk, 1), DT=DT, KB=KB, NB=NB,
+                              TIM=TIM, num_warps=4 if zk else 2)
         _dp_reduce[(e - s,)](s, B.parent, PM, PK, RM, RMA, BK, L=L, LP=LP, NB=NB,
                              NBP=max(2, triton.next_power_of_2(NB)), DT=DT, num_warps=1)
     lay = torch.zeros(n, dtype=torch.long, device=dev)
