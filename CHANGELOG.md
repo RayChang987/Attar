@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.5
 
 Changes
 - naive.hotspot: `work_limit=N` (off by default): deterministic repair, the same routes on every machine of one CPU
