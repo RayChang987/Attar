@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.2
+
+Changes
+- cugr (`engine='cugr'`, and `timing=True`, which routes with it): the maze window's margin, 10 x 4^round gcells,
+  now stops growing at 160 (`maze_margin_max=160`; None: no cap, as before). On the most congested designs a
+  round of 640-gcell windows took hours (NS3K pl_u60 bp_quad did not finish in 6 hours; the stop rules are
+  checked only between rounds); it now finishes in about an hour with overflow 467,691. The cap is deterministic.
+  Over the zoo (172 designs, seed 0) 168 route bit for bit as in 1.1.1; ISPD 2015 mgc_fft_a (overflow 176 -> 177),
+  mgc_fft_b (3,897 -> 3,888), mgc_matrix_mult_a (1,537 -> 1,550) and mgc_superblue16_a (2,109 -> 1,987, 4.5x
+  faster) change.
+
 ## 1.1.1
 
 Changes
