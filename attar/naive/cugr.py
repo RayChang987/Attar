@@ -54,9 +54,10 @@ from ..route.router import GRT_ALPHA, _hash, _net_branches, _routes_from_3d, _se
 
 INF = float('inf')
 try:                                                 # without Triton, on a GPU too: the torch / CPU paths
-    import triton  # noqa: F401
-    _HAS_TRITON = True
-except ImportError:
+    import triton
+    # (its kernels checked on Triton 3.0.0 and 3.6.0; an older Triton: the torch / CPU paths too)
+    _HAS_TRITON = tuple(int(v) for v in triton.__version__.split('.')[:2]) >= (3, 0)
+except (ImportError, ValueError):
     _HAS_TRITON = False
 # on a GPU (module switches, for A/B runs): _TRITON_DP False: the CPU path's torch DP, costs and commits; _DP_FP32: the
 # Triton DP's sums in single precision (~7% faster but worse on congested designs: des_perf_a overflow +8%);
@@ -102,7 +103,8 @@ class _Grid3D:
         con_v = sh * torch.where(self.cv < 1, one, torch.sigmoid(-self.slope * (self.cv - self.dv)))
         con_h = con_h * self.okh[:, None, None]; con_v = con_v * self.okv[:, None, None]
         log_h, log_v = con_h, con_v                     # (the vias' term: without the negotiation's, below)
-        # negotiation: pres x the overflow one more wire would make (0 in the first pass)
+        # negotiation: pres x the overflow one more wire would make (global_route sets pres before the first pass,
+        # so it counts there too; 0 only for a _Grid3D used on its own)
         if self.pres:
             con_h = con_h + self.pres * (self.dh + 1 - self.ch).clamp(min=0) * self.okh[:, None, None]
             con_v = con_v + self.pres * (self.dv + 1 - self.cv).clamp(min=0) * self.okv[:, None, None]
@@ -666,6 +668,8 @@ def _maze_trees(G, T, nets, margin, via_cost, L, max_pins=256, max_states=1 << 2
         jobs.append((int(n), T['x'][pins], T['y'][pins], T['fl'][pins], T['fh'][pins], margin, via_cost, L,
                      max_states))
     if workers > 1 and len(jobs) > 1:
+        # (a fresh fork per maze batch: the workers read _MAZE, set just above, through the fork; they stay in numpy /
+        # scipy, so forking a process with CUDA initialised is safe; a pool kept across batches would see stale costs)
         import multiprocessing as mp
         with mp.get_context('fork').Pool(min(workers, len(jobs))) as pool:
             res = pool.map(_maze_one, jobs, chunksize=max(1, len(jobs) // (8 * workers)))
@@ -699,7 +703,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     pattern pass, overflow_2d / overflow_3d the final ones (2D: per direction, layers summed), iterations the
     negotiation rounds, la_rounds 0, seconds_2d the first pass, seconds_layers negotiation and maze; plus nets_ripped
     (per round), nets_mazed and maze_seconds per maze round, maze_best (the lowest overflow so far: before the maze
-    rounds, then after each), tree_nodes.
+    rounds, then after each), tree_nodes, restores (returns to the lowest-overflow state); seconds_capacity: the
+    capacities and the pins (one step, _setup), seconds_tree: the trees.
     batches: the first pass's net batches (by half perimeter; each sees the demand of the earlier ones); first_zk: Z
     middles per type in the first pass (0: L-shapes only, as CUGR); iterations / rrr_batches: negotiation rounds at
     most and hashed batches per round; margin / zk: the rip-up candidates' detour (gcells beyond the edge's box) and
@@ -707,7 +712,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     the history added per round on an overflowing edge; maze_rounds / maze_iterations / maze_margin / maze_grow /
     maze_states: maze rounds (each followed by maze_iterations negotiation rounds) while overflow remains, the maze
     window's margin in the first round, x maze_grow per round (nets blocked by a wide obstacle find their way around
-    it), and its (gcell, direction) states at most; maze_workers: processes for the maze (the same trees);
+    it), and its (gcell, direction) states at most; maze_workers: processes for the CPU maze (the same trees; not used
+    on a GPU, where the Triton maze routes a batch's nets at once);
     maze_batches: hashed batches per maze round, each routed against the ones before it; stall: a negotiation stops
     after that many rounds without a new lowest overflow; maze_from_best: a maze round after one that left more
     overflow than the lowest seen starts from the state of the lowest (the result is that state in any case);
@@ -717,14 +723,16 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     more maze rounds once the rounds since the last new lowest overflow took more than maze_slack x the time up to
     it (from the start of global_route; 0: off: on very congested designs the maze cannot repair, superblue18, each
     round costs more than all of the rest, as its window grows); maze_time: seconds the maze stage may take at most,
-    checked between its batches (None: no limit; the result is the lowest overflow seen in any case). Cost
+    checked between its batches and its negotiation rounds, so a batch or round
+    under way finishes (not a hard cap; None: no limit; the result is the lowest overflow seen in any case). Cost
     model, in gcells of wire: wl per gcell, via_cost per via, short_cost (one, or per layer; None: CUGR 2.0's 500 x
     layer pitch / M2 pitch) and slope of the logistic congestion term, via_area. The defaults (via 1.5, short 5, not
     CUGR 2.0's contest-tuned 8 pitches and 500) were tuned on ORFS designs for overflow, then vias, then wirelength.
     rrr_batching: 'hash' (each round the nets in rrr_batches hashed batches) or 'boxes' (the round's overflowing nets
     in conflict-free batches as InstantGR: largest first, each into the first batch with no overlapping net box).
     seed: the hashed batches' seed (0: as always; others, for a spread of results on congested designs, where tiny
-    differences grow). chunk: elements per DP chunk (memory). alpha: the trees' Prim-Dijkstra alpha (None: grt's,
+    differences grow). chunk: elements per DP chunk (memory; the torch DP only; the Triton
+    DP, used on a GPU, takes a batch whole). alpha: the trees' Prim-Dijkstra alpha (None: grt's,
     0.3; 0.1 on the ORFS designs: wirelength -0.5 to -0.9%, WNS up to 2 ps worse).
     timing: timing-driven costs (attar.naive.tdgr builds this from a timing result): a dict with w (P,) per sink pin
     its criticality weight, cap (P,) its capacitance (fF), rdrv (E,) per net its driver's resistance (kohm), r, c (L,)
@@ -737,6 +745,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     state of an earlier run on the same design and parameters: start from it, rip up only the nets with timing
     weights (their trees built anew, as without warm) and route them first, then negotiate and maze as usual (the
     other nets keep their routes unless they overflow). Needs timing."""
+    if rrr_batching not in ('hash', 'boxes'):
+        raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
     t0 = time.time()
     dev = torch.device(device) if device is not None else d.device
     if warm is not None and warm.get('setup') is not None:     # (the same design and placement: its inputs)
@@ -924,7 +934,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             occ[b, y0_:y1_ + 1, x0_:x1_ + 1] = True
             out[bn[i]] = b
         return out
-    log = {'it': 0, 'ripped': [], 'pres': pres, 'mazed': [], 'best': (INF, None), 'maze_best': [], 'maze_sec': []}
+    log = {'it': 0, 'ripped': [], 'pres': pres, 'mazed': [], 'best': (INF, None), 'maze_best': [], 'maze_sec': [],
+           'restores': 0}
 
     def save():
         """The routing state (trees, their routes, the demand); history and pres are not part of it."""
@@ -932,6 +943,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                 st['alive'].clone(), G.dh.clone(), G.dv.clone())
 
     def restore(s):
+        log['restores'] += 1
         T_, sol_, alive, dh, dv = s
         T.clear(); T.update(T_); T['net'] = T_['net'].copy()
         for k, v in sol_.items():
@@ -949,14 +961,17 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             torch.cuda.synchronize(dev)
         return time.time()
 
-    def negotiate(rounds):
+    def negotiate(rounds, deadline=None):
         """Rounds of negotiated rip-up and reroute (as attar.route's): in hashed batches, the nets of the batch
         over an overflowing edge are ripped up and routed again against all the others; history cost on the
         overflowing edges, the present-overflow weight growing per round. Stops early when the overflow has not gone
-        below its best for `stall` rounds (the maze stage takes over)."""
+        below its best for `stall` rounds (the maze stage takes over), or at deadline (a time.time(), checked between
+        rounds)."""
         best, since = INF, 0
         t_ = clock()
         for _ in range(rounds):
+            if deadline is not None and clock() > deadline:
+                break
             o3, _, mx = G.overflow()
             it = log['it']
             if verbose and (it < 3 or it % 5 == 4 or o3 <= 0):
@@ -1119,7 +1134,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         log['mazed'].append(n_mazed)
         if not n_mazed:                                 # (no net got a new tree: the state is as it was; more rounds
             break                                       # would repeat it)
-        negotiate(maze_iterations)
+        negotiate(maze_iterations, None if maze_time is None else t_maze + maze_time)
         log['maze_best'].append(int(min(log['best'][0], G.overflow()[0])))
         log['maze_sec'].append(round(clock() - t_mr, 2))
         mb = log['maze_best']
@@ -1192,7 +1207,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
              'seconds_tree': t_tree - t_cap, 'seconds_2d': t_2d - t_tree, 'seconds_layers': t_la - t_2d,
              'tile': tile, 'grid': (nx, ny), 'incremental': False, 'nets_rerouted': int((deg >= 2).sum()),
              'trees_flute': n_flute, 'engine': 'cugr', 'nets_ripped': ripped, 'nets_mazed': log['mazed'],
-             'maze_best': log['maze_best'], 'maze_seconds': log['maze_sec'],
+             'maze_best': log['maze_best'], 'maze_seconds': log['maze_sec'], 'restores': log['restores'],
              'tree_nodes': N, 'seconds_rrr': tm['rrr'], 'seconds_maze': tm['maze'],
              'seconds_maze_layers': tm['maze_layers'], 'seconds_routes': time.time() - t0 - t_la}
     if verbose:

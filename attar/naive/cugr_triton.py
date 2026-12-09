@@ -163,7 +163,7 @@ def _dp_reduce(s, PAR, PM, PK, RM, RMA, BK, L: tl.constexpr, LP: tl.constexpr, N
         Mc, cb = tl.min(pm, 0, return_indices=True, return_indices_tie_break_left=True)
         bk = tl.sum(tl.where(bb == cb[None, :], pk, 0), 0)
         lmv = ar < L
-        tl.store(BK + i * L + ar, bk.to(tl.uint8), mask=lmv)
+        tl.store(BK + i * L + ar, bk.to(tl.int32), mask=lmv)
         cur = tl.full([LP], INF, DT)                # per lo: the running minimum over l = lo..h, its first argument
         arg = tl.zeros([LP], dtype=tl.int32)        # (0 where all inf)
         for h in tl.static_range(L):
@@ -213,7 +213,7 @@ def run(B, margin, zk, fp32=True):
     slo = torch.empty((n, L), dtype=torch.long, device=dev); shi = torch.empty_like(slo)
     RM = torch.empty((n, L, L), dtype=dt, device=dev)
     RMA = torch.empty((n, L, L), dtype=torch.uint8, device=dev)
-    BK = torch.empty((n, L), dtype=torch.uint8, device=dev)
+    BK = torch.empty((n, L), dtype=torch.int32, device=dev)      # (the candidate: K = 2 + 2 zk may pass 255)
     A1 = torch.empty((n, K, L), dtype=torch.uint8, device=dev); A2 = torch.empty_like(A1)
     okh = G.okh.to(torch.int8); okv = G.okv.to(torch.int8)
     PH, PV, VC = G.PH.contiguous(), G.PV.contiguous(), G.VC.contiguous()

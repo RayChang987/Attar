@@ -12,6 +12,10 @@ import triton.language as tl
 
 INF = tl.constexpr(float('inf'))
 MAXRUN = 512                # runs (bends + 1) of one path at most (more: the net is left to its old tree)
+# Blocks are at least a warp wide (32): on Triton 3.0 a 16-wide block (each element held by two threads of the one warp)
+# let _grow's threads disagree on the trace-back's loop control, so the barriers of its reductions were reached by part
+# of the warp only and the launch never returned (RTX 3080 Ti; a block of 32 or more is fine there and on newer Triton)
+MINBLOCK = 32
 
 
 @triton.jit
@@ -232,7 +236,8 @@ def _search(jobs, eh, ev, nx, via_cost, dev, sweeps=3):
     CHG = torch.zeros(nb, dtype=torch.int32, device=dev)
     RN = i64(np.repeat(np.arange(nb), Hs)); RR = i64(np.concatenate([np.arange(h) for h in Hs]))
     CN = i64(np.repeat(np.arange(nb), Ws)); CR = i64(np.concatenate([np.arange(w) for w in Ws]))
-    BW = max(16, triton.next_power_of_2(int(Ws.max()))); BH = max(16, triton.next_power_of_2(int(Hs.max())))
+    BW = max(MINBLOCK, triton.next_power_of_2(int(Ws.max())))
+    BH = max(MINBLOCK, triton.next_power_of_2(int(Hs.max())))
     segcap = int(64 * len(PINS) + 1024)
     SEG = torch.zeros((segcap, 5), dtype=torch.int64, device=dev)
     NSEG = torch.zeros(1, dtype=torch.int32, device=dev)
@@ -245,18 +250,19 @@ def _search(jobs, eh, ev, nx, via_cost, dev, sweeps=3):
     FR[i64(rb + r0 // Ws)] = 1; FC[i64(cb + r0 % Ws)] = 1             # (the roots' row and column)
     npin = np.diff(pptr)
     rn, cn = np.repeat(np.arange(nb), Hs), np.repeat(np.arange(nb), Ws)
-    p2 = lambda v: np.maximum(16, 1 << np.ceil(np.log2(np.maximum(v, 1))).astype(np.int64))  # noqa: E731
+    p2 = lambda v: np.maximum(MINBLOCK, 1 << np.ceil(np.log2(np.maximum(v, 1))).astype(np.int64))  # noqa: E731
     bw, bh = p2(Ws)[rn], p2(Hs)[cn]                         # (per line its block: the length of its net's lines)
 
     def groups(sel, blk):
         """The lines sel by block size: [(lines, block)], one launch each (lines of a direction are independent)."""
         return [(i64(sel[blk[sel] == b]), int(b)) for b in np.unique(blk[sel])]
+    maxpass = 2 * int((Ws * Hs).max()) + 2                 # (Bellman-Ford: a pass settles at least one more state)
     na = -1
     for step in range(int(npin.max()) - 1):                # a pin per net per step (no host check of who is left)
         if (npin > step + 1).sum() != na:                   # the lines of the nets with pins left (the others' are
             na = (npin > step + 1).sum()                    # all inactive)
             GR = groups(np.nonzero(npin[rn] > step + 1)[0], bw); GC = groups(np.nonzero(npin[cn] > step + 1)[0], bh)
-        while True:                                         # sweeps until a pair of them changes nothing
+        for _ in range(maxpass):                            # sweeps until a pass of them changes nothing
             for _ in range(sweeps):
                 CHG.zero_()
                 for QR, B in GR:
@@ -267,6 +273,8 @@ def _search(jobs, eh, ev, nx, via_cost, dev, sweeps=3):
                                        nx, HORIZ=False, BLOCK=B, num_warps=nw(B))
             if not bool(CHG.any()):
                 break
+        else:
+            raise RuntimeError('cugr maze: the sweeps did not settle in %d passes (a GPU or Triton problem)' % maxpass)
         _grow[(nb,)](DH, DV, SRC, eh, ev, PINS, PPTR, PDONE, X0, Y0, WW, HH, OFF, ACT, FR, FC, RB, CB, FAIL, SEG, NSEG,
                      RUN, via_cost, nx, segcap, BW=BW, BH=BH, MAXRUN=MAXRUN, num_warps=nw(max(BW, BH)))
     ns = int(NSEG.item())
