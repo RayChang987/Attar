@@ -758,7 +758,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     hotspot: when overflow remains, repair its hotspots afterwards (attar.naive.hotspot.repair: per region of the
     overflowing edges an integer program over candidate routes of its nets; never more overflow; routes without
     overflow untouched); hotspot_params: its parameters (dict). stats then hold overflow_3d / overflow_2d / vias /
-    wirelength_um after it, and stats['hotspot'] its own (before / after, rounds, seconds)."""
+    wirelength_um after it, and stats['hotspot'] its own (before / after, rounds, seconds); with keep_state,
+    stats['state'] is cugr's state before the repair (a warm= start from it does not hold the repair)."""
     if rrr_batching not in ('hash', 'boxes'):
         raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
     t0 = time.time()

@@ -23,12 +23,14 @@
    rise keeps them: a region never gets worse.
 Dependencies: numpy and scipy (>= 1.9) only. Regions are solved in worker processes (spawned).
 6. Rounds while the overflow goes down. The repaired nets' routes are rebuilt from their unit wires and vias (straight
-   runs split where a via or a pin is); every other net keeps its segments as they were.
+   runs split where a via, a pin or a same-layer branch is); every other net keeps its segments as they were.
 """
 import os
 import time
 
 import numpy as np
+
+from ..facts import MissingFacts
 
 INF = float('inf')
 
@@ -564,10 +566,14 @@ def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_roun
 # ---------------------------------------------------------------------------------------------------- assembly
 def _segments(w, v, pins, tile, X0, Y0):
     """One net's segments (dbu, levels) from its unit wires w (n, 4: dir, layer, x, y) and vias v (m, 3: layer, x, y):
-    straight runs of a layer split where a via ends or a pin (layer, x, y) is; unit vias."""
+    straight runs of a layer split where a via ends, a pin (layer, x, y) is or a wire branches off on the same layer
+    (a node with 3 or more unit wires: a layer carrying both directions, as a route read from another router may;
+    the region solver's own pieces keep each layer's one direction); unit vias."""
     w = np.unique(w, axis=0) if len(w) else w.reshape(0, 4)
     v = np.unique(v, axis=0) if len(v) else v.reshape(0, 3)
-    stop = set()
+    ends = np.concatenate([w[:, 1:], np.stack([w[:, 1], w[:, 2] + (w[:, 0] == 0), w[:, 3] + (w[:, 0] == 1)], 1)])
+    nodes, deg = np.unique(ends, axis=0, return_counts=True)
+    stop = set(map(tuple, nodes[deg >= 3].tolist()))
     for l, x, y in v.tolist():
         stop.add((l, x, y)); stop.add((l + 1, x, y))
     for p in pins:
@@ -613,7 +619,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     via's cost in gcells of wire (secondary objective, after overflow); time_limit: seconds per integer program;
     grow / grow_steps / min_gain: after two rounds that lowered the overflow by less than min_gain of it, regions
     (margin, side, nets) grow by grow, at most grow_steps times; then it stops; time_budget: seconds after which no
-    new round starts (None: no limit); cg_rounds: column generation rounds per region (0: off); slack: a region's
+    new round starts (None: no limit; with the timing guard's tries, for all of them together); cg_rounds: column generation rounds per region (0: off); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
     the CPU count); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
@@ -638,7 +644,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
         return rt, st
     try:
         d.require('sta')
-    except Exception:
+    except MissingFacts:
         return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
     if _overflow_3d(d, routes, pos, adjustment, layers) <= 0:     # (nothing to repair: not timed)
         return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
@@ -648,9 +654,11 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     pw = pin_weights(tm0)
     nw = np.zeros(routes.E); np.maximum.at(nw, d.p_net.cpu().numpy(), pw)
     tries = []
+    tb, t_start = kw.pop('time_budget', None), time.time()
     for fw in (freeze_w,) + tuple(timing_steps):
         fz = nw >= fw
-        rt, st = _repair(d, routes, pos, adjustment, layers, frozen=fz, verbose=verbose, **kw)
+        left = None if tb is None else max(tb - (time.time() - t_start), 0.0)     # one budget for all the tries
+        rt, st = _repair(d, routes, pos, adjustment, layers, frozen=fz, verbose=verbose, time_budget=left, **kw)
         if rt is routes:
             wn, tn = w0, t0_
         else:
@@ -847,9 +855,6 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     o = np.argsort(sn, kind='stable')
     rt = GlobalRoutes(d, sn[o], sg[o], pin_pt=routes.pin_pt, pin_grid=routes.pin_grid, pin_layer=routes.pin_layer,
                       min_layer=routes.min_layer, source=routes.source + '+hotspot')
-    for k in ('_router_state',):
-        if hasattr(routes, k):
-            pass                                     # (the router's incremental state does not describe these routes)
     stats.update(vias=rt.vias(), wirelength_um=rt.wirelength(tile), seconds=time.time() - t0)
     if verbose:
         print('  hotspot: overflow 3D %d -> %d, vias %d -> %d, WL %d -> %d um, %d nets changed, %.1fs'
@@ -973,14 +978,13 @@ def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx,
 def _apply(U, boxes, regmap, res, L):
     """U with the changed nets' units inside their regions replaced by the chosen routes. Returns (U, nets changed)."""
     w, v = U.w, U.v
-    drop_w = np.zeros(len(w), bool); drop_v = np.zeros(len(v), bool)
     add_w, add_v = [], []
     nch = 0
     hz = w[:, 1] == 0
     x2 = np.where(hz, w[:, 3] + 1, w[:, 3]); y2 = np.where(hz, w[:, 4], w[:, 4] + 1)
     r1 = regmap[w[:, 4], w[:, 3]]; r2 = regmap[y2, x2]
     rv = regmap[v[:, 3], v[:, 2]]
-    keys_w = {}; keys_v = {}
+    keys_w = {}
     for rid, out, _ in res:
         for net in out:
             keys_w.setdefault(rid, set()).add(net)
@@ -991,7 +995,6 @@ def _apply(U, boxes, regmap, res, L):
     inside = (r1 == r2) & (r1 >= 0)
     drop_w = inside & np.isin(r1 * M + w[:, 0], pairs)
     drop_v = (rv >= 0) & np.isin(rv * M + v[:, 0], pairs)
-    del keys_v
     for rid, out, _ in res:
         x0, y0, x1, y1 = boxes[rid]
         W, H = x1 - x0 + 1, y1 - y0 + 1

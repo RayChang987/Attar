@@ -160,5 +160,37 @@ class CugrHotspotTest(unittest.TestCase):
         self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
 
 
+class SegmentsTest(unittest.TestCase):
+    """hotspot._segments, the changed nets' segments from unit wires: no design needed."""
+
+    @staticmethod
+    def _open(seg, pins):
+        """Pieces of seg (end points meet at equal (x, y, level)) and the pins (x, y, level)."""
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        k = np.concatenate([seg[:, :3], seg[:, 3:], np.asarray(pins, np.int64).reshape(-1, 3)])
+        _, inv = np.unique(k, axis=0, return_inverse=True)
+        inv = inv.ravel(); S = len(seg); m = int(inv.max()) + 1
+        return connected_components(coo_matrix((np.ones(S), (inv[:S], inv[S:2 * S])), shape=(m, m)),
+                                    directed=False)[0]
+
+    def test_branch_on_one_layer(self):
+        """A tap on a layer's trunk without a via (a layer carrying both directions, as a route read from another
+        router may): the trunk splits at the branch point, so every end meets another (one piece)."""
+        w = np.asarray([(0, 0, x, 0) for x in range(4)] + [(1, 0, 1, 0)], np.int64)     # trunk x 0-4, tap at x 1
+        v = np.zeros((0, 3), np.int64)
+        pins = [(0, 0, 0), (0, 4, 0), (0, 1, 1)]
+        seg = hotspot._segments(w, v, pins, 1, 0, 0)
+        self.assertEqual(self._open(seg, [(x, y, l + 1) for l, x, y in pins]), 1)
+
+    def test_straight_runs(self):
+        """A straight run through no branch, via or pin stays one segment; a via splits it."""
+        w = np.asarray([(0, 1, x, 2) for x in range(5)], np.int64)
+        seg = hotspot._segments(w, np.zeros((0, 3), np.int64), [], 1, 0, 0)
+        self.assertEqual(seg.tolist(), [[0, 2, 2, 5, 2, 2]])
+        seg = hotspot._segments(w, np.asarray([(0, 3, 2)], np.int64), [], 1, 0, 0)
+        self.assertEqual(sorted(seg.tolist()), [[0, 2, 2, 3, 2, 2], [3, 2, 1, 3, 2, 2], [3, 2, 2, 5, 2, 2]])
+
+
 if __name__ == '__main__':
     unittest.main()
