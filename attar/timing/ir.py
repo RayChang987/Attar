@@ -185,18 +185,16 @@ def chain(ir_dir, manifest):
 
 
 def _used_masters(d, c_master=None):
-    """The masters whose arcs the timer's arrays hold: the ones the cells use, plus (for the design's own c_master)
-    every master used before. Masters stay in once used, so a resize that frees a master keeps every Liberty arc id
-    and the timer updates in place (Timer.resized); only a master new to the design grows the arrays. The Late and
-    the Early arrays (arrays, arrays_min) take the same set, so they keep lining up arc for arc."""
-    cm = np.asarray(d.raw['c_master'] if c_master is None else c_master)
-    used = set(np.flatnonzero(np.bincount(cm[cm >= 0], minlength=len(d.names['masters']))).tolist())
+    """The masters whose arcs the timer's arrays hold: for the design's own c_master, every master of the design
+    (d.names['masters']: the ones its cells use when it is loaded, plus any a resize or netlist edit added since: the
+    list only grows), so a resize that frees a master keeps every Liberty arc id and the timer updates in place
+    (Timer.resized), and the ids depend on the design's master list only, not on what was timed before; for a given
+    c_master, the masters it uses. The Late and the Early arrays (arrays, arrays_min) take the same set, so they keep
+    lining up arc for arc."""
     if c_master is None:
-        ever = getattr(d, '_used_masters', None)
-        if ever and max(ever) < len(d.names['masters']):        # masters are only appended (sizing, netlist edits)
-            used |= ever
-        d._used_masters = set(used)
-    return used
+        return set(range(len(d.names['masters'])))
+    cm = np.asarray(c_master)
+    return set(np.flatnonzero(np.bincount(cm[cm >= 0], minlength=len(d.names['masters']))).tolist())
 
 
 def arrays(d, c_master=None):
@@ -210,7 +208,7 @@ def arrays(d, c_master=None):
     from .library import design_arrays
     used = _used_masters(d, c_master)
     # kept on the design: a timer rebuilt after a netlist edit or a resize with the same masters needs the same arrays
-    key = (len(d.names['masters']), tuple(sorted(used)))
+    key = (len(d.names['masters']), None if c_master is None else tuple(sorted(used)))
     hit = getattr(d, '_timing_arrays', None)
     if hit is not None and hit[0] == key:
         return hit[1]
@@ -246,7 +244,7 @@ def arrays_min(d):
         return None
     from .library import design_arrays
     used = _used_masters(d)
-    key = (len(d.names['masters']), tuple(sorted(used)))
+    key = (len(d.names['masters']), None)
     hit = getattr(d, '_timing_arrays_min', None)
     if hit is not None and hit[0] == key:
         return hit[1]

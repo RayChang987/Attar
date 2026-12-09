@@ -1,7 +1,7 @@
 """Timer.resized after a resize that drops one master's last user while another master comes into use with as many
 Liberty arcs: the timer's arrays hold the used masters' arcs only, so their count stays and the Liberty arc ids shift.
-Before 1.1.7 the timer was updated in place with the old ids (wrong tables, silently). Since 1.1.7 masters stay in the
-arrays once used (ir._used_masters): the ids never shift, a resize that frees a master updates the timer in place, and
+Before 1.1.7 the timer was updated in place with the old ids (wrong tables, silently). Since 1.1.7 the arrays hold
+every master of the design's master list (ir._used_masters), which only grows: the ids never shift, a resize that frees a master updates the timer in place, and
 the timing equals a timer built fresh on the resized design (on the same design, and on the design loaded again)."""
 import os
 import sys
@@ -109,7 +109,29 @@ class ResizeArcIdsTest(unittest.TestCase):
         self.assertEqual(T.n_lib, n_lib)
         cm = np.asarray(d.raw['c_master']).astype(np.int64)
         self._exact(d, [c], [n])
-        self.assertIn(int(cm[c]), d._used_masters)
+        self.assertTrue(np.isin(np.arange(len(d.names['masters'])), cm).sum() < len(d.names['masters']))   # freed
+
+    def test_arc_ids_follow_the_design_only(self):
+        """Arc ids depend on the design's state, not on its history: timed and then resized (freeing masters, in
+        place), the arrays and the timer's Liberty arc ids equal those of the design loaded again, resized alike and
+        timed only then."""
+        from common import SMALL, need
+        from attar.timing import ir as timing_mod
+        d = need(SMALL)
+        d.timing()
+        sole = self._sole_users(d)[:3]
+        if not sole:
+            self.skipTest('no cell alone on its master with a used equivalent')
+        T = d._timer
+        cells, to = [c for c, _, _ in sole], [n for _, _, n in sole]
+        d.resize(cells, to)
+        self.assertIs(d._timer, T)
+        d2 = need(SMALL)
+        d2.resize(cells, to)
+        r2 = d2.timing()
+        self.assertTrue(np.array_equal(timing_mod.arrays(d)[0]['a_master'], timing_mod.arrays(d2)[0]['a_master']))
+        arcs = lambda T: sorted(zip(*[np.asarray(x).tolist() for x in T._arcs_all[:3]]))   # noqa: E731 (lib id, from, to)
+        self.assertEqual(arcs(d.timing().timer), arcs(r2.timer))
 
     def test_resizes_back_and_forth_stay_exact(self):
         from common import SMALL, need

@@ -7,10 +7,11 @@ Fixes
   held the arcs of the used masters only, block by block in master order; a resize that dropped one master's last user
   while another master came into use with as many arcs kept their count (the only check `Timer.resized` made) but
   shifted the arc ids of the masters in between, so the incremental timing read other cells' tables, silently (ICCAD
-  2025 des, INVx13_SL -> INVx8_SL: TNS -9563 ps incremental instead of -2029.22 ps fresh). Masters now stay in the
-  arrays once used (Late and Early alike), so a resize never shifts an arc id: freeing a master updates the timer in
-  place, and only a master new to the design rebuilds it. `Timer.resized` also checks the masters arc for arc, as a
-  safety net. Timers built after such a resize carry the tables of masters no cell uses any more (same timing). An
+  2025 des, INVx13_SL -> INVx8_SL: TNS -9563 ps incremental instead of -2029.22 ps fresh). The arrays now hold every
+  master of the design's master list (`d.names['masters']`, which only grows; on every zoo design with a library it
+  is exactly the used masters when loaded), Late and Early alike, so a resize never shifts an arc id: freeing a master
+  updates the timer in place, and only a master new to the design rebuilds it. Arc ids depend on the design's state
+  only, not on what was timed before; `Timer.resized` checks the master list's length (O(1)) for new masters. An
   interim fix that rebuilt the timer whenever the used masters changed was exact but made gate sizing rebuild on most
   resizes (NVDLA greedy sizing stalled for hours). Netlist edits (`attar.timing.inplace`) already remapped the ids
   (`lib_map`) and were not affected.
