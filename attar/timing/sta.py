@@ -123,8 +123,11 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         d = self.d
         a = d.raw
         t, functions, arc_when = timing_mod.arrays(d)
-        if len(t['a_master']) != self.n_lib:
-            return False                                # new masters: their tables are not on the device
+        if len(t['a_master']) != self.n_lib or not np.array_equal(np.asarray(t['a_master'], np.int64), self._a_master):
+            return False                                # a master new to the design: its tables are not on the
+            #                                             device. Masters stay in the arrays once used (ir._used_masters),
+            #                                             so freeing one keeps the arc ids; the equality check is a cheap
+            #                                             safety net against shifted ids should that ever not hold
         tmin = self._min_arrays(d, t) if self.lmin else None
         lib_id, fr, to, atype, asense_lib = self._arcs_all
         cells = np.unique(np.asarray(cells, np.int64))
