@@ -183,8 +183,12 @@ class _Graph:
             # the search stops at a distance limit (raised until a terminal is in reach): the nodes it settles, the
             # order and the predecessors are those of the full search up to it (only farther nodes are left out)
             lb = 0
-            if len(tr) * len(r) < 4000000:
-                lb = int((np.abs((tr % HW) // W - ((r % HW) // W)[:, None]) + np.abs(tr % W - (r % W)[:, None])).min())
+            if len(tr) * len(r) < 4000000:          # (in blocks of terminals: at most ~256k pairs at a time)
+                ty, tx = (tr % HW) // W, tr % W
+                ry, rx = (r % HW) // W, r % W
+                step = max(1, (1 << 18) // len(tr))
+                lb = min(int((np.abs(ty - ry[i:i + step, None]) + np.abs(tx - rx[i:i + step, None])).min())
+                         for i in range(0, len(r), step))
             lim = (lb + 2) * self.ratio * 1.15
             while True:
                 dist, pred, _ = dijkstra(self.A, directed=True, indices=tr, return_predecessors=True, min_only=True,

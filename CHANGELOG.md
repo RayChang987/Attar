@@ -8,11 +8,13 @@ Changes
   aarch64 machines, but x86 and aarch64 can give different routes of the same overflow); `work_budget` bounds the
   rounds by re-solved pieces. Opt-in reproducibility mode: lower overflow than the time-budgeted default but slower (work_limit=50:
   des_perf_a 1.7x, matrix_mult_b 1.8x, edit_dist_a 8.6x the time of `time_budget=1800`); impractical on netcard_fast.
-  With `work_limit=None` the routes are bit for bit 1.1.4's.
+  `work_budget` alone is not deterministic (the rounds and integer programs still stop on the clock).
 - route: `global_route(hotspot=True)` (off by default) on the default pattern engine too: `attar.naive.hotspot.repair`
   on its routes when overflow remains, `hotspot_params` as with cugr. With `hotspot=False` the routes are bit for bit
   1.1.4's.
-- naive.hotspot: `region_time=T` (20 s by default; `None` for 1.1.4's behaviour): a per-region time budget (negotiation <= 0.4 T, then column
+- naive.hotspot: `region_time=T` (20 s by default; `region_time=None` is the closest to 1.1.4's behaviour, though
+  the faster negotiation below leaves the integer programs different time, so `hotspot=True` routes are not bit for
+  bit 1.1.4's either way; with `hotspot=False` they are): a per-region time budget (negotiation <= 0.4 T, then column
   generation and the integer programs in what is left), so rounds wait less on one large region. T=20 vs 1.1.4
   (time_budget 1800): edit_dist_a 540 s / overflow 66439 (640-665 s / 68024-68191), des_perf_a 182 s (229 s), fft_b
   101 s (120 s), superblue12 overflow 50605 (56910); netcard_fast overflow -1% (mean of 4 runs). Zoo (89 designs, with the negotiation speed-up): 7 better, 2 worse

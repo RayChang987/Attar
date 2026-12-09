@@ -111,6 +111,23 @@ class HotspotTest(unittest.TestCase):
         self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
         self.assertEqual(hs['vias'], rt.vias())
 
+    def test_region_time_none(self):
+        """region_time=None: no per-region budget (1.1.4's behaviour); still less overflow, connected routes."""
+        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=None, timing=None)
+        self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
+        self.assertEqual(hs['vias'], rt.vias())
+        self.assertTrue((pieces(rt, self.d.raw['n_ptr'])[rt.routed()] == 1).all())
+
+    def test_work_limit(self):
+        """work_limit=N: two runs (different worker counts) give the same routes; work_budget bounds the rounds."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None, work_limit=20)
+        rt1, hs1 = hotspot.repair(self.d, self.rt, workers=1, **kw)
+        rt2, hs2 = hotspot.repair(self.d, self.rt, workers=2, **kw)
+        self.assertLess(hs1['overflow_3d'], hs1['overflow_3d_before'])
+        self.assertTrue(np.array_equal(rt1.seg, rt2.seg) and np.array_equal(rt1.seg_net, rt2.seg_net))
+        rt3, hs3 = hotspot.repair(self.d, self.rt, work_budget=1, **kw)
+        self.assertEqual(len(hs3['rounds']), 1)
+
     def test_wl_cap(self):
         """wl_cap=0: no re-solved piece longer than it was; still less overflow."""
         rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, wl_cap=0, timing=None)
