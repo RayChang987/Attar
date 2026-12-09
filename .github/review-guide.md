@@ -1,7 +1,8 @@
 # Attar review guide (AI review)
 
-Answer in **Traditional Chinese**. The review only runs after CI (`ruff check .` and the CPU unit tests) passed, so do
-not repeat what those check: lint errors, failing tests. Do not comment on formatting or naming unless it causes a bug.
+Write in **concise, plain English**: short sentences, no filler. The review only runs after CI (`ruff check .` and
+the CPU unit tests) passed, so do not repeat what those check: lint errors, failing tests. Do not comment on
+formatting or naming unless it causes a bug.
 
 Attar is a public Python package (PyPI `attar`, zoo on the Hugging Face Hub). It loads placement and floorplanning
 benchmarks as PyTorch tensors, measures them exactly as OpenROAD / OpenSTA do, and ships reference engines
