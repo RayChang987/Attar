@@ -12,6 +12,10 @@ Changes
   -2.7 to -3.2% vias and -2.3 to -2.7% wirelength on des_perf_a, unchanged on 4; routes without overflow are not
   touched (171 designs bit for bit). The maze's tree replacement is a function now (`replace`), as is the final
   routes' construction (`build_routes`); with `reselect=0` the routes are bit for bit 1.1.2's.
+  Each round starts from the lowest-overflow state kept so far (a rejected round is undone first), and no round
+  runs once the 2D overflow is 0 (rounds can lower only the 2D overflow). Against continuing from the last round
+  (seed 0, 13 designs): total overflow -1.8% (fft_b 3,788 -> 3,428), 6 better, 5 slightly worse, 2 the same.
+  Also: `maze_margin_max` is now the last parameter of `cugr.global_route` (positional calls as in 1.1.1).
 
 ## 1.1.2
 

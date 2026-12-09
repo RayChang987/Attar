@@ -1224,8 +1224,12 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         if tol is not None:            # a state of lower overflow counts only at no more wirelength and vias
             w0, v0 = wire_vias()
             log['gate'] = lambda: all(x <= y * (1 + tol) for x, y in zip(wire_vias(), (w0, v0)))
+        kept = True
         for r in range(reselect):
-            if G.overflow()[0] <= 0:
+            if not kept:
+                restore(log['best'][1])        # each round from the lowest overflow kept (the module docstring)
+            o3_, o2_, _ = G.overflow()
+            if o3_ <= 0 or o2_ <= 0:           # a round is accepted only at a lower 2D overflow: none left to lower
                 break
             G.costs()
             new, s_ = cugr_reselect.reselect(T, G, sol, alive_idx(), via_cost, seed=seed * 1000 + r,
@@ -1238,7 +1242,9 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             replace(new)
             route(bn, 8, 0)
             negotiate(maze_iterations)
+            b = log['best']
             keep_best(G.overflow()[0])
+            kept = log['best'] is not b
         log['gate'] = None
         restore(log['best'][1])                       # the lowest overflow seen (the first state with it)
     t_rs = clock() - t_rs
