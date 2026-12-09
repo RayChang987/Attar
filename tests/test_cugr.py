@@ -11,6 +11,10 @@ from attar import naive, route
 from attar.timing import grpar
 
 GCD = 'after_fp/orfs_asap7/gcd'
+# gcd made congested (layer adjustment 0.7, one first-pass batch): overflow after the first pass, so rip-up and
+# reroute with Z / shifted candidates (the multi-block edge DP), the maze, keep_best and a restore all run
+CONG = dict(verbose=False, adjustment=0.7, batches=1, iterations=2, maze_rounds=3, maze_iterations=1, maze_patience=0,
+            maze_stall=0)
 
 
 def components(rt):
@@ -162,6 +166,62 @@ class CugrTest(unittest.TestCase):
         self.assertEqual((eng, int(float(ov))), ('cugr', 0))
         self.assertLess(abs(float(wl) - self.st['wirelength_um']) / self.st['wirelength_um'], 0.02)
 
+    def test_congested(self):
+        """The congested case exercises what gcd's own first pass skips: rip-up, Z candidates, maze, restore."""
+        rt, st = naive.global_route(self.d, **CONG)
+        self.assertTrue(st['overflow_initial'] > 0 and sum(st['nets_ripped']) > 0 and sum(st['nets_mazed']) > 0)
+        self.assertGreater(st['restores'], 0)
+        rt2, st2 = naive.global_route(self.d, **CONG)               # deterministic
+        self.assertTrue(np.array_equal(rt2.seg, rt.seg) and np.array_equal(rt2.seg_net, rt.seg_net))
+        self.assertEqual(st2['overflow_3d'], st['overflow_3d'])
+        rt._n_ptr = self.d.raw['n_ptr']
+        self.assertTrue((components(rt)[rt.routed()] == 1).all())
+
+    def test_congested_triton_dp(self):
+        """Congested: the Triton DP in double precision gives the torch DP's routes (rip-up with zk=21: K=44, the
+        multi-block edge DP and its reduction), also with zk past 127 (K > 255 candidates)."""
+        from attar.naive import cugr
+        if self.d.device.type != 'cuda':
+            self.skipTest('no GPU')
+        for kw in (CONG, dict(CONG, zk=130, maze_rounds=0)):
+            keep = cugr._TRITON_DP, cugr._DP_FP32
+            try:
+                cugr._DP_FP32 = False
+                rt1, s1 = naive.global_route(self.d, **kw)
+                cugr._TRITON_DP = False
+                rt2, s2 = naive.global_route(self.d, **kw)
+            finally:
+                cugr._TRITON_DP, cugr._DP_FP32 = keep
+            self.assertGreater(sum(s1['nets_ripped']), 0)
+            self.assertTrue(np.array_equal(rt2.seg, rt1.seg) and np.array_equal(rt2.seg_net, rt1.seg_net))
+
+    def test_congested_maze_cpu(self):
+        """Congested, on the CPU and (on a GPU) with the GPU or the CPU maze: rip-up and maze run; every route in
+        one piece; both mazes start from the same nets."""
+        from attar.naive import cugr
+        runs = [naive.global_route(self.d, device='cpu', **CONG)]
+        if self.d.device.type == 'cuda':
+            runs.append(naive.global_route(self.d, **CONG))
+            cugr._TRITON_MAZE = False
+            try:
+                runs.append(naive.global_route(self.d, **CONG))
+            finally:
+                cugr._TRITON_MAZE = True
+        if len(runs) == 3:                  # (the same state before the first maze round: the GPU's DP in both)
+            self.assertEqual(runs[1][1]['nets_mazed'][0], runs[2][1]['nets_mazed'][0])
+        for rt, st in runs:
+            self.assertGreater(sum(st['nets_ripped']), 0)
+            rt._n_ptr = self.d.raw['n_ptr']
+            self.assertTrue((components(rt)[rt.routed()] == 1).all())
+
+    def test_no_tree_nodes(self):
+        """No net spans two gcells: no tree nodes, no pin nodes (not an IndexError)."""
+        from attar.naive import cugr
+        T, pnode = cugr._trees(np.zeros((0, 4), np.int64), np.zeros(0, np.int64), np.array([[1, 1], [1, 1]]),
+                               np.array([1, 1]), np.array([0, 0]), np.array([True, True]), np.array([1, 0]), 1, 4, 4, 3)
+        self.assertEqual(len(T['x']), 0)
+        self.assertTrue((pnode == -1).all())
+
     def test_options(self):
         with self.assertRaises(ValueError):                        # no incremental mode (the evaluation router's)
             route.global_route(self.d, engine='cugr', previous=self.rt, verbose=False)
@@ -169,6 +229,8 @@ class CugrTest(unittest.TestCase):
             route.global_route(self.d, engine='maze', verbose=False)
         with self.assertRaises(TypeError):
             naive.global_route(self.d, previous=self.rt, verbose=False)
+        with self.assertRaises(ValueError):
+            naive.global_route(self.d, rrr_batching='box', verbose=False)
 
 if __name__ == '__main__':
     unittest.main()

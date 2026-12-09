@@ -321,5 +321,28 @@ class RouterTest(unittest.TestCase):
             self.assertLess(abs(st['wirelength_um'] - ref) / ref, 0.1)
 
 
+
+class CapacityTest(unittest.TestCase):
+    def test_capacity_paths(self):
+        """capacity's numpy, one-shot GPU and batched GPU paths (batches of 7 and 500 shapes, macros and special nets
+        included) give the same capacities."""
+        import attar
+        import torch
+        if not torch.cuda.is_available():
+            self.skipTest('no GPU')
+        for name in (GCD, 'after_fp/orfs_asap7/riscv32i'):
+            try:
+                d = attar.load(name, 'cuda', download=False)
+            except FileNotFoundError:
+                continue
+            try:
+                d.require('global_route')
+            except Exception:
+                d.load_reference()
+            ref = R.capacity(d, chunk=0)
+            for c in (-1, 7, 500):
+                _, h3, v3 = R.capacity(d, chunk=c)
+                self.assertTrue(np.array_equal(h3, ref[1]) and np.array_equal(v3, ref[2]), (name, c))
+
 if __name__ == '__main__':
     unittest.main()
