@@ -19,7 +19,7 @@ Environment:
   PR_NUMBER or HEAD_SHA  the PR, or the head commit whose CI just passed (its open PR is looked up)
   FORCE=1           review even if this head commit was already reviewed (the `/ai-review` comment)
   CI_CHECKS         check runs that must have passed, default "lint,test"
-  LLM_MAX_TOKENS    output limit incl. reasoning, default 32768
+  LLM_MAX_TOKENS    output limit incl. reasoning, default 65536
   MAX_PROMPT_CHARS  prompt budget, default 300000 (diff first, then whole files)
   DRY_RUN=1         print the review instead of posting it
 Only the standard library.
@@ -244,7 +244,7 @@ def chat(system, user, model, base, key, json_mode, max_tokens):
 def ask(system, user, model, base, key):
     """One answer, retrying without JSON mode (some models reject it), with a smaller max_tokens if the API refuses
     the limit, and on transient errors. Reasoning models spend output tokens on thinking first, so the limit is large."""
-    json_mode, max_tokens = True, int(os.environ.get("LLM_MAX_TOKENS") or 32768)
+    json_mode, max_tokens = True, int(os.environ.get("LLM_MAX_TOKENS") or 65536)
     for attempt in range(6):
         try:
             t0 = time.time()
