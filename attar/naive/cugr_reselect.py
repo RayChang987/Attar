@@ -14,11 +14,24 @@ Per round, on the state of the lowest overflow:
 4. The nets with an accepted new tree get it (cugr's layer DP), then cugr's negotiation; cugr keeps the lowest
    overflow seen, so the result is never worse in 3D overflow than without the stage.
 """
+import contextlib
 import time
 import types
 
 import numpy as np
 import torch
+
+
+@contextlib.contextmanager
+def _deterministic():
+    """torch's deterministic algorithms within: on CUDA index_add and the indexing backward then accumulate in a
+    fixed order (sorted, not float atomics), so a round's choices are bitwise the same from run to run."""
+    prev, warn = torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled()
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(prev, warn_only=warn)
 
 
 def _demand(P, pf, nx, ny):
@@ -55,6 +68,52 @@ def _sub(new, nets):
     par = new['parent'][idx]
     out['parent'] = np.where(par >= 0, remap[np.maximum(par, 0)], -1)
     return out
+
+
+def _choose(P, nb, R, nx, ny, wl_t, bends_t, neg, BH, BV, CH, CV, bn, dev, iters, lr, t0, t_decay, t_every, w_wl,
+            w_via, w_over, slope, gumbel, warm, accept_groups, accept_sweeps, seed):
+    """Steps 2 and 3 of the module docstring: (choice per net, 2D overflow before, after)."""
+    from . import cugr
+    t = lambda v: torch.as_tensor(v, device=dev)  # noqa: E731
+    w = torch.zeros(nb, R, device=dev); w[:, 0] = warm
+    w.requires_grad_(True)
+    adam = torch.optim.Adam([w], lr=lr)
+    gen = torch.Generator(device=dev); gen.manual_seed(seed)
+    for it in range(iters):
+        tau = t0 * t_decay ** (it // t_every)
+        z = w + neg
+        if gumbel:
+            u = torch.rand(z.shape, device=dev, generator=gen).clamp_(1e-10, 1 - 1e-10)
+            z = z - gumbel * torch.log(-torch.log(u))
+        q = torch.softmax(z / tau, 1)
+        dh, dv = _demand(P, q.reshape(-1), nx, ny)
+        pen = (torch.nn.functional.softplus(slope * (dh + BH - CH)).sum()
+               + torch.nn.functional.softplus(slope * (dv + BV - CV)).sum()) / slope
+        loss = w_wl * (q * wl_t).sum() + w_via * (q * bends_t).sum() + w_over * pen
+        adam.zero_grad(set_to_none=True)
+        loss.backward()
+        adam.step()
+    with torch.no_grad():
+        kk = (w + neg).argmax(1)
+        ar = torch.arange(nb, device=dev)
+
+        def ov_of(choice):
+            o = torch.zeros(nb, R, device=dev); o[ar, choice] = 1
+            dh, dv = _demand(P, o.reshape(-1), nx, ny)
+            return _overflow2d(dh + BH, dv + BV, CH, CV)
+        cur = torch.zeros_like(kk)
+        ov0 = best = ov_of(cur)
+        for sweep in range(accept_sweeps):
+            grp = t(cugr._hash(bn.astype(np.int64), seed + 17 * sweep) % accept_groups)
+            for g in range(accept_groups):
+                sel = (grp == g) & (kk != cur)
+                if not bool(sel.any()):
+                    continue
+                trial = torch.where(sel, kk, cur)
+                o = ov_of(trial)
+                if o < best:
+                    cur, best = trial, o
+    return cur, ov0, best
 
 
 def reselect(T, G, sol, idx, via_cost, margins=(40, 160), penalties=(None, 4.0, 30.0), maze_states=1 << 23,
@@ -126,45 +185,10 @@ def reselect(T, G, sol, idx, via_cost, margins=(40, 160), penalties=(None, 4.0, 
     P = {'ci': t(C[m]), 'pos': t(np.concatenate([(base + lo)[m], (base + hi)[m]])), 'size': OH + nx * (ny + 1)}
     wl_t, bends_t = t(wl).float().view(nb, R), t(bends).float().view(nb, R)
     neg = torch.where(t(val).view(nb, R), 0.0, -1e9)
-    w = torch.zeros(nb, R, device=dev); w[:, 0] = warm
-    w.requires_grad_(True)
-    adam = torch.optim.Adam([w], lr=lr)
-    gen = torch.Generator(device=dev); gen.manual_seed(seed)
-    for it in range(iters):
-        tau = t0 * t_decay ** (it // t_every)
-        z = w + neg
-        if gumbel:
-            u = torch.rand(z.shape, device=dev, generator=gen).clamp_(1e-10, 1 - 1e-10)
-            z = z - gumbel * torch.log(-torch.log(u))
-        q = torch.softmax(z / tau, 1)
-        dh, dv = _demand(P, q.reshape(-1), nx, ny)
-        pen = (torch.nn.functional.softplus(slope * (dh + BH - CH)).sum()
-               + torch.nn.functional.softplus(slope * (dv + BV - CV)).sum()) / slope
-        loss = w_wl * (q * wl_t).sum() + w_via * (q * bends_t).sum() + w_over * pen
-        adam.zero_grad(set_to_none=True)
-        loss.backward()
-        adam.step()
-    with torch.no_grad():
-        kk = (w + neg).argmax(1)
-        ar = torch.arange(nb, device=dev)
-
-        def ov_of(choice):
-            o = torch.zeros(nb, R, device=dev); o[ar, choice] = 1
-            dh, dv = _demand(P, o.reshape(-1), nx, ny)
-            return _overflow2d(dh + BH, dv + BV, CH, CV)
-        cur = torch.zeros_like(kk)
-        ov0 = best = ov_of(cur)
-        for sweep in range(accept_sweeps):
-            grp = t(cugr._hash(bn.astype(np.int64), seed + 17 * sweep) % accept_groups)
-            for g in range(accept_groups):
-                sel = (grp == g) & (kk != cur)
-                if not bool(sel.any()):
-                    continue
-                trial = torch.where(sel, kk, cur)
-                o = ov_of(trial)
-                if o < best:
-                    cur, best = trial, o
-    kk = cur.cpu().numpy()
+    with _deterministic():
+        kk, ov0, best = _choose(P, nb, R, nx, ny, wl_t, bends_t, neg, BH, BV, CH, CV, bn, dev, iters, lr, t0, t_decay, t_every,
+                     w_wl, w_via, w_over, slope, gumbel, warm, accept_groups, accept_sweeps, seed)
+    kk = kk.cpu().numpy()
     parts = [_sub(new, bn[kk == r]) for r, new in enumerate(cands, 1) if (kk == r).any()]
     st.update(changed=int((kk > 0).sum()), overflow_2d_before=ov0, overflow_2d_after=best,
               seconds=round(time.time() - t_s, 2))

@@ -90,6 +90,8 @@ class CugrTest(unittest.TestCase):
         rt, st = naive.global_route(d, reselect=4, reselect_kw={'tol': None}, **kw)    # (no WL / via guard)
         self.assertLess(st['overflow_3d'], s0['overflow_3d'])
         self.assertGreater(st['reselect'][0]['changed'], 0)
+        rtb, stb = naive.global_route(d, reselect=4, reselect_kw={'tol': None}, **kw)    # bitwise reproducible
+        self.assertTrue(np.array_equal(rtb.seg, rt.seg) and np.array_equal(rtb.seg_net, rt.seg_net))
         with open(os.path.join(d.path, 'timing.json')) as f:
             self.assertEqual(grpar.build(d, rt, json.load(f)['rc'])['pins_missing'], 0)
         rt._n_ptr = d.raw['n_ptr']

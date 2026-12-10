@@ -1024,9 +1024,14 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         return rt, routed
 
     def wire_vias():
-        """The wirelength and vias of the state's routes, as the result counts them."""
-        rt_, _ = build_routes(alive_idx())
-        return rt_.wirelength(tile), rt_.vias()
+        """The wirelength (gcells) and via count of the state's routes, from the tree and route tensors (the legs'
+        lengths and the via spans at nodes and bends, as build_routes makes them; no GlobalRoutes built)."""
+        all_idx = alive_idx()
+        legs, bends, idx = _legs(T, sol, all_idx, dev)
+        wl_ = sum((b - a).abs().sum() for _, _, a, b, _, _ in legs)
+        l1, l2, l3 = sol.l1[idx], sol.l2[idx], sol.l3[idx]
+        nv = ((sol.shi[all_idx] - sol.slo[all_idx]).sum() + (l1 - l2).abs().sum() + (l2 - l3).abs().sum())
+        return int(wl_), int(nv)
 
     tm = {'rrr': 0.0, 'maze': 0.0, 'maze_layers': 0.0}
 
