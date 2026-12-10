@@ -715,24 +715,14 @@ def _pool(workers):
             if k == '__spec__' and saved[k] is not None and saved[k].name.endswith('__main__'):
                 continue                             # (python -m pkg: workers skip a '__main__' module by name)
             setattr(main, k, None) if k == '__spec__' else delattr(main, k)
-        env = {k: os.environ.get(k) for k in _THREAD_ENV}
-        os.environ.update({k: '1' for k in _THREAD_ENV})     # (each worker single-threaded: HiGHS, BLAS, OpenMP)
-        try:
-            return mp.get_context('spawn').Pool(workers, initializer=_one_thread)
-        finally:
-            for k, v in env.items():
-                os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)
+        return mp.get_context('spawn').Pool(workers, initializer=_one_thread)   # (each worker single-threaded)
     finally:
         for k, v in saved.items():
             setattr(main, k, v)
 
 
-_THREAD_ENV = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'BLIS_NUM_THREADS',
-               'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS')
-
-
 def _one_thread():
-    """A region worker's initializer: its thread pools at one thread (workers x threads stays at the pool size)."""
+    """A region worker's initializer: its thread pools (BLAS / OpenMP via threadpoolctl, torch) at one thread (workers x threads stays at the pool size)."""
     try:
         from threadpoolctl import threadpool_limits
         threadpool_limits(1)
