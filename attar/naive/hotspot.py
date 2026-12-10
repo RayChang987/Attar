@@ -660,8 +660,9 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     LPs run to their end (no column generation: cg_rounds), time_budget is ignored, and wl_cap='auto' caps by size only
     (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
-    work_budget: no new round once the rounds so far re-solved that many pieces in all (deterministic; None: no
-    limit); with work_limit, it takes time_budget's place.
+    work_budget: 300000 (the default) / N: no new round once the rounds so far re-solved that many pieces in all
+    (deterministic; None: no limit; it bounds only the largest designs: edit_dist_a stops after 12 rounds); with
+    work_limit, it takes time_budget's place.
     region_time: None (the default: no per-region budget) or seconds per region in all, with work_limit=None only
     (wall clock): its negotiation stops at 0.4 of it (checked between nets, so it overruns by one Steiner tree at
     most), the rest goes to column generation (half of it at most) and the integer programs (at most time_limit);
@@ -776,7 +777,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds='auto', slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
             pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
-            work_budget=None,
+            work_budget=300000,
             region_time=None, cap_nets=10000, capacity=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
     None)."""

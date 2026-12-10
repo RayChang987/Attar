@@ -3,12 +3,13 @@
 ## 1.1.5
 
 Changes
-- naive.hotspot: `work_budget` bounds the rounds by re-solved pieces (deterministic with `work_limit`, the default
-  since 1.1.4; with `work_limit=None` the rounds and programs still stop on the clock). The deterministic default is
-  slower than the wall-clock mode with a budget (work_limit=50 vs `work_limit=None, time_budget=1800`: des_perf_a
-  1.7x, matrix_mult_b 1.8x, edit_dist_a 8.6x the time, at lower overflow; netcard_fast over 4 hours: bound it with
-  `work_budget` or use the wall-clock mode). Routes are bit-identical across aarch64 machines; x86 and aarch64 can
-  give different routes of the same overflow.
+- naive.hotspot: `work_budget=300000` (default; None: no limit) bounds the rounds by re-solved pieces
+  (deterministic with `work_limit`, the default since 1.1.4; with `work_limit=None` the rounds and programs still stop
+  on the clock). With it and 1.1.4's `cg_rounds='auto'` the deterministic default takes about the time of the
+  wall-clock mode `work_limit=None, region_time=20` (GB10; overflow / seconds): pci_bridge32_b 31387 / 343
+  (29532 / 253), des_perf_a 7637 / 68 (7497 / 177), matrix_mult_b 4917 / 305 (5203 / 256), edit_dist_a 67687 / 406
+  (66708 / 429). Routes are bit-identical across aarch64 machines; x86 and aarch64 can give different routes of the
+  same overflow.
 - route: `global_route(hotspot=True)` (off by default) on the default pattern engine too: `attar.naive.hotspot.repair`
   on its routes when overflow remains, `hotspot_params` as with cugr. With `hotspot=False` the routes are bit for bit
   1.1.4's.
