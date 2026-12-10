@@ -614,7 +614,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     (with work_limit=None only);
     grow / grow_steps / min_gain: after two rounds that lowered the overflow by less than min_gain of it, regions
     (margin, side, nets) grow by grow, at most grow_steps times; then it stops; time_budget: seconds after which no
-    new round starts (None: no limit; with the timing guard's tries, for all of them together); cg_rounds: column generation rounds per region (0: off); slack: a region's
+    new round starts (None: no limit; with the timing guard's tries, for all of them together); cg_rounds: column generation rounds per region (0: off; 'auto', the default: 0 with work_limit, whose column
+    generation runs to its end and takes most of the time on congested designs, 10 with work_limit=None); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
     torch.get_num_threads(), each worker single-threaded); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
@@ -625,7 +626,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     lowers the overflow by less than cap_gain of it, uncapped ones again; the capped rounds are not counted in rounds).
     work_limit: 50 (the default): deterministic, the same routes for the same input under any load (within one CPU
     architecture: x86 and aarch64 can differ): each integer program stops after that many branch-and-bound nodes, the
-    LPs and column generation run to their end, time_budget is ignored, and wl_cap='auto' caps by size only
+    LPs run to their end (no column generation: cg_rounds), time_budget is ignored, and wl_cap='auto' caps by size only
     (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
@@ -735,7 +736,7 @@ def _one_thread():
 
 def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
-            cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
+            cand_rounds=12, min_rounds=3, cg_rounds='auto', slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
             pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
             cap_nets=10000, capacity=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
@@ -791,6 +792,8 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
         # not counted in rounds); else uncapped throughout
         if work_limit is not None:                   # (deterministic: no wall clock in any decision)
             time_budget = None
+        if isinstance(cg_rounds, str):              # 'auto': no column generation with work_limit (its LPs run to
+            cg_rounds = 0 if work_limit is not None else 10     # their end: most of the time on large regions)
         auto = isinstance(wl_cap, str) and (time_budget is not None or work_limit is not None)
         cap, capped, n_capped = (None, False, 0) if isinstance(wl_cap, str) else (wl_cap, False, 0)
         rd = -1
