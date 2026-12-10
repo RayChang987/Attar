@@ -9,7 +9,7 @@ Fixes
   pins, silently (ICCAD 2025 aes, cadc1007's changelist: TNS -11776 ps instead of -230 ps). Latencies on removed
   pins are dropped with a warning, given after the timers are released (`d.pin_latency_dropped`, 0 on a new
   design, counts the removed pins that had one, once over both copies); `d.debuffer()` goes through the same path. Other constraints are by cell or port index
-  (not renumbered) and were not affected.
+  (not renumbered) and were not affected. `pin_latency_dropped` and the warning are in `docs/api.md` (Design).
 
 ## 1.1.5
 

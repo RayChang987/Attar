@@ -48,6 +48,11 @@ environment variables.
 | `macro_grid(mac)`, `tracks()` | positions that put macro pins on tracks; `{(axis, layer): (start, step)}` |
 | `set_io`, `fix_macros`, `release_macros`, `set_floorplan` | for engines: write an answer as a fact |
 
+Attribute `pin_latency_dropped` (int, 0 on a new design): how many pin clock latencies (timing.json `pin_latency`)
+netlist edits have dropped because their pins were removed (`remove_cell`); the other pins' latencies follow the
+edit's renumbering. An edit that drops any warns (`UserWarning`: `netlist edit: N pin clock latencies dropped`) once
+its timers are released.
+
 ### TimingResult
 
 Attributes: `wns`, `tns`, `whs`, `ths` (worst and total negative slack, setup and hold, ps; `wns` and `whs` are 0
