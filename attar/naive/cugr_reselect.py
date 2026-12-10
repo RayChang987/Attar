@@ -25,7 +25,9 @@ import torch
 @contextlib.contextmanager
 def _deterministic():
     """torch's deterministic algorithms within: on CUDA index_add and the indexing backward then accumulate in a
-    fixed order (sorted, not float atomics), so a round's choices are bitwise the same from run to run."""
+    fixed order (sorted, not float atomics), so a round's choices are bitwise the same from run to run.
+    torch.use_deterministic_algorithms is process-global: other threads using torch during the joint choice run under
+    it too (and can warn or take slower deterministic kernels)."""
     prev, warn = torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled()
     torch.use_deterministic_algorithms(True, warn_only=True)
     try:
