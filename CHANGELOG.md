@@ -17,6 +17,12 @@ Changes
   pl_u80 bp_quad -25%; vias -0.3 to -7.7%, wirelength down by up to 5% (netcard with `timing=True`: +0.03 to
   +0.26%); WNS never worse, TNS unchanged or better (bp_quad -10%). Routes without overflow are not touched (156
   designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.9.
+  Deterministic by default: `work_limit=50` (each integer program stops after 50 branch-and-bound nodes, LPs and
+  column generation run to their end, no decision reads the clock), the same routes under any load within one CPU
+  architecture; `work_limit=None` is the opt-in wall-clock mode (`time_limit`, `time_budget`). Region workers:
+  `torch.get_num_threads()` processes, each single-threaded. The routing capacity is built once per call; the
+  per-unit Python loops (job building, run splitting, piece cost) are vectorized (same routes). `timing=1` /
+  `np.bool_` are flags (they were taken as a weight array and raised IndexError); weights must have shape (E,).
 
 ## 1.1.3
 

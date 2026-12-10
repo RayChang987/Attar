@@ -132,6 +132,18 @@ class HotspotTest(unittest.TestCase):
         self.assertIs(rt3, self.rt)
         self.assertEqual(hs3['timing_frozen_nets'], self.rt.E)
 
+    def test_timing_scalar(self):
+        """timing=1 / np.bool_ are flags as True / False (not per-net weights, which raised IndexError); weights of the
+        wrong shape are refused."""
+        for t, ref in ((1, self.hs), (np.bool_(True), self.hs), (0, None), (np.bool_(False), None)):
+            rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=t)
+            if ref is None:
+                self.assertNotIn('timing_frozen_nets', hs3)
+            else:
+                self.assertTrue(np.array_equal(rt3.seg, self.rt2.seg))
+        with self.assertRaises(ValueError):
+            hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(3))
+
 
 class CugrHotspotTest(unittest.TestCase):
     @classmethod

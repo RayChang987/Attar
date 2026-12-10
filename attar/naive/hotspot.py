@@ -245,21 +245,16 @@ def _cost(route, W, H, L, terms, via_weight):
     r = np.asarray(route, np.int64)
     pl = r[r < NH + NV]; vz = r[r >= NH + NV]
     # nodes touched by a via or a terminal end a straight run
-    stop = set((vz - NH - NV).tolist()) | set((vz - NH - NV + H * W).tolist()) | set(terms)
-    s = set(pl.tolist())
-    cont = 0
-    for e in pl.tolist():
-        if e < NH:
-            r = e % (H * (W - 1)); x = r % (W - 1)
-            nxt, ok = e + 1, x + 1 < W - 1
-            bb = (e // (H * (W - 1)) * H + r // (W - 1)) * W + x + 1
-        else:
-            q = e - NH
-            r = q % ((H - 1) * W); y = r // W
-            nxt, ok = e + W, y + 1 < H - 1
-            bb = (q // ((H - 1) * W) * H + y + 1) * W + r % W
-        if ok and nxt in s and bb not in stop:
-            cont += 1
+    stop = np.concatenate([vz - NH - NV, vz - NH - NV + H * W, np.asarray(list(terms), np.int64).reshape(-1)])
+    hz = pl < NH
+    rh = pl % (H * (W - 1)); xh = rh % (W - 1)
+    q = pl - NH
+    rv = q % ((H - 1) * W); yv = rv // W
+    nxt = np.where(hz, pl + 1, pl + W)
+    ok = np.where(hz, xh + 1 < W - 1, yv + 1 < H - 1)
+    bb = np.where(hz, (pl // (H * (W - 1)) * H + rh // (W - 1)) * W + xh + 1,
+                  (q // ((H - 1) * W) * H + yv + 1) * W + rv % W)
+    cont = int((ok & np.isin(nxt, pl) & ~np.isin(bb, stop)).sum())
     runs = len(pl) - cont
     return len(pl), len(vz), runs, len(pl) + runs + via_weight * len(vz)
 
@@ -575,37 +570,34 @@ def _segments(w, v, pins, tile, X0, Y0):
     v = np.unique(v, axis=0) if len(v) else v.reshape(0, 3)
     ends = np.concatenate([w[:, 1:], np.stack([w[:, 1], w[:, 2] + (w[:, 0] == 0), w[:, 3] + (w[:, 0] == 1)], 1)])
     nodes, deg = np.unique(ends, axis=0, return_counts=True)
-    stop = set(map(tuple, nodes[deg >= 3].tolist()))
-    for l, x, y in v.tolist():
-        stop.add((l, x, y)); stop.add((l + 1, x, y))
-    for p in pins:
-        stop.add(tuple(p))
+    pins = np.asarray(pins, np.int64).reshape(-1, 3)
+    stop = np.concatenate([nodes[deg >= 3], v, v + [1, 0, 0], pins])
+    B = int(max(stop.max() if len(stop) else 0, w[:, 1:].max() if len(w) else 0)) + 2
+    key = lambda l, x, y: (l * B + x) * B + y  # noqa: E731
+    skey = key(stop[:, 0], stop[:, 1], stop[:, 2])
     out = []
     c = lambda q, o: q * tile + tile // 2 + o  # noqa: E731
     for dr in (0, 1):
         q = w[w[:, 0] == dr]
         if not len(q):
             continue
-        # sort by (layer, line, position)
+        # sort by (layer, line, position); a run ends at a gap, a new line or layer, or a node in stop
         line = q[:, 3] if dr == 0 else q[:, 2]; pos = q[:, 2] if dr == 0 else q[:, 3]
         o = np.lexsort((pos, line, q[:, 1]))
         q, line, pos = q[o], line[o], pos[o]
-        start = 0
-        for i in range(len(q)):
-            end = i + 1 == len(q) or q[i + 1, 1] != q[i, 1] or line[i + 1] != line[i] or pos[i + 1] != pos[i] + 1
-            if not end:
-                nxt = (q[i, 1], pos[i] + 1, line[i]) if dr == 0 else (q[i, 1], line[i], pos[i] + 1)
-                end = nxt in stop
-            if end:
-                l = int(q[i, 1]); a, b = int(pos[start]), int(pos[i]) + 1; ln = int(line[i])
-                if dr == 0:
-                    out.append((c(a, X0), c(ln, Y0), l + 1, c(b, X0), c(ln, Y0), l + 1))
-                else:
-                    out.append((c(ln, X0), c(a, Y0), l + 1, c(ln, X0), c(b, Y0), l + 1))
-                start = i + 1
-    for l, x, y in v.tolist():
-        out.append((c(x, X0), c(y, Y0), l + 1, c(x, X0), c(y, Y0), l + 2))
-    return np.asarray(out, np.int64).reshape(-1, 6)
+        end = np.ones(len(q), bool)
+        end[:-1] = (q[1:, 1] != q[:-1, 1]) | (line[1:] != line[:-1]) | (pos[1:] != pos[:-1] + 1)
+        nk = key(q[:, 1], pos + 1, line) if dr == 0 else key(q[:, 1], line, pos + 1)
+        end |= np.isin(nk, skey)
+        ei = np.nonzero(end)[0]
+        si = np.concatenate([[0], ei[:-1] + 1])
+        l, a, b, ln = q[ei, 1] + 1, c(pos[si], X0 if dr == 0 else Y0), c(pos[ei] + 1, X0 if dr == 0 else Y0), line[ei]
+        if dr == 0:
+            out.append(np.stack([a, c(ln, Y0), l, b, c(ln, Y0), l], 1))
+        else:
+            out.append(np.stack([c(ln, X0), a, l, c(ln, X0), b, l], 1))
+    out.append(np.stack([c(v[:, 1], X0), c(v[:, 2], Y0), v[:, 0] + 1, c(v[:, 1], X0), c(v[:, 2], Y0), v[:, 0] + 2], 1))
+    return np.concatenate([np.asarray(o_, np.int64).reshape(-1, 6) for o_ in out])
 
 
 # ---------------------------------------------------------------------------------------------------- the pass
@@ -618,21 +610,24 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     seconds. rounds: hotspot rounds at most (stops when one brings no improvement); margin: gcells around the
     overflowing edges; max_side: a region's largest side; max_nets: re-solved nets per region at most; cand_rounds /
     min_rounds: negotiation rounds generating the candidates (at least min_rounds once overflow-free); via_weight: a
-    via's cost in gcells of wire (secondary objective, after overflow); time_limit: seconds per integer program;
+    via's cost in gcells of wire (secondary objective, after overflow); time_limit: seconds per integer program
+    (with work_limit=None only);
     grow / grow_steps / min_gain: after two rounds that lowered the overflow by less than min_gain of it, regions
     (margin, side, nets) grow by grow, at most grow_steps times; then it stops; time_budget: seconds after which no
     new round starts (None: no limit; with the timing guard's tries, for all of them together); cg_rounds: column generation rounds per region (0: off); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
-    the CPU count); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
-    'auto', the default: uncapped, except under a time_budget that 20 rounds at the first round's pace would
+    torch.get_num_threads(), each worker single-threaded); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
+    'auto', the default: with work_limit, capped (0) from the first round when it re-solves cap_nets (region, net)
+    pairs or more, else uncapped; with work_limit=None, uncapped except under a time_budget that 20 rounds at the first round's pace would
     exceed: then rounds with wl_cap=0 (much faster on large designs) from the second (from the first when it
     re-solves cap_nets (region, net) pairs or more, judged before solving it), and from the first of them that
     lowers the overflow by less than cap_gain of it, uncapped ones again; the capped rounds are not counted in rounds).
-    work_limit: None (the default): each region's programs stop at time_limit seconds (wall clock), and time_budget
-    ends the rounds, so a loaded or slower machine can give other routes. A number: deterministic instead, the same
-    routes on any machine and load: each integer program stops after that many branch-and-bound nodes, the LPs and
-    column generation run to their end, time_budget is ignored, and wl_cap='auto' caps by size only (cap_nets).
+    work_limit: 50 (the default): deterministic, the same routes for the same input under any load (within one CPU
+    architecture: x86 and aarch64 can differ): each integer program stops after that many branch-and-bound nodes, the
+    LPs and column generation run to their end, time_budget is ignored, and wl_cap='auto' caps by size only
+    (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
+    time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
     (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
@@ -641,10 +636,17 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     the routes are returned as they were. None: timing-blind (as on a design without timing). Or an array (E,) of per-net weights (frozen: weight >= freeze_w; no guard).
     stats then also hold timing_frozen_nets, timing_freeze_w and, when timed, wns / tns before and after
     (wns_before, tns_before, wns, tns) and timing_tries (per try: freeze_w, frozen nets, overflow_3d, wns, tns)."""
-    if timing is None or timing is False:
+    from ..rules import routing as R
+    kw['capacity'] = kw.get('capacity') or R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)   # (once)
+    if not isinstance(timing, str) and np.ndim(timing) == 0:
+        timing = bool(timing)                        # (timing=1, np.bool_: a flag, not weights)
+    if timing is False:
         return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
     if not isinstance(timing, (bool, str)):
         nw = np.asarray(timing, np.float64)
+        if nw.shape != (routes.E,):
+            raise ValueError('hotspot.repair: timing weights must have shape (%d,) (one per net), not %s'
+                             % (routes.E, nw.shape))
         rt, st = _repair(d, routes, pos, adjustment, layers, frozen=nw >= freeze_w, verbose=verbose, **kw)
         st.update(timing_frozen_nets=int((nw >= freeze_w).sum()), timing_freeze_w=freeze_w)
         return rt, st
@@ -652,7 +654,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
         d.require('sta')
     except MissingFacts:
         return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
-    if _overflow_3d(d, routes, pos, adjustment, layers) <= 0:     # (nothing to repair: not timed)
+    if _overflow_3d(routes, kw['capacity']) <= 0:     # (nothing to repair: not timed)
         return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
     from .tdgr import pin_weights
     tm0 = d.timing(pos, routes=routes)
@@ -688,9 +690,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     return rt, st
 
 
-def _overflow_3d(d, routes, pos, adjustment, layers):
-    from ..rules import routing as R
-    g, h3, v3 = R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)
+def _overflow_3d(routes, capacity):
+    g, h3, v3 = capacity
     nx, ny = int(g['nx']), int(g['ny'])
     U = _to_units(routes, g)
     L = max(g['layers'][1] + 1, int(U.w[:, 2].max()) + 1 if len(U.w) else 0, int(U.v[:, 1].max()) + 2 if len(U.v) else 0)
@@ -714,18 +715,41 @@ def _pool(workers):
             if k == '__spec__' and saved[k] is not None and saved[k].name.endswith('__main__'):
                 continue                             # (python -m pkg: workers skip a '__main__' module by name)
             setattr(main, k, None) if k == '__spec__' else delattr(main, k)
-        return mp.get_context('spawn').Pool(workers)
+        env = {k: os.environ.get(k) for k in _THREAD_ENV}
+        os.environ.update({k: '1' for k in _THREAD_ENV})     # (each worker single-threaded: HiGHS, BLAS, OpenMP)
+        try:
+            return mp.get_context('spawn').Pool(workers, initializer=_one_thread)
+        finally:
+            for k, v in env.items():
+                os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)
     finally:
         for k, v in saved.items():
             setattr(main, k, v)
 
 
+_THREAD_ENV = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'BLIS_NUM_THREADS',
+               'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS')
+
+
+def _one_thread():
+    """A region worker's initializer: its thread pools at one thread (workers x threads stays at the pool size)."""
+    try:
+        from threadpoolctl import threadpool_limits
+        threadpool_limits(1)
+    except ImportError:
+        pass
+    import sys
+    if 'torch' in sys.modules:
+        sys.modules['torch'].set_num_threads(1)
+
+
 def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin=3, max_side=24, max_nets=400,
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds=10, slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
-            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=None,
-            cap_nets=10000):
-    """repair's timing-blind pass (frozen: per net, True keeps its routes)."""
+            pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
+            cap_nets=10000, capacity=None):
+    """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
+    None)."""
     from ..route.groutes import GlobalRoutes
     from ..rules import routing as R
     try:
@@ -733,7 +757,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     except ImportError:                              # pragma: no cover
         raise ImportError('attar.naive.hotspot needs scipy >= 1.9 (scipy.optimize.milp, HiGHS)') from None
     t0 = time.time()
-    g, h3, v3 = R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)
+    g, h3, v3 = capacity or R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)
     lo0, hi0 = g['layers']
     tile, nx, ny = int(g['tile']), int(g['nx']), int(g['ny'])
     X0, Y0 = int(g['die'][0]), int(g['die'][1])
@@ -766,7 +790,9 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     pgy = np.where(pin_ok, (pg[:, 1] - Y0 - tile // 2) // tile, -1)
     pin_ok &= routes.routed()[p_net]
     changed = np.zeros(E, bool)
-    workers = workers or os.cpu_count() or 1
+    if not workers:                                  # (torch's thread count: the cores the caller lets us use)
+        import torch
+        workers = max(1, min(torch.get_num_threads(), os.cpu_count() or 1))
     pool = _pool(workers)
     try:
         stage, stall = 0, 0
@@ -855,7 +881,8 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     pp = np.searchsorted(p_net[pin_idx], np.arange(E + 1))
     segs, snet = [], []
     for n in cn.tolist():
-        pins = [(int(pl[p] - 1), int(pgx[p]), int(pgy[p])) for p in pin_idx[pp[n]:pp[n + 1]]]
+        ix = pin_idx[pp[n]:pp[n + 1]]
+        pins = np.stack([pl[ix] - 1, pgx[ix], pgy[ix]], 1)
         s = _segments(U.w[wp[n]:wp[n + 1], 1:], U.v[vp[n]:vp[n + 1], 1:], pins, tile, X0, Y0)
         segs.append(s); snet.append(np.full(len(s), n, np.int64))
     keep = ~changed[routes.seg_net]
@@ -927,28 +954,39 @@ def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx,
     pi = pi[mov_net[p_net[pi]]]
     rp = regmap[pgy[pi], pgx[pi]]
     pi, rp = pi[rp >= 0], rp[rp >= 0]
+    # per movable (region, net): its inside wires, vias and terminals (crossing wires' ends inside, pins), the nets of
+    # a region in the order of their first wire / via / pin (packed keys region * MK + net)
+    MK = int(max(E1, int(wn.max()) + 1 if len(wn) else 0, int(vv[:, 0].max()) + 1 if len(vv) else 0)) + 1
+    pk = np.unique(np.asarray([rr * MK + n for rr, s_ in sel.items() for n in s_], np.int64))
+    a_, b_, n_ = r1[wi], r2[wi], wn[wi]
+    ka, kb = a_ * MK + n_, b_ * MK + n_
+    ina, inb = (a_ >= 0) & np.isin(ka, pk), (b_ >= 0) & np.isin(kb, pk)
+    m_in = (a_ == b_) & ina
+    m_ta, m_tb = (a_ != b_) & ina, (a_ != b_) & inb
+    kv = rv[vi] * MK + vv[vi, 0]
+    m_v = np.isin(kv, pk)
+    kp = rp * MK + p_net[pi]
+    m_p = np.isin(kp, pk)
+    j = np.arange(len(wi)); nW = len(wi); nV = len(vi)
+    t_key = np.concatenate([ka[m_ta], kb[m_tb], kp[m_p]])
+    t_val = np.concatenate([w[wi[m_ta]][:, 2:5], np.stack([w[wi[m_tb], 2], x2[wi[m_tb]], y2[wi[m_tb]]], 1),
+                            np.stack([pl[pi[m_p]] - 1, pgx[pi[m_p]], pgy[pi[m_p]]], 1)]).astype(np.int64)
+    ev_key = np.concatenate([ka[m_in], t_key[:m_ta.sum() + m_tb.sum()], kv[m_v], kp[m_p]])
+    ev_rank = np.concatenate([j[m_in], j[m_ta], j[m_tb], nW + np.nonzero(m_v)[0], nW + nV + np.nonzero(m_p)[0]])
+    o_ = np.lexsort((ev_rank, ev_key))
+    ks, rs = ev_key[o_], ev_rank[o_]
+    st_ = np.ones(len(ks), bool); st_[1:] = ks[1:] != ks[:-1]
+    keys_f, ranks_f = ks[st_], rs[st_]
+    def groups(k, val):
+        o2 = np.argsort(k, kind='stable'); k = k[o2]; val = val[o2]
+        u, i0 = np.unique(k, return_index=True)
+        return dict(zip(u.tolist(), np.split(val, i0[1:])))
+    g_e = groups(ka[m_in], wi[m_in])
+    g_v = groups(kv[m_v], vi[m_v])
+    g_t = groups(t_key, t_val)
     per = {rr: {} for rr in sel}
-
-    def ent(rr, n):
-        return per[rr].setdefault(n, ([], [], []))           # edges, vias, terms (global tuples)
-    for i in wi.tolist():
-        n = int(wn[i]); a, b = int(r1[i]), int(r2[i])
-        if a == b:
-            if (a, n) in pair:
-                ent(a, n)[0].append(i)
-        else:
-            if a >= 0 and (a, n) in pair:
-                ent(a, n)[2].append((int(w[i, 2]), int(w[i, 3]), int(w[i, 4])))
-            if b >= 0 and (b, n) in pair:
-                ent(b, n)[2].append((int(w[i, 2]), int(x2[i]), int(y2[i])))
-    for i in vi.tolist():
-        rr = int(rv[i]); n = int(vv[i, 0])
-        if (rr, n) in pair:
-            ent(rr, n)[1].append(i)
-    for i, rr in zip(pi.tolist(), rp.tolist()):
-        n = int(p_net[i])
-        if (rr, n) in pair:
-            ent(rr, n)[2].append((int(pl[i] - 1), int(pgx[i]), int(pgy[i])))
+    for k in keys_f[np.argsort(ranks_f, kind='stable')].tolist():
+        per[k // MK][k % MK] = (g_e.get(k, ()), g_v.get(k, ()), g_t.get(k, np.zeros((0, 3), np.int64)))
     for rr in range(nreg):
         if rr not in sel:
             continue
@@ -959,16 +997,16 @@ def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx,
         NH = L * H * (W - 1); NV = L * (H - 1) * W
         nets = []
         for n, (ei, vi_, ts) in per[rr].items():
-            if not ei:
+            if not len(ei):
                 continue
             ei = np.asarray(ei, np.int64)
             q = w[ei]
             lx, ly = q[:, 3] - x0, q[:, 4] - y0
             eid = np.where(q[:, 1] == 0, (q[:, 2] * H + ly) * (W - 1) + lx, NH + (q[:, 2] * (H - 1) + ly) * W + lx)
-            if vi_:
+            if len(vi_):
                 qv = vv[np.asarray(vi_, np.int64)]
                 eid = np.concatenate([eid, NH + NV + (qv[:, 1] * H + qv[:, 3] - y0) * W + qv[:, 2] - x0])
-            tl = np.asarray(sorted(set(ts)), np.int64).reshape(-1, 3)
+            tl = np.unique(np.asarray(ts, np.int64).reshape(-1, 3), axis=0)
             tid = (tl[:, 0] * H + tl[:, 2] - y0) * W + tl[:, 1] - x0
             nets.append((n, eid.astype(np.int64), tid.astype(np.int64)))
         if not nets:
