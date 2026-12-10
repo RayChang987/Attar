@@ -208,7 +208,8 @@ def arrays(d, c_master=None):
     from .library import design_arrays
     used = _used_masters(d, c_master)
     # kept on the design: a timer rebuilt after a netlist edit or a resize with the same masters needs the same arrays
-    key = (len(d.names['masters']), None if c_master is None else tuple(sorted(used)))
+    # (the whole master list, not only its length: a list rewritten at the same length does not hit)
+    key = (tuple(d.names['masters']), None if c_master is None else tuple(sorted(used)))
     hit = getattr(d, '_timing_arrays', None)
     if hit is not None and hit[0] == key:
         return hit[1]
@@ -244,7 +245,7 @@ def arrays_min(d):
         return None
     from .library import design_arrays
     used = _used_masters(d)
-    key = (len(d.names['masters']), None)
+    key = (tuple(d.names['masters']), None)
     hit = getattr(d, '_timing_arrays_min', None)
     if hit is not None and hit[0] == key:
         return hit[1]

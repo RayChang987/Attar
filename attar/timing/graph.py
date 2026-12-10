@@ -27,7 +27,7 @@ class GraphMixin:
         self.t_thr = T(t['a_thr']) if 'a_thr' in t else T(np.tile(dflt, (len(t['a_master']), 1, 1)))
         self.t_val, self.t_n = T(t['a_val']), T(t['a_n'].astype(np.int64))
         self.n_lib, self.lmin = len(t['a_master']), 0
-        self._n_masters = len(self.d.names['masters'])           # (Timer.resized: the arrays' version)
+        self._masters = tuple(self.d.names['masters'])           # (Timer.resized: the arrays' version)
         if tmin is not None:
             thr_e = T(tmin['a_thr']) if 'a_thr' in tmin else T(np.tile(dflt, (len(tmin['a_master']), 1, 1)))
             self.t_ix1, self.t_ix2, self.t_val = (_stack_tables(self.t_ix1, T(tmin['a_ix1'])),

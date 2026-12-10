@@ -16,52 +16,41 @@ sys.path.insert(0, os.path.dirname(__file__))
 class ResizeArcIdsTest(unittest.TestCase):
 
     def test_master_swap_with_equal_arc_count(self):
+        """A resize frees master m1 (cell c1 to a used equivalent); then c2, alone on m2, goes to m1: m2 is freed, m1
+        used again, and the used masters' arc count stays (what the arrays held before 1.1.7: the ids of the masters
+        between m1 and m2 shifted while the timer was updated in place). Incremental timing equals a fresh timer."""
         from common import SMALL, need
         from attar.timing import ir as timing_mod
         d = need(SMALL)
         d.timing()
         names = d.names['masters']
-        old = timing_mod.arrays(d)[0]['a_master'].astype(np.int64)
-        tried = 0
-        for c in torch.nonzero(d.movable).flatten().tolist():   # a master with one user, swapped to an unused one
-            cm = np.asarray(d.raw['c_master']).astype(np.int64)
-            m = int(cm[c])
-            if (cm == m).sum() != 1:
-                continue
-            used = {names[int(k)] for k in set(cm.tolist()) if k >= 0}
-            for n in d.equivalents(c):
-                if n in used:
+        used_arcs = lambda cm: timing_mod.arrays(d, c_master=cm)[0]['a_master'].astype(np.int64)  # noqa: E731
+        cm = np.asarray(d.raw['c_master']).astype(np.int64)
+        found = None
+        for c1, m1, n1 in self._sole_users(d):
+            i1 = names.index(m1)
+            cmA = cm.copy(); cmA[c1] = names.index(n1)
+            old = used_arcs(cmA)
+            for c2 in torch.nonzero(d.movable).flatten().tolist():
+                i2 = int(cmA[c2])
+                if c2 == c1 or i2 == i1 or (cmA == i2).sum() != 1 or m1 not in d.equivalents(c2):
                     continue
-                cm2 = cm.copy()
-                if n in names:
-                    cm2[c] = names.index(n)
-                    new = timing_mod.arrays(d, c_master=cm2)[0]['a_master'].astype(np.int64)
-                    if len(new) != len(old):
-                        continue
-                tried += 1
-                if tried > 40:
-                    self.skipTest('no such swap found')
-                T = d._timer
-                d.resize([c], [n])
-                lo, hi = sorted((m, int(d.raw['c_master'][c])))
-                if ((old > lo) & (old < hi)).any():     # used masters in between: the ids would shift (before 1.1.7)
+                cmB = cmA.copy(); cmB[c2] = i1
+                lo, hi = sorted((i1, i2))
+                if len(used_arcs(cmB)) == len(old) and ((old > lo) & (old < hi)).any():
+                    found = (c1, n1, c2, m1)
                     break
-                d.resize([c], [names[m]])                                       # not this one: back
-                if d._timer is not T or d._timer is None:
-                    d._release_timers('test', main=True)
-                d.timing()
-            else:
-                continue
-            break
-        else:
-            self.skipTest('no such swap in this design')
-        r = d.timing()
-        inc = (r.wns, r.tns, r.timer.amax.clone())
-        d._release_timers('test', main=True)
-        f = d.timing()
-        self.assertEqual(inc[1], f.tns)
-        self.assertEqual(inc[0], f.wns)
-        self.assertTrue(torch.equal(inc[2], f.timer.amax))
+            if found:
+                break
+        if found is None:
+            self.skipTest('no such pair of swaps in this design')
+        c1, n1, c2, m1 = found
+        T = d._timer
+        d.resize([c1], [n1])
+        d.timing()
+        d.resize([c2], [m1])
+        self.assertIs(d._timer, T)                     # in place: no master new to the design
+        self._exact(d, [c1, c2], [n1, m1])
 
     def _exact(self, d, cells, masters):
         """d's timing (incremental) equals a fresh timer on d and on the design loaded again and resized alike."""
@@ -150,6 +139,22 @@ class ResizeArcIdsTest(unittest.TestCase):
                 d.timing()
         cells = sorted(cur)
         self._exact(d, cells, [cur[c] for c in cells])
+
+    def test_master_list_rewritten_rebuilds(self):
+        """Timer.resized and the arrays' cache compare the whole master list: one rewritten at the same length (not
+        a path Attar takes; the list only grows) is not taken for the old one."""
+        from common import SMALL, need
+        from attar.timing import ir as timing_mod
+        d = need(SMALL)
+        d.timing()
+        a0 = timing_mod.arrays(d)
+        names = d.names['masters']
+        names[0], names[1] = names[1], names[0]
+        try:
+            self.assertIsNot(timing_mod.arrays(d), a0)
+            self.assertFalse(d._timer.resized([]))
+        finally:
+            names[0], names[1] = names[1], names[0]
 
 
 if __name__ == '__main__':

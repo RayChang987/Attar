@@ -11,10 +11,13 @@ Fixes
   master of the design's master list (`d.names['masters']`, which only grows; on every zoo design with a library it
   is exactly the used masters when loaded), Late and Early alike, so a resize never shifts an arc id: freeing a master
   updates the timer in place, and only a master new to the design rebuilds it. Arc ids depend on the design's state
-  only, not on what was timed before; `Timer.resized` checks the master list's length (O(1)) for new masters. An
+  only, not on what was timed before; `Timer.resized` and the arrays' cache compare the whole master list (a list rewritten at the
+  same length is not taken for the old one). An
   interim fix that rebuilt the timer whenever the used masters changed was exact but made gate sizing rebuild on most
   resizes (NVDLA greedy sizing stalled for hours). Netlist edits (`attar.timing.inplace`) already remapped the ids
   (`lib_map`) and were not affected.
+  `tests/test_resize_arcs.py` reaches the equal-arc-count swap (one resize frees a master, a second brings it back
+  in place of another); it fails on 1.1.6.
 
 ## 1.1.6
 

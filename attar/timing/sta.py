@@ -123,11 +123,12 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         d = self.d
         a = d.raw
         t, functions, arc_when = timing_mod.arrays(d)
-        if len(d.names['masters']) != self._n_masters or len(t['a_master']) != self.n_lib:
+        if tuple(d.names['masters']) != self._masters or len(t['a_master']) != self.n_lib:
             return False                                # a master new to the design: its tables are not on the
             #                                             device. The arrays hold every master of the design
-            #                                             (ir._used_masters), a function of the master list, which
-            #                                             only grows: as long as are its length, so are the arc ids
+            #                                             (ir._used_masters), a function of the master list: the
+            #                                             same list (compared whole, not trusted to only grow), the
+            #                                             same arc ids
         tmin = self._min_arrays(d, t) if self.lmin else None
         lib_id, fr, to, atype, asense_lib = self._arcs_all
         cells = np.unique(np.asarray(cells, np.int64))
