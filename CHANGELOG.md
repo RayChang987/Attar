@@ -3,25 +3,24 @@
 ## 1.1.5
 
 Changes
-- naive.hotspot: `work_limit=N` (off by default): deterministic repair, the same routes on every machine of one CPU
-  architecture and under any load (integer programs node-limited, no wall clock in any decision; bit-identical on two
-  aarch64 machines, but x86 and aarch64 can give different routes of the same overflow); `work_budget` bounds the
-  rounds by re-solved pieces. Opt-in reproducibility mode: lower overflow than the time-budgeted default but slower (work_limit=50:
-  des_perf_a 1.7x, matrix_mult_b 1.8x, edit_dist_a 8.6x the time of `time_budget=1800`); impractical on netcard_fast.
-  `work_budget` alone is not deterministic (the rounds and integer programs still stop on the clock).
+- naive.hotspot: `work_budget` bounds the rounds by re-solved pieces (deterministic with `work_limit`, the default
+  since 1.1.4; with `work_limit=None` the rounds and programs still stop on the clock). The deterministic default is
+  slower than the wall-clock mode with a budget (work_limit=50 vs `work_limit=None, time_budget=1800`: des_perf_a
+  1.7x, matrix_mult_b 1.8x, edit_dist_a 8.6x the time, at lower overflow; netcard_fast over 4 hours: bound it with
+  `work_budget` or use the wall-clock mode). Routes are bit-identical across aarch64 machines; x86 and aarch64 can
+  give different routes of the same overflow.
 - route: `global_route(hotspot=True)` (off by default) on the default pattern engine too: `attar.naive.hotspot.repair`
   on its routes when overflow remains, `hotspot_params` as with cugr. With `hotspot=False` the routes are bit for bit
   1.1.4's.
-- naive.hotspot: `region_time=T` (20 s by default; `region_time=None` is the closest to 1.1.4's behaviour, though
-  the faster negotiation below leaves the integer programs different time, so `hotspot=True` routes are not bit for
-  bit 1.1.4's either way; with `hotspot=False` they are): a per-region time budget (negotiation <= 0.4 T, then column
-  generation and the integer programs in what is left), so rounds wait less on one large region. T=20 vs 1.1.4
-  (time_budget 1800): edit_dist_a 540 s / overflow 66439 (640-665 s / 68024-68191), des_perf_a 182 s (229 s), fft_b
-  101 s (120 s), superblue12 overflow 50605 (56910); netcard_fast overflow -1% (mean of 4 runs). Zoo (89 designs, with the negotiation speed-up): 7 better, 2 worse
-  (nangate45 bp_be_top overflow +0.2%, bp_fe_top vias +3.3%), 80 the same; overflow-free designs keep their routes.
+- naive.hotspot: `region_time=T` (None by default; wall-clock mode only, `work_limit=None`): a per-region time budget
+  (negotiation <= 0.4 T, checked between nets, then column generation and the integer programs in what is left), so
+  rounds wait less on one large region. T=20 vs 1.1.4's wall-clock mode (time_budget 1800): edit_dist_a 540 s /
+  overflow 66439 (640-665 s / 68024-68191), des_perf_a 182 s (229 s), fft_b 101 s (120 s), superblue12 overflow
+  50605 (56910); worse on nangate45 bp_be_top (overflow +0.2%) and bp_fe_top (vias +3.3%). `region_time=None` is
+  only the closest to 1.1.4's wall-clock routes, not bit for bit.
 - naive.hotspot: the candidate negotiation's Steiner steps search only to a distance limit (raised until a terminal
-  is in reach): the same trees, negotiation 1.3-2.7x faster on large regions (hotspot end to end: test4 -18%,
-  des_perf_a -15%, fft_b -31%, edit_dist_a -7%).
+  is in reach): the same trees (a test compares them with the unbounded search edge for edge), negotiation 1.3-2.7x
+  faster on large regions (hotspot end to end: test4 -18%, des_perf_a -15%, fft_b -31%, edit_dist_a -7%).
 
 ## 1.1.4
 

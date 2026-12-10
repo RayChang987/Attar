@@ -107,13 +107,14 @@ class HotspotTest(unittest.TestCase):
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
 
     def test_region_time(self):
-        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=5.0)
+        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=5.0, work_limit=None)
         self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
         self.assertEqual(hs['vias'], rt.vias())
 
     def test_region_time_none(self):
-        """region_time=None: no per-region budget (1.1.4's behaviour); still less overflow, connected routes."""
-        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=None, timing=None)
+        """region_time=None in the wall-clock mode: no per-region budget; still less overflow, connected routes."""
+        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=None, timing=None,
+                                work_limit=None)
         self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
         self.assertEqual(hs['vias'], rt.vias())
         self.assertTrue((pieces(rt, self.d.raw['n_ptr'])[rt.routed()] == 1).all())
@@ -165,6 +166,30 @@ class HotspotTest(unittest.TestCase):
                 self.assertTrue(np.array_equal(rt3.seg, self.rt2.seg))
         with self.assertRaises(ValueError):
             hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(3))
+
+
+class SteinerLimitTest(unittest.TestCase):
+    def test_bounded_search_same_trees(self):
+        """The Steiner steps' distance-limited Dijkstra (raised until a terminal is reached) gives the trees of the
+        unbounded search, edge for edge, on a region with uneven costs and a run of nets (the running ratio adapts)."""
+        W, H, L = 24, 20, 4
+        okh_l = np.array([False, True, False, True]); okv_l = np.array([False, False, True, False])
+        trees = []
+        for bounded in (True, False):
+            G = hotspot._Graph(W, H, L, okh_l, okv_l)
+            G.bounded = bounded
+            r = np.random.default_rng(7)
+            out = []
+            for _ in range(40):
+                costh = np.where(okh_l[:, None, None], 1 + 3 * r.random((L, H, W - 1)) ** 4, hotspot.INF)
+                costv = np.where(okv_l[:, None, None], 1 + 3 * r.random((L, H - 1, W)) ** 4, hotspot.INF)
+                czb = np.full((L - 1, H, W), 2.0)
+                k = int(r.integers(2, 9))
+                terms = (r.integers(1, L, k) * H + r.integers(0, H, k)) * W + r.integers(0, W, k)
+                out.append(np.sort(G.tree(costh, costv, czb, terms)))
+            trees.append(out)
+        for a, b in zip(*trees):
+            self.assertTrue(np.array_equal(a, b))
 
 
 class CugrHotspotTest(unittest.TestCase):

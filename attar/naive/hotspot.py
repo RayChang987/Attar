@@ -160,6 +160,7 @@ class _Graph:
         self.slot = A.data.astype(np.int64) - 1                  # per CSR slot, its edge (index into eid)
         self.N = N
         self.ratio = 1.5                                         # (path cost / planar distance, running: the limit)
+        self.bounded = True                                      # (False: every search unbounded, for the tests)
 
     def tree(self, costh, costv, czb, terms):
         """Edge ids of a tree over terms (node ids), or [-1] when one cannot be reached."""
@@ -189,7 +190,7 @@ class _Graph:
                 step = max(1, (1 << 18) // len(tr))
                 lb = min(int((np.abs(ty - ry[i:i + step, None]) + np.abs(tx - rx[i:i + step, None])).min())
                          for i in range(0, len(r), step))
-            lim = (lb + 2) * self.ratio * 1.15
+            lim = (lb + 2) * self.ratio * 1.15 if self.bounded else np.inf
             while True:
                 dist, pred, _ = dijkstra(self.A, directed=True, indices=tr, return_predecessors=True, min_only=True,
                                          limit=lim)
@@ -329,8 +330,9 @@ def _solve_region(job):
     czb = np.full((max(L - 1, 0), H, W), float(vw))
     flh = np.floor(ch); flv = np.floor(cv)
     rt_ = job.get('region_time') if job.get('work_limit') is None else None    # (wall clock: not with work_limit)
+    out_of_time = lambda: rt_ is not None and time.time() - t0 > 0.4 * rt_     # noqa: E731 (region_time's share)
     for it in range(job['cand_rounds']):
-        if it and rt_ is not None and time.time() - t0 > 0.4 * rt_:
+        if it and out_of_time():
             break                                   # (region_time: the negotiation's share of it)
         if it:
             hh += job['hist'] * (uh > ch); hv += job['hist'] * (uv > cv)
@@ -338,6 +340,8 @@ def _solve_region(job):
         oh_ = uh > ch; ov_ = uv > cv
         n_rr = 0
         for ci in order:
+            if out_of_time():                       # (within a round too: the first one is bounded as well)
+                break
             r = cur[ci]
             p = r[r < NH + NV]
             if it and not (oh_.reshape(-1)[p[p < NH]].any() or ov_.reshape(-1)[p[p >= NH] - NH].any()):
@@ -658,10 +662,11 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
     work_budget: no new round once the rounds so far re-solved that many pieces in all (deterministic; None: no
     limit); with work_limit, it takes time_budget's place.
-    region_time: seconds per region in all (20, the default; ignored with work_limit; None: no per-region budget, as
-    1.1.4): its negotiation stops at 0.4 of it, the rest goes to column generation (half of it at most) and the
-    integer programs (at most time_limit); rounds then wait less on a single large region (edit_dist_a: 540 s instead
-    of 640-665 s at lower overflow).
+    region_time: None (the default: no per-region budget) or seconds per region in all, with work_limit=None only
+    (wall clock): its negotiation stops at 0.4 of it (checked between nets, so it overruns by one Steiner tree at
+    most), the rest goes to column generation (half of it at most) and the integer programs (at most time_limit);
+    rounds then wait less on a single large region (edit_dist_a, region_time=20: 540 s instead of 640-665 s at lower
+    overflow).
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
     (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
@@ -772,7 +777,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             cand_rounds=12, min_rounds=3, cg_rounds='auto', slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
             pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
             work_budget=None,
-            region_time=20.0, cap_nets=10000, capacity=None):
+            region_time=None, cap_nets=10000, capacity=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
     None)."""
     from ..route.groutes import GlobalRoutes

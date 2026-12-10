@@ -602,8 +602,9 @@ def global_route(d, *args, engine=None, timing=False, **kw):
 
 def _hotspot(d, rt, st, hp, kw):
     """hotspot=True: attar.naive.hotspot.repair on rt when overflow remains (hp: its parameters); the stats then hold
-    the repaired routes' overflow, vias and wirelength, and stats['hotspot'] its own. Routes without overflow are
-    returned as they are."""
+    the repaired routes' overflow, vias and wirelength, and stats['hotspot'] its own; the router's own fields
+    (incremental, nets_rerouted, overflow_initial, la_rounds, ...) describe the routing before the repair. Routes
+    without overflow are returned as they are."""
     if st['overflow_3d'] <= 0:
         return rt, st
     from ..naive.hotspot import repair
