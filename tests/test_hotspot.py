@@ -120,6 +120,28 @@ class HotspotTest(unittest.TestCase):
         self.assertTrue(np.array_equal(rt_on.seg, rt10.seg) and np.array_equal(rt_on.seg_net, rt10.seg_net))
         self.assertTrue(np.array_equal(rt_off.seg, rt0.seg) and np.array_equal(rt_off.seg_net, rt0.seg_net))
 
+    def test_cg_pieces_boundary(self):
+        """cg_pieces is a strict bound: the first round's own piece count turns column generation off, one more on."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None, rounds=1)
+        _, hs = hotspot.repair(self.d, self.rt, cg_pieces=0, **kw)
+        n = hs['pieces_first']
+        self.assertGreater(n, 0)
+        self.assertEqual(hotspot.repair(self.d, self.rt, cg_pieces=n, **kw)[1]['cg_rounds'], 0)
+        self.assertEqual(hotspot.repair(self.d, self.rt, cg_pieces=n + 1, **kw)[1]['cg_rounds'], 10)
+
+    def test_cg_keys(self):
+        """cg_rounds / pieces_first are always in the stats: without overflow (nothing counted) and with
+        work_limit=None ('auto': 10, not counted)."""
+        rt, st = route.global_route(self.d, engine='pattern', verbose=False)
+        self.assertEqual(st['overflow_3d'], 0)
+        _, hs = hotspot.repair(self.d, rt, verbose=False)
+        self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (10, None))
+        _, hs = hotspot.repair(self.d, rt, verbose=False, cg_pieces=0)
+        self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (0, None))
+        _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
+                               rounds=1, region_time=2.0)
+        self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (10, None))
+
     def test_region_time(self):
         rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=5.0, work_limit=None)
         self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])

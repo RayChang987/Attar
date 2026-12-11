@@ -187,7 +187,7 @@ slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', wor
 `work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, column
 generation runs to its end only on small repairs (`cg_rounds='auto'` with `work_limit`: 10 rounds when the first round
 re-solves fewer than `cg_pieces=4000` pieces, counted before solving it, else none, since on many pieces it takes most
-of the time; 10 without `work_limit`; `stats['cg_rounds']` and `stats['pieces_first']` say what was chosen) and no
+of the time; 10 without `work_limit`; `stats['cg_rounds']` and `stats['pieces_first']` (None when not counted) say what was chosen; under the timing guard it is decided once, on the first try) and no
 decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
 program, `time_budget` ends the rounds, `region_time=T` (default None) gives each region T seconds in all, its

@@ -660,7 +660,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     new round starts (None: no limit; with the timing guard's tries, for all of them together); cg_rounds: column generation rounds per region (0: off; 'auto', the default: with work_limit, whose column
     generation runs to its end, 10 when the first round re-solves fewer than cg_pieces (4000, the default) pieces (counted before solving
     it: cheap there, and fewer vias / less overflow on small designs), else 0 (on many pieces it takes most of the time);
-    10 with work_limit=None; stats['cg_rounds'] / stats['pieces_first'] tell what was chosen); slack: a region's
+    10 with work_limit=None; stats['cg_rounds'] / stats['pieces_first'] (None when not counted) tell what was chosen;
+    under the timing guard it is decided once, on the first try, and kept for the others); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
     torch.get_num_threads(), each worker single-threaded); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
@@ -716,11 +717,16 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     pw = pin_weights(tm0)
     nw = np.zeros(routes.E); np.maximum.at(nw, d.p_net.cpu().numpy(), pw)
     tries = []
+    pieces_first = None
     tb, t_start = kw.pop('time_budget', None), time.time()
     for fw in (freeze_w,) + tuple(timing_steps):
         fz = nw >= fw
         left = None if tb is None else max(tb - (time.time() - t_start), 0.0)     # one budget for all the tries
         rt, st = _repair(d, routes, pos, adjustment, layers, frozen=fz, verbose=verbose, time_budget=left, **kw)
+        if isinstance(kw.get('cg_rounds', 'auto'), str):    # (cg decided once per call: the first try's, kept)
+            kw['cg_rounds'], pieces_first = st['cg_rounds'], st['pieces_first']
+        else:
+            st['pieces_first'] = pieces_first
         if rt is routes:
             wn, tn = w0, t0_
         else:
@@ -821,6 +827,12 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     stats = {'overflow_3d_before': o3, 'overflow_2d_before': o2, 'overflow_3d': o3, 'overflow_2d': o2,
              'vias_before': routes.vias(), 'wirelength_um_before': routes.wirelength(tile), 'rounds': [],
              'nets_changed': 0, 'seconds': 0.0}
+    # cg_rounds='auto': 10 without work_limit; with it, judged on the first round's pieces (below), and the same rule
+    # on no pieces (nothing to count: pieces_first None) when there is no first round
+    cg_auto = isinstance(cg_rounds, str) and work_limit is not None
+    if isinstance(cg_rounds, str):
+        cg_rounds = (10 if 0 < cg_pieces else 0) if work_limit is not None else 10
+    stats.update(cg_rounds=cg_rounds, pieces_first=None)
     if o3 <= 0:
         stats.update(vias=stats['vias_before'], wirelength_um=stats['wirelength_um_before'],
                      seconds=time.time() - t0)
@@ -846,9 +858,6 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
         # not counted in rounds); else uncapped throughout
         if work_limit is not None:                   # (deterministic: no wall clock in any decision)
             time_budget = None
-        cg_auto = isinstance(cg_rounds, str) and work_limit is not None
-        if isinstance(cg_rounds, str):              # 'auto': with work_limit, judged on the first round's pieces
-            cg_rounds = 0 if work_limit is not None else 10     # (below); 10 without
         auto = isinstance(wl_cap, str) and (time_budget is not None or work_limit is not None)
         cap, capped, n_capped = (None, False, 0) if isinstance(wl_cap, str) else (wl_cap, False, 0)
         rd = -1
@@ -875,9 +884,9 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             if cg_auto and rd == 0:
                 # (column generation runs to its end with work_limit: cheap and better on few pieces (fewer vias),
                 # most of the time on many; deterministic: the first round's pieces, counted before solving it)
-                n0 = int(sum(pool.map(_count_pieces, jobs, chunksize=1)))
+                n0 = int(sum(_count_pieces(j) for j in jobs))     # (in this process: the jobs pickled once)
                 cg_rounds = 10 if n0 < cg_pieces else 0
-                stats['pieces_first'] = n0
+                stats.update(cg_rounds=cg_rounds, pieces_first=n0)
                 for j in jobs:
                     j['cg_rounds'] = cg_rounds
             if auto and rd == 0 and sum(len(j['nets']) for j in jobs) >= cap_nets:
@@ -927,7 +936,6 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     finally:
         pool.close(); pool.join()
     stats['overflow_3d'], stats['overflow_2d'] = o3, o2
-    stats['cg_rounds'] = cg_rounds
     stats['nets_changed'] = int(changed.sum())
     if not changed.any():
         stats.update(vias=stats['vias_before'], wirelength_um=stats['wirelength_um_before'], seconds=time.time() - t0)
