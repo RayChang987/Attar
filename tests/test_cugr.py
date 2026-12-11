@@ -82,7 +82,7 @@ class CugrTest(unittest.TestCase):
     def test_reselect(self):
         """reselect (attar.naive.cugr_reselect) on a capacity-reduced gcd that one maze round leaves overflowing: less
         overflow, routes in one piece reaching every pin; with no candidates (no maze window) it changes nothing:
-        the routes without it; its WL / via guard (the default) keeps both at most about those without it. On a design that routes clean it does not run (the same routes)."""
+        the routes without it; max_nets caps a round's nets; its WL / via guard (the default) keeps both at most about those without it. On a design that routes clean it does not run (the same routes)."""
         d = self.d
         kw = dict(verbose=False, adjustment=0.8, batches=1, iterations=0, maze_rounds=1)
         r0, s0 = naive.global_route(d, **kw)
@@ -100,6 +100,10 @@ class CugrTest(unittest.TestCase):
         self.assertLessEqual(sg['overflow_3d'], s0['overflow_3d'])
         for k in ('wirelength_um', 'vias'):
             self.assertLessEqual(sg[k], s0[k] * 1.002)
+        n0 = st['reselect'][0]['nets']                              # the cap: the round takes that many nets
+        rc, sc = naive.global_route(d, reselect=1, reselect_kw={'tol': None, 'max_nets': n0 // 2}, **kw)
+        self.assertEqual(sc['reselect'][0]['nets_capped'], n0 // 2)
+        self.assertLessEqual(sc['overflow_3d'], s0['overflow_3d'])
         r1, s1 = naive.global_route(d, reselect=4, reselect_kw={'margins': ()}, **kw)
         self.assertEqual(s1['overflow_3d'], s0['overflow_3d'])
         self.assertTrue(np.array_equal(r1.seg, r0.seg) and np.array_equal(r1.seg_net, r0.seg_net))

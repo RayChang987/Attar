@@ -74,7 +74,8 @@ Changes
   to their end, no column generation: `cg_rounds='auto'` is 0 with `work_limit`, 10 without; no decision reads the
   clock), the same routes under any load within one CPU architecture; pci_bridge32_b 41,287 -> 31,387 overflow in
   343 s (with column generation: 29,146 in 2,162 s), test4 245 / test5 207 (241 / 202 with it); `work_limit=None` is the opt-in wall-clock mode (`time_limit`, `time_budget`). Region workers:
-  `torch.get_num_threads()` processes, each single-threaded. The routing capacity is built once per call; the
+  `max(1, torch.get_num_threads())` processes, each single-threaded, spawned: a script that runs the repair keeps its
+  top-level code under `if __name__ == '__main__':` (the caller's `__main__` is not modified). The routing capacity is built once per call; the
   per-unit Python loops (job building, run splitting, piece cost) are vectorized (same routes). `timing=1` /
   `np.bool_` are flags (they were taken as a weight array and raised IndexError); weights must have shape (E,).
 
@@ -93,9 +94,11 @@ Changes
   Each round starts from the lowest-overflow state kept so far (a rejected round is undone first), and no round
   runs once the 2D overflow is 0 (rounds can lower only the 2D overflow). Against continuing from the last round
   (seed 0, 13 designs): total overflow -1.8% (fft_b 3,788 -> 3,428), 6 better, 5 slightly worse, 2 the same.
-  Also: `maze_margin_max` now comes right after `warm` in `cugr.global_route`, before `reselect` and
-  `reselect_kw` (positional calls as in 1.1.1 still work; **breaking for 1.1.2-style positional calls**: 1.1.2 had it
-  after `maze_grow`, so arguments passed by position from `maze_margin_max` on shift by one; pass them by keyword).
+  `reselect` and `reselect_kw` are the last parameters of `cugr.global_route`; `maze_margin_max` stays where 1.1.2
+  put it (after `maze_grow`), so positional calls as in 1.1.2 still work. A round takes at most
+  `reselect_kw={'max_nets': 50000}` nets (those with the most overflow on their wires; the largest round on the zoo
+  designs is 27,221, so it binds only on larger ones), and its CPU maze runs in `maze_workers` processes as the maze
+  stage's does.
   The reselect round's joint choice runs under torch's deterministic algorithms (no float atomics on CUDA): routes
   with `reselect=N` are bitwise reproducible. Its wirelength / via guard counts from the route tensors instead of
   building the GlobalRoutes at each new lowest overflow.
