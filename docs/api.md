@@ -146,11 +146,13 @@ format (`d.timing(routes=routes)` times them). Much lower overflow and fewer via
 timing-driven (its detours can lengthen a critical net; `timing=True` below is). Its params: `batches=256,
 iterations=30, rrr_batches=32, margin=10, zk=21, wl=1.0, via_cost=1.5, short_cost=5.0, slope=1.0, via_area=0.1,
 hist=0.3, pres=1.0, pres_grow=1.15, pres_max=1000, maze_rounds=16, maze_iterations=10, maze_margin=10, maze_grow=4,
-maze_margin_max=160, maze_batches=64, reselect=0, reselect_kw=None, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, alpha=None, seed=0` (see its docstring;
+maze_margin_max=160, maze_states=1 << 23, maze_workers=16, maze_batches=64, stall=5, maze_from_best=True, maze_patience=3, maze_stall=4,
+maze_slack=2.0, maze_time=None, first_zk=0, alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None,
+reselect=0, reselect_kw=None, hotspot=False, hotspot_params=None` (in the order of the signature; see its docstring;
 `maze_slack` stops the maze once a round brings no new lowest overflow and the time since the last lowest exceeds
 `maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap; `reselect=8` adds up to 8 rounds of
 net-level concurrent rerouting after the maze where overflow remains, `attar.naive.cugr_reselect`: never more
-overflow, wirelength or vias than without it). On a GPU its DP, costs, commits and maze
+overflow, wirelength or vias than without it; at most `reselect_kw={'max_nets': 50000}` nets per round, those with the most overflow). On a GPU its DP, costs, commits and maze
 run as Triton kernels; without Triton, or on the CPU, the same algorithm runs in torch (the maze in CPU processes). No
 incremental mode. stats add `nets_ripped`, `nets_mazed`, `maze_best`, `maze_seconds`, `tree_nodes`, `seconds_rrr`,
 `seconds_maze`, `seconds_maze_layers`, `seconds_routes`; with `reselect`, `reselect` (per round) and `seconds_reselect`.
@@ -181,7 +183,8 @@ edges grouped into disjoint regions; per region its nets on full edges re-solved
 fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
 overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow;
 routes without overflow are returned as they are (bit for bit). numpy / scipy only (`scipy.optimize.milp`), regions
-in worker processes (`workers`, default `torch.get_num_threads()`, each single-threaded). Its params: `rounds=12, margin=3, max_side=24,
+in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each single-threaded; they are spawned, so a
+script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
 slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50, work_budget=300000, region_time=None`. **Deterministic by default**:
 `work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, there is no
@@ -194,10 +197,11 @@ programs the rest; a loaded machine can then give other routes, and no setting g
 (`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget=300000`: no new round once the rounds so far re-solved
 that many pieces (None: no limit). Default vs the wall-clock mode `work_limit=None, region_time=20` (GB10, cugr routes,
 overflow / seconds): pci_bridge32_b 31387 / 343 (29532 / 253), des_perf_a 7637 / 68 (7497 / 177), matrix_mult_b
-4917 / 305 (5203 / 256), edit_dist_a 67687 / 406 (66708 / 429). `wl_cap='auto'`: with
-`work_limit`, rounds where no re-solved piece gets longer when the first round re-solves 10,000 (region, net) pairs
-or more; with `work_limit=None`, under a `time_budget` that 20 rounds at the first round's pace would exceed, rounds where no re-solved piece gets longer, much faster on large designs, until they
-slow down, then unrestricted ones; else unrestricted throughout; a number: that cap throughout, `None`: no cap). Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
+4917 / 305 (5203 / 256), edit_dist_a 67687 / 406 (66708 / 429). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
+net) pairs or more, the rounds after it let no re-solved piece get longer; else no cap. `wl_cap='auto'` with
+`work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget`, rounds that let no
+re-solved piece get longer (much faster on large designs) until they slow down, then uncapped ones; without a
+`time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap. Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
 the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
 are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
 0.005)`), else keeps the routes; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the

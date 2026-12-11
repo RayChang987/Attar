@@ -1,7 +1,8 @@
 """The reselect stage of attar.naive.cugr (global_route(reselect=N)): net-level concurrent rerouting after the maze.
 
 Per round, on the state of the lowest overflow:
-1. The nets with a wire over an overflowing edge are ripped up together; each gets candidate trees from cugr's maze
+1. The nets with a wire over an overflowing edge (at most max_nets, those with the most overflow) are ripped up
+   together; each gets candidate trees from cugr's maze
    (_maze_trees) on several cost maps: cugr's present costs, and 1 + M x per layer edge the overflow one more wire
    would add (M in penalties), each in windows of each of margins gcells around the net's pins.
 2. Per net a choice among its present route and its candidates, all nets at once: a softmax per net over learnable
@@ -120,10 +121,15 @@ def _choose(P, nb, R, nx, ny, wl_t, bends_t, neg, BH, BV, CH, CV, bn, dev, iters
 
 def reselect(T, G, sol, idx, via_cost, margins=(40, 160), penalties=(None, 4.0, 30.0), maze_states=1 << 23,
              iters=300, lr=0.3, t0=1.0, t_decay=0.9, t_every=50, w_wl=1.0, w_via=1.5, w_over=20.0, slope=2.0,
-             gumbel=1.0, warm=2.0, accept_groups=32, accept_sweeps=2, seed=0, verbose=False):
+             gumbel=1.0, warm=2.0, accept_groups=32, accept_sweeps=2, seed=0, max_nets=50000, workers=0,
+             verbose=False):
     """One reselect round (see the module docstring) on cugr's state: trees T, grid G, routes sol, live nodes idx.
     Returns (new, stats): new the new trees of the nets that change (as _maze_trees returns them, with 'nets'), or
-    None (no change accepted)."""
+    None (no change accepted). max_nets: nets per round at most (None: no cap); with more over an overflowing edge,
+    the round takes the max_nets with the most overflow on their wires (ties: lower net id), the rest keep their
+    routes and count as the other nets' demand (the candidates of all of them, len(margins) x len(penalties) maze
+    trees per net, are held at once: memory and time grow with them; the largest round on the zoo designs is 27,221
+    nets, edit_dist_a). workers: processes for the CPU maze (_maze_trees; global_route passes maze_workers)."""
     from . import cugr
     t_s = time.time()
     dev = G.dev
@@ -133,11 +139,20 @@ def reselect(T, G, sol, idx, via_cost, margins=(40, 160), penalties=(None, 4.0, 
     OP = G.over_prefix()
     legs, _, _ = cugr._legs(T, sol, idx, dev)
     bad = torch.zeros(len(net_of), dtype=torch.bool, device=dev)
+    over = torch.zeros(len(net_of), dtype=torch.float64, device=dev)
     for hz, line, a, b, lay, nd in legs:
-        bad[nd] |= G.legs_over(hz, line, a, b, lay, OP) > 0
+        o = G.legs_over(hz, line, a, b, lay, OP)
+        bad[nd] |= o > 0
+        over.index_add_(0, nd, o.clamp(min=0).double())
     bn = np.unique(net_of[bad.cpu().numpy()])
     bn = bn[bn >= 0]
     st = {'nets': len(bn), 'changed': 0}
+    if max_nets is not None and len(bn) > max_nets:   # the nets with the most overflow (stable: lower id on ties)
+        ov_net = np.zeros(int(net_of.max()) + 1)
+        nodes = np.nonzero(net_of >= 0)[0]
+        np.add.at(ov_net, net_of[nodes], over.cpu().numpy()[nodes])
+        bn = np.sort(bn[np.argsort(-ov_net[bn], kind='stable')[:max_nets]])
+        st['nets_capped'] = len(bn)
     if not len(bn):
         return None, st
     bnodes_t = torch.as_tensor(alive[np.isin(net_of[alive], bn)], device=dev)
@@ -153,7 +168,8 @@ def reselect(T, G, sol, idx, via_cost, margins=(40, 160), penalties=(None, 4.0, 
                     dev=dev, nx=nx, ny=ny, okh=G.okh, okv=G.okv,
                     eh=1.0 + M * (G.dh + 1 - G.ch).clamp(min=0, max=1),
                     ev=1.0 + M * (G.dv + 1 - G.cv).clamp(min=0, max=1))
-                cands.append(cugr._maze_trees(Gv, T, bn, margin, via_cost, L, max_states=maze_states))
+                cands.append(cugr._maze_trees(Gv, T, bn, margin, via_cost, L, max_states=maze_states,
+                                               workers=workers))
     finally:
         cugr._commit(G, T, sol, bnodes_t, 1)
     R = 1 + len(cands)
@@ -195,8 +211,8 @@ def reselect(T, G, sol, idx, via_cost, margins=(40, 160), penalties=(None, 4.0, 
     st.update(changed=int((kk > 0).sum()), overflow_2d_before=ov0, overflow_2d_after=best,
               seconds=round(time.time() - t_s, 2))
     if verbose:
-        print('  cugr: reselect: %d nets over an overflowing edge, %d get a new tree; 2D overflow %d -> %d (%.1fs)'
-              % (nb, st['changed'], ov0, best, st['seconds']))
+        print('  cugr: reselect: %d nets over an overflowing edge (%d taken), %d get a new tree; 2D overflow %d -> %d '
+              '(%.1fs)' % (st['nets'], nb, st['changed'], ov0, best, st['seconds']))
     if not parts:
         return None, st
     out = {k: [] for k in ('net', 'x', 'y', 'fl', 'fh', 'parent', 'depth')}
