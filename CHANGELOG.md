@@ -41,9 +41,11 @@ Changes
   Each round starts from the lowest-overflow state kept so far (a rejected round is undone first), and no round
   runs once the 2D overflow is 0 (rounds can lower only the 2D overflow). Against continuing from the last round
   (seed 0, 13 designs): total overflow -1.8% (fft_b 3,788 -> 3,428), 6 better, 5 slightly worse, 2 the same.
-  Also: `maze_margin_max` now comes right after `warm` in `cugr.global_route`, before `reselect` and
-  `reselect_kw` (positional calls as in 1.1.1 still work; **breaking for 1.1.2-style positional calls**: 1.1.2 had it
-  after `maze_grow`, so arguments passed by position from `maze_margin_max` on shift by one; pass them by keyword).
+  `reselect` and `reselect_kw` are the last parameters of `cugr.global_route`; `maze_margin_max` stays where 1.1.2
+  put it (after `maze_grow`), so positional calls as in 1.1.2 still work. A round takes at most
+  `reselect_kw={'max_nets': 50000}` nets (those with the most overflow on their wires; the largest round on the zoo
+  designs is 27,221, so it binds only on larger ones), and its CPU maze runs in `maze_workers` processes as the maze
+  stage's does.
   The reselect round's joint choice runs under torch's deterministic algorithms (no float atomics on CUDA): routes
   with `reselect=N` are bitwise reproducible. Its wirelength / via guard counts from the route tensors instead of
   building the GlobalRoutes at each new lowest overflow.
