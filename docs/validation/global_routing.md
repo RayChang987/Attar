@@ -545,8 +545,9 @@ violating nets bounds it: riscv32i-mock-sram -63 to -23 ps, pci_bridge32 -820 to
 overflow remains: the overflowing gcell edges grouped into disjoint regions; in each, its nets on full edges
 re-solved inside it, pins and border crossings fixed, by an integer program over candidate trees (least overflow,
 then vias and wire); a region never gets worse. On designs with static timing the critical nets keep their routes
-and a WNS / TNS guard checks the result. Zoo designs with overflow after cugr, `time_budget=1800`, GB10 (1.1.1
-base; spot checks on 1.1.4 match):
+and a WNS / TNS guard checks the result. Zoo designs with overflow after cugr, in the wall-clock mode: `hotspot_params={'work_limit':
+None, 'time_budget': 1800}` (so `cg_rounds` 10, `time_limit=20` s per program, the other parameters their
+defaults), GB10 (1.1.1 base; spot checks on 1.1.4 match; the default `work_limit=50` gives other numbers):
 
 | design | overflow 3D, cugr -> hotspot (seeds 0 / 1 / 2) | vias | WL | WNS / TNS |
 |---|---|---|---|---|

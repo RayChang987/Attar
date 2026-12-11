@@ -21,11 +21,11 @@
    then, with that overflow, the least via_weight x vias + wire (gcells, plus one per straight run as the routes'
    wirelength counts a segment). The present routes are always a candidate, and a region whose exact overflow would
    rise keeps them: a region never gets worse.
-Dependencies: numpy and scipy (>= 1.9) only. Regions are solved in worker processes (spawned).
+Dependencies: numpy and scipy (>= 1.9) only. Regions are solved in worker processes (spawned:
+a script calling it needs the `if __name__ == '__main__':` guard).
 6. Rounds while the overflow goes down. The repaired nets' routes are rebuilt from their unit wires and vias (straight
    runs split where a via, a pin or a same-layer branch is); every other net keeps its segments as they were.
 """
-import os
 import time
 
 import numpy as np
@@ -705,21 +705,24 @@ def _overflow_3d(routes, capacity):
 
 def _pool(workers):
     """The regions' worker processes, started fresh (spawn): a forked worker inherits the caller's thread pools
-    (HiGHS', OpenMP's) in whatever state they are in and can hang in them. The caller's main script is not run again
-    in the workers (its path is hidden while they start; they need only this module)."""
+    (HiGHS', OpenMP's) in whatever state they are in and can hang in them. As with any spawned process, each worker
+    imports the caller's main script (not as '__main__'): a script that runs the repair must keep its top-level
+    work under `if __name__ == '__main__':` (notebooks, python -c and python -m need nothing). The caller's __main__
+    is left as it is. A concurrent.futures executor: a worker that dies (as one does without that guard) raises
+    in the caller (_map) instead of being replaced over and over."""
     import multiprocessing as mp
-    import sys
-    main = sys.modules.get('__main__')
-    saved = {k: getattr(main, k) for k in ('__file__', '__spec__') if main is not None and hasattr(main, k)}
+    from concurrent.futures import ProcessPoolExecutor
+    return ProcessPoolExecutor(workers, mp_context=mp.get_context('spawn'), initializer=_one_thread)
+
+
+def _map(pool, fn, jobs):
+    """fn over jobs in the pool's workers, in jobs' order."""
+    from concurrent.futures.process import BrokenProcessPool
     try:
-        for k in saved:
-            if k == '__spec__' and saved[k] is not None and saved[k].name.endswith('__main__'):
-                continue                             # (python -m pkg: workers skip a '__main__' module by name)
-            setattr(main, k, None) if k == '__spec__' else delattr(main, k)
-        return mp.get_context('spawn').Pool(workers, initializer=_one_thread)   # (each worker single-threaded)
-    finally:
-        for k, v in saved.items():
-            setattr(main, k, v)
+        return list(pool.map(fn, jobs, chunksize=1))
+    except BrokenProcessPool as e:
+        raise RuntimeError("attar.naive.hotspot: a region worker process died. The workers are spawned and import the "
+                           "calling script: keep its top-level code under `if __name__ == '__main__':`") from e
 
 
 def _one_thread():
@@ -783,7 +786,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     changed = np.zeros(E, bool)
     if not workers:                                  # (torch's thread count: the cores the caller lets us use)
         import torch
-        workers = max(1, min(torch.get_num_threads(), os.cpu_count() or 1))
+        workers = max(1, torch.get_num_threads())
     pool = _pool(workers)
     try:
         stage, stall = 0, 0
@@ -821,8 +824,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
                 for j in jobs:
                     j['wl_cap'] = 0
             t_r = time.time()
-            res = pool.imap_unordered(_solve_region, jobs, chunksize=1)
-            res = sorted(res, key=lambda r: r[0])
+            res = sorted(_map(pool, _solve_region, jobs), key=lambda r: r[0])
             # apply: the changed nets' wires / vias inside their regions replaced
             U_new, nch = _apply(U, boxes, regmap, res, L)
             dh2, dv2 = _demand(U_new, L, nx, ny)
@@ -860,7 +862,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
                 if stage > grow_steps:
                     break
     finally:
-        pool.close(); pool.join()
+        pool.shutdown(wait=True)
     stats['overflow_3d'], stats['overflow_2d'] = o3, o2
     stats['nets_changed'] = int(changed.sum())
     if not changed.any():

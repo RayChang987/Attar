@@ -21,7 +21,8 @@ Changes
   to their end, no column generation: `cg_rounds='auto'` is 0 with `work_limit`, 10 without; no decision reads the
   clock), the same routes under any load within one CPU architecture; pci_bridge32_b 41,287 -> 31,387 overflow in
   343 s (with column generation: 29,146 in 2,162 s), test4 245 / test5 207 (241 / 202 with it); `work_limit=None` is the opt-in wall-clock mode (`time_limit`, `time_budget`). Region workers:
-  `torch.get_num_threads()` processes, each single-threaded. The routing capacity is built once per call; the
+  `max(1, torch.get_num_threads())` processes, each single-threaded, spawned: a script that runs the repair keeps its
+  top-level code under `if __name__ == '__main__':` (the caller's `__main__` is not modified). The routing capacity is built once per call; the
   per-unit Python loops (job building, run splitting, piece cost) are vectorized (same routes). `timing=1` /
   `np.bool_` are flags (they were taken as a weight array and raised IndexError); weights must have shape (E,).
 
