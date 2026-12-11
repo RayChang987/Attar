@@ -142,6 +142,16 @@ class HotspotTest(unittest.TestCase):
                                rounds=1, region_time=2.0)
         self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (10, None))
 
+    def test_cg_tol(self):
+        """cg_tol: column generation stops early (deterministically: the same routes on 1 and 2 workers), still never
+        more overflow and connected routes."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None, cg_pieces=10 ** 9, cg_tol=0.5, rounds=2)
+        rt1, hs1 = hotspot.repair(self.d, self.rt, workers=1, **kw)
+        rt2, _ = hotspot.repair(self.d, self.rt, workers=2, **kw)
+        self.assertTrue(np.array_equal(rt1.seg, rt2.seg) and np.array_equal(rt1.seg_net, rt2.seg_net))
+        self.assertLessEqual(hs1['overflow_3d'], hs1['overflow_3d_before'])
+        self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
+
     def test_region_time(self):
         rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=5.0, work_limit=None)
         self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])

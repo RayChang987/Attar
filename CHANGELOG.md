@@ -13,7 +13,14 @@ Changes
   speed: there column generation took 2-3x the time for at most 2% less overflow. Few pieces do not always mean
   a fast column generation: on very congested small repairs (ORFS nangate45 bp_be_top / bp_multi_top /
   swerv_wrapper before floorplan, 722-942 pieces) it takes 2.8-4x the wall-clock mode's time (swerv_wrapper 804 s
-  instead of 101 s with none) for 2.6-3.8% fewer vias at the same overflow; `cg_rounds=0` restores 1.1.7 there.
+  instead of 101 s with none) for 2.6-3.8% fewer vias at the same overflow. So with `work_limit` each region's
+  column generation now also stops once a round's new columns lower its LP objective (overflow first, then vias and
+  wire, as the program weighs them) by less than `cg_tol=0.02` of it (new parameter; deterministic: no clock; 0: to
+  its end; the wall-clock mode is unchanged). Against the wall-clock mode: swerv_wrapper 183 s (0.91x), bp_multi_top
+  50 s (0.50x), bp_be_top 36 s (0.46x) at its overflow or lower, vias within 0.2%; riscv32i and the other asap7
+  designs keep its overflow and vias (within 0.5%), most small repairs take 0.5-0.9x its time. The price:
+  pci_bridge32_a 1132 instead of 1110 overflow (+2.0%; 1.1.5: 1137), test4 242 instead of 241, matrix_mult_a 1311
+  instead of 1310 (columns that do not lower the LP bound still help the integer program there).
   `stats` gains `cg_rounds` and `pieces_first`.
 
 ## 1.1.7
