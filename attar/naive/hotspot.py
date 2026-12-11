@@ -280,6 +280,18 @@ def _cost(route, W, H, L, terms, via_weight):
     return len(pl), len(vz), runs, len(pl) + runs + via_weight * len(vz)
 
 
+def _count_pieces(job):
+    """A region's pieces (as _solve_region forms them: per net, the connected parts of its wires there with two
+    terminals or more), without solving it."""
+    W, H, L = job['W'], job['H'], job['L']
+    n = 0
+    for net, edges, terms in job['nets']:
+        ue = np.unique(edges)
+        a, b = _edge_nodes(ue, W, H, L)
+        n += sum(len(ts) >= 2 for _, ts in _components(list(zip(a.tolist(), b.tolist())), terms.tolist()))
+    return n
+
+
 def _solve_region(job):
     """One region: candidates by negotiation, then the integer program. Returns (region id, {net: new local edge ids
     or None (unchanged)}, info)."""
@@ -645,8 +657,10 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     (with work_limit=None only);
     grow / grow_steps / min_gain: after two rounds that lowered the overflow by less than min_gain of it, regions
     (margin, side, nets) grow by grow, at most grow_steps times; then it stops; time_budget: seconds after which no
-    new round starts (None: no limit; with the timing guard's tries, for all of them together); cg_rounds: column generation rounds per region (0: off; 'auto', the default: 0 with work_limit, whose column
-    generation runs to its end and takes most of the time on congested designs, 10 with work_limit=None); slack: a region's
+    new round starts (None: no limit; with the timing guard's tries, for all of them together); cg_rounds: column generation rounds per region (0: off; 'auto', the default: with work_limit, whose column
+    generation runs to its end, 10 when the first round re-solves fewer than cg_pieces (4000, the default) pieces (counted before solving
+    it: cheap there, and fewer vias / less overflow on small designs), else 0 (on many pieces it takes most of the time);
+    10 with work_limit=None; stats['cg_rounds'] / stats['pieces_first'] tell what was chosen); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
     torch.get_num_threads(), each worker single-threaded); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
@@ -657,7 +671,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     lowers the overflow by less than cap_gain of it, uncapped ones again; the capped rounds are not counted in rounds).
     work_limit: 50 (the default): deterministic, the same routes for the same input under any load (within one CPU
     architecture: x86 and aarch64 can differ): each integer program stops after that many branch-and-bound nodes, the
-    LPs run to their end (no column generation: cg_rounds), time_budget is ignored, and wl_cap='auto' caps by size only
+    LPs run to their end (column generation too: cg_rounds / cg_pieces), time_budget is ignored, and wl_cap='auto' caps by size only
     (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
     work_budget: 300000 (the default) / N: no new round once the rounds so far re-solved that many pieces in all
@@ -778,7 +792,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             cand_rounds=12, min_rounds=3, cg_rounds='auto', slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
             pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
             work_budget=300000,
-            region_time=None, cap_nets=10000, capacity=None):
+            region_time=None, cap_nets=10000, cg_pieces=4000, capacity=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
     None)."""
     from ..route.groutes import GlobalRoutes
@@ -832,8 +846,9 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
         # not counted in rounds); else uncapped throughout
         if work_limit is not None:                   # (deterministic: no wall clock in any decision)
             time_budget = None
-        if isinstance(cg_rounds, str):              # 'auto': no column generation with work_limit (its LPs run to
-            cg_rounds = 0 if work_limit is not None else 10     # their end: most of the time on large regions)
+        cg_auto = isinstance(cg_rounds, str) and work_limit is not None
+        if isinstance(cg_rounds, str):              # 'auto': with work_limit, judged on the first round's pieces
+            cg_rounds = 0 if work_limit is not None else 10     # (below); 10 without
         auto = isinstance(wl_cap, str) and (time_budget is not None or work_limit is not None)
         cap, capped, n_capped = (None, False, 0) if isinstance(wl_cap, str) else (wl_cap, False, 0)
         rd = -1
@@ -857,6 +872,14 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
                               time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow, wl_cap=cap,
                               work_limit=work_limit, region_time=region_time),
                          seed + 1000 * rd, frozen)
+            if cg_auto and rd == 0:
+                # (column generation runs to its end with work_limit: cheap and better on few pieces (fewer vias),
+                # most of the time on many; deterministic: the first round's pieces, counted before solving it)
+                n0 = int(sum(pool.map(_count_pieces, jobs, chunksize=1)))
+                cg_rounds = 10 if n0 < cg_pieces else 0
+                stats['pieces_first'] = n0
+                for j in jobs:
+                    j['cg_rounds'] = cg_rounds
             if auto and rd == 0 and sum(len(j['nets']) for j in jobs) >= cap_nets:
                 # (a first round this large would take much of the budget uncapped: capped from it on)
                 cap, capped, auto = 0, True, False
@@ -904,6 +927,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     finally:
         pool.close(); pool.join()
     stats['overflow_3d'], stats['overflow_2d'] = o3, o2
+    stats['cg_rounds'] = cg_rounds
     stats['nets_changed'] = int(changed.sum())
     if not changed.any():
         stats.update(vias=stats['vias_before'], wirelength_um=stats['wirelength_um_before'], seconds=time.time() - t0)

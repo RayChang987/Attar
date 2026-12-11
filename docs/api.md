@@ -183,10 +183,12 @@ overflow first, then vias and wire; rounds while the overflow goes down, the reg
 routes without overflow are returned as they are (bit for bit). numpy / scipy only (`scipy.optimize.milp`), regions
 in worker processes (`workers`, default `torch.get_num_threads()`, each single-threaded). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
-slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50, work_budget=300000, region_time=None`. **Deterministic by default**:
-`work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, there is no
-column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran to its end and took most of the time on
-congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
+slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50, work_budget=300000, region_time=None, cg_pieces=4000`. **Deterministic by default**:
+`work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, column
+generation runs to its end only on small repairs (`cg_rounds='auto'` with `work_limit`: 10 rounds when the first round
+re-solves fewer than `cg_pieces=4000` pieces, counted before solving it, else none, since on many pieces it takes most
+of the time; 10 without `work_limit`; `stats['cg_rounds']` and `stats['pieces_first']` say what was chosen) and no
+decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
 program, `time_budget` ends the rounds, `region_time=T` (default None) gives each region T seconds in all, its
 negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation and

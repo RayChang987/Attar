@@ -106,6 +106,20 @@ class HotspotTest(unittest.TestCase):
         self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
 
+    def test_cg_pieces(self):
+        """cg_rounds='auto' with work_limit: column generation (10 rounds) when the first round has fewer than
+        cg_pieces pieces, none otherwise; the same routes as those cg_rounds given explicitly."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None)
+        rt_on, hs_on = hotspot.repair(self.d, self.rt, cg_pieces=10 ** 9, **kw)
+        rt_off, hs_off = hotspot.repair(self.d, self.rt, cg_pieces=0, **kw)
+        self.assertEqual((hs_on['cg_rounds'], hs_off['cg_rounds']), (10, 0))
+        self.assertEqual(hs_on['pieces_first'], hs_off['pieces_first'])
+        self.assertEqual(hs_on['pieces_first'], hs_on['rounds'][0]['pieces'])
+        rt10, _ = hotspot.repair(self.d, self.rt, cg_rounds=10, **kw)
+        rt0, _ = hotspot.repair(self.d, self.rt, cg_rounds=0, **kw)
+        self.assertTrue(np.array_equal(rt_on.seg, rt10.seg) and np.array_equal(rt_on.seg_net, rt10.seg_net))
+        self.assertTrue(np.array_equal(rt_off.seg, rt0.seg) and np.array_equal(rt_off.seg_net, rt0.seg_net))
+
     def test_region_time(self):
         rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=5.0, work_limit=None)
         self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])

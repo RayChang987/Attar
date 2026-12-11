@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.8
+
+Changes
+- naive.hotspot: with `work_limit` (the default), `cg_rounds='auto'` now runs column generation (10 rounds, to its
+  end) when the first round re-solves fewer than `cg_pieces=4000` pieces (new parameter; counted before solving it,
+  so the choice stays deterministic), and none otherwise. 1.1.4-1.1.7 had none with `work_limit`, which lost quality
+  on small repairs: ORFS asap7 riscv32i +14% overflow, +6% WL, +32% vias against the wall-clock mode
+  (`work_limit=None, region_time=20`), and +5-16% vias on aes / ibex / jpeg / tinyRocket. Those now match the
+  wall-clock mode's overflow, WL and vias exactly, at about its time. Repairs of 4000 pieces or more (des_perf_a,
+  fft_b, matrix_mult_b, edit_dist_a, superblue12, netcard_fast, bp_quad) keep 1.1.5's routes bit for bit and its
+  speed: there column generation took 2-3x the time for at most 2% less overflow. Few pieces do not always mean
+  a fast column generation: on very congested small repairs (ORFS nangate45 bp_be_top / bp_multi_top /
+  swerv_wrapper before floorplan, 722-942 pieces) it takes 2.8-4x the wall-clock mode's time (swerv_wrapper 804 s
+  instead of 101 s with none) for 2.6-3.8% fewer vias at the same overflow; `cg_rounds=0` restores 1.1.7 there.
+  `stats` gains `cg_rounds` and `pieces_first`.
+
 ## 1.1.7
 
 Fixes
