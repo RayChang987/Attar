@@ -699,7 +699,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                  stall=5,
                  maze_from_best=True, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, first_zk=0,
                  alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None,
-                 reselect=0, reselect_kw=None):
+                 reselect=0, reselect_kw=None, hotspot=False, hotspot_params=None):
     """Route every net of d at pos (default: its placement) as CUGR (see the module docstring). Returns
     (GlobalRoutes, stats); stats as attar.route.router's, where overflow_initial is the 3D overflow after the first
     pattern pass, overflow_2d / overflow_3d the final ones (2D: per direction, layers summed), iterations the
@@ -753,7 +753,13 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     same routes when they find none lower), each followed by maze_iterations rounds of negotiation; a state of lower
     overflow counts only when its wirelength and vias are each at most (1 + tol) x those before the stage, so the
     stage never trades them for overflow; reselect_kw: cugr_reselect.reselect's parameters (max_nets=50000: nets
-    per round at most; workers: maze_workers), and tol (0; None: no such guard)."""
+    per round at most; workers: maze_workers), and tol (0; None: no such guard).
+
+    hotspot: when overflow remains, repair its hotspots afterwards (attar.naive.hotspot.repair: per region of the
+    overflowing edges an integer program over candidate routes of its nets; never more overflow; routes without
+    overflow untouched); hotspot_params: its parameters (dict). stats then hold overflow_3d / overflow_2d / vias /
+    wirelength_um after it, and stats['hotspot'] its own (before / after, rounds, seconds); with keep_state,
+    stats['state'] is cugr's state before the repair (a warm= start from it does not hold the repair)."""
     if rrr_batching not in ('hash', 'boxes'):
         raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
     t0 = time.time()
@@ -1295,4 +1301,11 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                           'dh': G.dh.clone(), 'dv': G.dv.clone(), 'hh': G.hh.clone(), 'hv': G.hv.clone(),
                           'pres': log['pres'], 'setup': (g, h3, v3, pt, gp, play, p_net, deg, ok, E),
                           'roles': (iterm, drv), 'hpwl': hpwl, 'nbox': nbox, 'nets': nets}
+    if hotspot and o3 > 0:
+        from .hotspot import repair
+        rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, verbose=verbose,
+                        **(hotspot_params or {}))
+        stats.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
+                     wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
+                     seconds=time.time() - t0)
     return rt, stats

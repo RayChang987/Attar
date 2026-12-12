@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.1.4
+
+Changes
+- cugr: `hotspot=True` (off by default; `attar.naive.hotspot.repair`, also callable on any router's routes): an exact
+  repair of the overflow left after routing. The overflowing gcell edges are grouped into disjoint regions; in each,
+  the nets on full edges are re-solved inside the region (pins and border crossings fixed, layers kept) by an
+  integer program over candidate trees (negotiated rerouting plus column generation; `scipy.optimize.milp`): least
+  overflow first, then vias and wire. A region never gets worse, regions are solved in parallel processes, rounds run
+  while the overflow goes down. On designs with static timing the routes are timed first and the critical nets keep
+  their routes; a WNS / TNS guard repairs again with more nets frozen, or keeps the routes (`timing='auto'`). Under
+  a `time_budget` that the first round's pace would overrun, rounds where no piece gets longer come first
+  (`wl_cap='auto'`). `global_route(timing=True, hotspot=True)` repairs after the timing-driven routing. On the zoo's
+  overflowing designs (three seeds, `time_budget=1800`): overflow -5% (fft_a) to -70% (matrix_mult_b), -100% on
+  mempool_tile_wrap and on two of three test10 seeds, test5 to its lower bound 202, netcard_fast -55 to -60%, NS3K
+  pl_u80 bp_quad -25%; vias -0.3 to -7.7%, wirelength down by up to 5% (netcard with `timing=True`: +0.03 to
+  +0.26%); WNS never worse, TNS unchanged or better (bp_quad -10%). Routes without overflow are not touched (156
+  designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.9.
+  Deterministic by default: `work_limit=50` (each integer program stops after 50 branch-and-bound nodes, LPs run
+  to their end, no column generation: `cg_rounds='auto'` is 0 with `work_limit`, 10 without; no decision reads the
+  clock), the same routes under any load within one CPU architecture; pci_bridge32_b 41,287 -> 31,387 overflow in
+  343 s (with column generation: 29,146 in 2,162 s), test4 245 / test5 207 (241 / 202 with it); `work_limit=None` is the opt-in wall-clock mode (`time_limit`, `time_budget`). Region workers:
+  `max(1, torch.get_num_threads())` processes, each single-threaded, spawned: a script that runs the repair keeps its
+  top-level code under `if __name__ == '__main__':` (the caller's `__main__` is not modified). The routing capacity is built once per call; the
+  per-unit Python loops (job building, run splitting, piece cost) are vectorized (same routes). `timing=1` /
+  `np.bool_` are flags (they were taken as a weight array and raised IndexError); weights must have shape (E,).
+
 ## 1.1.3
 
 Changes

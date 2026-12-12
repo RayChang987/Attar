@@ -143,7 +143,7 @@ iterations=30, rrr_batches=32, margin=10, zk=21, wl=1.0, via_cost=1.5, short_cos
 hist=0.3, pres=1.0, pres_grow=1.15, pres_max=1000, maze_rounds=16, maze_iterations=10, maze_margin=10, maze_grow=4,
 maze_margin_max=160, maze_states=1 << 23, maze_workers=16, maze_batches=64, stall=5, maze_from_best=True, maze_patience=3, maze_stall=4,
 maze_slack=2.0, maze_time=None, first_zk=0, alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None,
-reselect=0, reselect_kw=None` (in the order of the signature; see its docstring;
+reselect=0, reselect_kw=None, hotspot=False, hotspot_params=None` (in the order of the signature; see its docstring;
 `maze_slack` stops the maze once a round brings no new lowest overflow and the time since the last lowest exceeds
 `maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap; `reselect=8` adds up to 8 rounds of
 net-level concurrent rerouting after the maze where overflow remains, `attar.naive.cugr_reselect`: never more
@@ -171,6 +171,31 @@ state, with their alpha-picked trees and the via terms where the design gives cu
 differ from plain cugr at `via_cost=2.5` (the overflow guard holds as everywhere). A WNS between about -0.7 ps and 0
 counts as met (the weights' normaliser is at least 1 ps: no pin reaches `warm_w=0.5`): the plain run is returned,
 `stats['timing_critical_nets'] = 0`.
+
+`hotspot=True` (`hotspot_params={...}`): when overflow remains, `attar.naive.hotspot.repair` runs on cugr's routes (also
+callable on its own, `repair(d, routes, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
+edges grouped into disjoint regions; per region its nets on full edges re-solved inside it (pins and border crossings
+fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
+overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow;
+routes without overflow are returned as they are (bit for bit). numpy / scipy only (`scipy.optimize.milp`), regions
+in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each single-threaded; they are spawned, so a
+script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
+max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
+slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50`. **Deterministic by default**:
+`work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, there is no
+column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran to its end and took most of the time on
+congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
+architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
+program, `time_budget` ends the rounds (a loaded machine can then give other routes). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
+net) pairs or more, the rounds after it let no re-solved piece get longer; else no cap. `wl_cap='auto'` with
+`work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget`, rounds that let no
+re-solved piece get longer (much faster on large designs) until they slow down, then uncapped ones; without a
+`time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap. Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
+the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
+are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
+0.005)`), else keeps the routes; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
+timing-driven routing. stats then hold the repaired routes' overflow, vias and
+wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `rounds`, `nets_changed`, `seconds`).
 
 Each engine checks its facts first and writes its answer back into the design (`global_route`: returns its routes).
 
