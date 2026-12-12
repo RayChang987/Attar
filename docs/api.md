@@ -141,12 +141,16 @@ format (`d.timing(routes=routes)` times them). Much lower overflow and fewer via
 timing-driven (its detours can lengthen a critical net; `timing=True` below is). Its params: `batches=256,
 iterations=30, rrr_batches=32, margin=10, zk=21, wl=1.0, via_cost=1.5, short_cost=5.0, slope=1.0, via_area=0.1,
 hist=0.3, pres=1.0, pres_grow=1.15, pres_max=1000, maze_rounds=16, maze_iterations=10, maze_margin=10, maze_grow=4,
-maze_margin_max=160, maze_batches=64, maze_patience=3, maze_stall=4, maze_slack=2.0, maze_time=None, alpha=None, seed=0` (see its docstring;
+maze_margin_max=160, maze_states=1 << 23, maze_workers=16, maze_batches=64, stall=5, maze_from_best=True, maze_patience=3, maze_stall=4,
+maze_slack=2.0, maze_time=None, first_zk=0, alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None,
+reselect=0, reselect_kw=None` (in the order of the signature; see its docstring;
 `maze_slack` stops the maze once a round brings no new lowest overflow and the time since the last lowest exceeds
-`maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap). On a GPU its DP, costs, commits and maze
+`maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap; `reselect=8` adds up to 8 rounds of
+net-level concurrent rerouting after the maze where overflow remains, `attar.naive.cugr_reselect`: never more
+overflow, wirelength or vias than without it; at most `reselect_kw={'max_nets': 50000}` nets per round, those with the most overflow). On a GPU its DP, costs, commits and maze
 run as Triton kernels; without Triton, or on the CPU, the same algorithm runs in torch (the maze in CPU processes). No
 incremental mode. stats add `nets_ripped`, `nets_mazed`, `maze_best`, `maze_seconds`, `tree_nodes`, `seconds_rrr`,
-`seconds_maze`, `seconds_maze_layers`, `seconds_routes`.
+`seconds_maze`, `seconds_maze_layers`, `seconds_routes`; with `reselect`, `reselect` (per round) and `seconds_reselect`.
 
 `tdgr.route` (`d.global_route(timing=True)`): timing-driven global routing on the cugr engine. Plain cugr runs first
 (its state kept) and its routes are timed (`d.timing`); each sink pin gets a criticality weight from its slack. cugr
@@ -191,4 +195,4 @@ Each engine checks its facts first and writes its answer back into the design (`
 | `attar/timing/` | `sta.py` (the `Timer`: lifecycle and runs) with its parts `graph.py`, `wires.py`, `prepare.py`, `propagate.py`, `tables.py`, `clocks.py`, `result.py` (`TimingResult`); `incremental.py`, `cpu_inc.py` (cone re-timing), `inplace.py` (netlist edits), `crpr.py`, `drv.py`, `power.py`, `dmp*.py` (delay calculation), `steiner*.py`, `grpar.py` (parasitics), `sizing.py`, `ir.py`, `library.py` (the timing fact); `csrc/` C++ |
 | `attar/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/rules/` | routing capacity, rail parity, PDN blockages, pin access |
-| `attar/naive/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `tdgr.py`: timing-driven) |
+| `attar/naive/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven) |

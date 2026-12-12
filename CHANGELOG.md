@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.3
+
+Changes
+- cugr: `reselect=N` (off by default; `attar.naive.cugr_reselect`): up to N rounds of net-level concurrent
+  rerouting after the maze stage while overflow remains. The nets over an overflowing edge get candidate trees from
+  the maze on several cost maps; a relaxed joint choice (as DGR, DAC 2024) picks one per net, accepted in groups
+  only where the exact 2D overflow drops; then the layer DP and negotiation. A state counts only at lower overflow
+  and no more wirelength and vias than before the stage, so the result is never worse in any of the three. On the
+  15 zoo designs with overflow after cugr (three seeds): overflow -14% (des_perf_a) to -57% (matrix_mult_b),
+  -2.7 to -3.2% vias and -2.3 to -2.7% wirelength on des_perf_a, unchanged on 4; routes without overflow are not
+  touched (171 designs bit for bit). The maze's tree replacement is a function now (`replace`), as is the final
+  routes' construction (`build_routes`); with `reselect=0` the routes are bit for bit 1.1.2's.
+  Each round starts from the lowest-overflow state kept so far (a rejected round is undone first), and no round
+  runs once the 2D overflow is 0 (rounds can lower only the 2D overflow). Against continuing from the last round
+  (seed 0, 13 designs): total overflow -1.8% (fft_b 3,788 -> 3,428), 6 better, 5 slightly worse, 2 the same.
+  `reselect` and `reselect_kw` are the last parameters of `cugr.global_route`; `maze_margin_max` stays where 1.1.2
+  put it (after `maze_grow`), so positional calls as in 1.1.2 still work. A round takes at most
+  `reselect_kw={'max_nets': 50000}` nets (those with the most overflow on their wires; the largest round on the zoo
+  designs is 27,221, so it binds only on larger ones), and its CPU maze runs in `maze_workers` processes as the maze
+  stage's does.
+  The reselect round's joint choice runs under torch's deterministic algorithms (no float atomics on CUDA): routes
+  with `reselect=N` are bitwise reproducible. Its wirelength / via guard counts from the route tensors instead of
+  building the GlobalRoutes at each new lowest overflow.
+
 ## 1.1.2
 
 Changes
