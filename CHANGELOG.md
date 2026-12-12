@@ -7,8 +7,8 @@ Changes
   end) when the first round re-solves fewer than `cg_pieces=4000` pieces (new parameter; counted before solving it,
   so the choice stays deterministic), and none otherwise. 1.1.4-1.1.7 had none with `work_limit`, which lost quality
   on small repairs: ORFS asap7 riscv32i +14% overflow, +6% WL, +32% vias against the wall-clock mode
-  (`work_limit=None, region_time=20`), and +5-16% vias on aes / ibex / jpeg / tinyRocket. Those now match the
-  wall-clock mode's overflow, WL and vias exactly, at about its time. Repairs of 4000 pieces or more (des_perf_a,
+  (`work_limit=None, region_time=20`), and +5-16% vias on aes / ibex / jpeg / tinyRocket. Those now get the
+  wall-clock mode's overflow, with WL and vias within 0.5%. Repairs of 4000 pieces or more (des_perf_a,
   fft_b, matrix_mult_b, edit_dist_a, superblue12, netcard_fast, bp_quad) keep 1.1.5's routes bit for bit and its
   speed: there column generation took 2-3x the time for at most 2% less overflow. Few pieces do not always mean
   a fast column generation: on very congested small repairs (ORFS nangate45 bp_be_top / bp_multi_top /
