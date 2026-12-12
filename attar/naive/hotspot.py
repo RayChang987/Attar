@@ -159,6 +159,8 @@ class _Graph:
         self.A = A
         self.slot = A.data.astype(np.int64) - 1                  # per CSR slot, its edge (index into eid)
         self.N = N
+        self.ratio = 1.5                                         # (path cost / planar distance, running: the limit)
+        self.bounded = True                                      # (False: every search unbounded, for the tests)
 
     def tree(self, costh, costv, czb, terms):
         """Edge ids of a tree over terms (node ids), or [-1] when one cannot be reached."""
@@ -177,12 +179,31 @@ class _Graph:
         out = []
         W, HW = self.W, self.H * self.W
         while rest:
-            dist, pred, _ = dijkstra(self.A, directed=True, indices=np.asarray(tree), return_predecessors=True,
-                                     min_only=True)
             r = np.fromiter(rest, np.int64)
-            j = int(r[np.argmin(dist[r])])
-            if not np.isfinite(dist[j]):
+            tr = np.asarray(tree)
+            # the search stops at a distance limit (raised until a terminal is in reach): the nodes it settles, the
+            # order and the predecessors are those of the full search up to it (only farther nodes are left out)
+            lb = 0
+            if len(tr) * len(r) < 4000000:          # (in blocks of terminals: at most ~256k pairs at a time)
+                ty, tx = (tr % HW) // W, tr % W
+                ry, rx = (r % HW) // W, r % W
+                step = max(1, (1 << 18) // len(tr))
+                lb = min(int((np.abs(ty - ry[i:i + step, None]) + np.abs(tx - rx[i:i + step, None])).min())
+                         for i in range(0, len(r), step))
+            lim = (lb + 2) * self.ratio * 1.15 if self.bounded else np.inf
+            while True:
+                dist, pred, _ = dijkstra(self.A, directed=True, indices=tr, return_predecessors=True, min_only=True,
+                                         limit=lim)
+                dr = dist[r]
+                if np.isfinite(dr).any() or lim == np.inf:
+                    break
+                lim = lim * 2 if lim < 1e7 else np.inf
+            k = int(np.argmin(dr))
+            j = int(r[k])
+            if not np.isfinite(dr[k]):
                 return np.full(1, -1, np.int64)
+            if lb > 0:
+                self.ratio = 0.9 * self.ratio + 0.1 * float(dr[k]) / (lb + 2)
             n = j
             while not intree[n]:
                 p = int(pred[n])
@@ -308,13 +329,19 @@ def _solve_region(job):
     pres = job['pres']
     czb = np.full((max(L - 1, 0), H, W), float(vw))
     flh = np.floor(ch); flv = np.floor(cv)
+    rt_ = job.get('region_time') if job.get('work_limit') is None else None    # (wall clock: not with work_limit)
+    out_of_time = lambda: rt_ is not None and time.time() - t0 > 0.4 * rt_     # noqa: E731 (region_time's share)
     for it in range(job['cand_rounds']):
+        if it and out_of_time():
+            break                                   # (region_time: the negotiation's share of it)
         if it:
             hh += job['hist'] * (uh > ch); hv += job['hist'] * (uv > cv)
         order = rng.permutation(C)
         oh_ = uh > ch; ov_ = uv > cv
         n_rr = 0
         for ci in order:
+            if out_of_time():                       # (within a round too: the first one is bounded as well)
+                break
             r = cur[ci]
             p = r[r < NH + NV]
             if it and not (oh_.reshape(-1)[p[p < NH]].any() or ov_.reshape(-1)[p[p >= NH] - NH].any()):
@@ -341,8 +368,12 @@ def _solve_region(job):
     info['cands'] = sum(len(c) for c in cands)
     info['t_cand'] = time.time() - t0
     info['_okh'], info['_okv'], info['_tree'] = okh, okv, steiner
-    sel = _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, job['time_limit'], info, job['cg_rounds'], rng,
-                  job.get('wl_cap'), job.get('work_limit'))
+    tl_, cgl_ = job['time_limit'], None
+    if rt_ is not None:                                 # (region_time: what is left, half of it at most for the CG)
+        tl_ = min(tl_, max(0.5, rt_ - (time.time() - t0)))
+        cgl_ = tl_ / 2
+    sel = _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, tl_, info, job['cg_rounds'], rng,
+                  job.get('wl_cap'), job.get('work_limit'), cg_limit=cgl_)
     out = {}
     if sel is None:
         info['t'] = time.time() - t0
@@ -479,7 +510,7 @@ def _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, rounds, time_
 
 
 def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_rounds=0, rng=None, wl_cap=None,
-            work_limit=None):
+            work_limit=None, cg_limit=None):
     """The integer program over the candidates (after column generation when cg_rounds). Returns per piece its
     chosen route (or None: the present ones). wl_cap: a piece's candidates at most that many gcells of wire longer
     than its present route (None: any)."""
@@ -508,7 +539,7 @@ def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_roun
     t0 = time.time()
     if cg_rounds:
         info['lp_bound'] = _price(comms, cands, cols_of, bg, cap, ch, cv, W, H, L, vw, M, cg_rounds,
-                                  time_limit, info, rng, work_limit is not None)
+                                  time_limit if cg_limit is None else cg_limit, info, rng, work_limit is not None)
     else:
         info.pop('_okh', None); info.pop('_okv', None); info.pop('_tree', None)
     cols, ccost, cpiece = cols_of()
@@ -629,6 +660,14 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     LPs run to their end (no column generation: cg_rounds), time_budget is ignored, and wl_cap='auto' caps by size only
     (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
+    work_budget: 300000 (the default) / N: no new round once the rounds so far re-solved that many pieces in all
+    (deterministic; None: no limit; it bounds only the largest designs: edit_dist_a stops after 12 rounds); with
+    work_limit, it takes time_budget's place.
+    region_time: None (the default: no per-region budget) or seconds per region in all, with work_limit=None only
+    (wall clock): its negotiation stops at 0.4 of it (checked between nets, so it overruns by one Steiner tree at
+    most), the rest goes to column generation (half of it at most) and the integer programs (at most time_limit);
+    rounds then wait less on a single large region (edit_dist_a, region_time=20: 540 s instead of 640-665 s at lower
+    overflow).
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
     (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
@@ -741,7 +780,8 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds='auto', slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
             pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
-            cap_nets=10000, capacity=None):
+            work_budget=300000,
+            region_time=None, cap_nets=10000, capacity=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
     None)."""
     from ..route.groutes import GlobalRoutes
@@ -804,6 +844,8 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             rd += 1
             if time_budget is not None and rd and time.time() - t0 > time_budget:
                 break
+            if work_budget is not None and rd and sum(x['pieces'] for x in stats['rounds']) >= work_budget:
+                break                                # (deterministic: the pieces re-solved so far)
             side = int(round(max_side * grow ** stage)); mg = int(round(margin * grow ** stage))
             shift = (side // 2) if rd % 2 else 0
             boxes = _regions(dh, dv, ch, cv, mg, side, shift)
@@ -816,7 +858,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
                          int(round(max_nets * grow ** stage)),
                          dict(via_weight=via_weight, cand_rounds=cand_rounds, min_rounds=min_rounds, cg_rounds=cg_rounds, slack=slack,
                               time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow, wl_cap=cap,
-                              work_limit=work_limit),
+                              work_limit=work_limit, region_time=region_time),
                          seed + 1000 * rd, frozen)
             if auto and rd == 0 and sum(len(j['nets']) for j in jobs) >= cap_nets:
                 # (a first round this large would take much of the budget uncapped: capped from it on)

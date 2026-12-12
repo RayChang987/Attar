@@ -1,4 +1,4 @@
-"""The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(engine='cugr', hotspot=True))."""
+"""The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(hotspot=True))."""
 import json
 import os
 import unittest
@@ -106,6 +106,29 @@ class HotspotTest(unittest.TestCase):
         self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
 
+    def test_region_time(self):
+        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=5.0, work_limit=None)
+        self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
+        self.assertEqual(hs['vias'], rt.vias())
+
+    def test_region_time_none(self):
+        """region_time=None in the wall-clock mode: no per-region budget; still less overflow, connected routes."""
+        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=None, timing=None,
+                                work_limit=None)
+        self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
+        self.assertEqual(hs['vias'], rt.vias())
+        self.assertTrue((pieces(rt, self.d.raw['n_ptr'])[rt.routed()] == 1).all())
+
+    def test_work_limit(self):
+        """work_limit=N: two runs (different worker counts) give the same routes; work_budget bounds the rounds."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None, work_limit=20)
+        rt1, hs1 = hotspot.repair(self.d, self.rt, workers=1, **kw)
+        rt2, hs2 = hotspot.repair(self.d, self.rt, workers=2, **kw)
+        self.assertLess(hs1['overflow_3d'], hs1['overflow_3d_before'])
+        self.assertTrue(np.array_equal(rt1.seg, rt2.seg) and np.array_equal(rt1.seg_net, rt2.seg_net))
+        rt3, hs3 = hotspot.repair(self.d, self.rt, work_budget=1, **kw)
+        self.assertEqual(len(hs3['rounds']), 1)
+
     def test_wl_cap(self):
         """wl_cap=0: no re-solved piece longer than it was; still less overflow."""
         rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, wl_cap=0, timing=None)
@@ -143,6 +166,30 @@ class HotspotTest(unittest.TestCase):
                 self.assertTrue(np.array_equal(rt3.seg, self.rt2.seg))
         with self.assertRaises(ValueError):
             hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(3))
+
+
+class SteinerLimitTest(unittest.TestCase):
+    def test_bounded_search_same_trees(self):
+        """The Steiner steps' distance-limited Dijkstra (raised until a terminal is reached) gives the trees of the
+        unbounded search, edge for edge, on a region with uneven costs and a run of nets (the running ratio adapts)."""
+        W, H, L = 24, 20, 4
+        okh_l = np.array([False, True, False, True]); okv_l = np.array([False, False, True, False])
+        trees = []
+        for bounded in (True, False):
+            G = hotspot._Graph(W, H, L, okh_l, okv_l)
+            G.bounded = bounded
+            r = np.random.default_rng(7)
+            out = []
+            for _ in range(40):
+                costh = np.where(okh_l[:, None, None], 1 + 3 * r.random((L, H, W - 1)) ** 4, hotspot.INF)
+                costv = np.where(okv_l[:, None, None], 1 + 3 * r.random((L, H - 1, W)) ** 4, hotspot.INF)
+                czb = np.full((L - 1, H, W), 2.0)
+                k = int(r.integers(2, 9))
+                terms = (r.integers(1, L, k) * H + r.integers(0, H, k)) * W + r.integers(0, W, k)
+                out.append(np.sort(G.tree(costh, costv, czb, terms)))
+            trees.append(out)
+        for a, b in zip(*trees):
+            self.assertTrue(np.array_equal(a, b))
 
 
 class CugrHotspotTest(unittest.TestCase):
@@ -202,6 +249,40 @@ class SegmentsTest(unittest.TestCase):
         self.assertEqual(seg.tolist(), [[0, 2, 2, 5, 2, 2]])
         seg = hotspot._segments(w, np.asarray([(0, 3, 2)], np.int64), [], 1, 0, 0)
         self.assertEqual(sorted(seg.tolist()), [[0, 2, 2, 3, 2, 2], [3, 2, 1, 3, 2, 2], [3, 2, 2, 5, 2, 2]])
+
+
+class PatternHotspotTest(unittest.TestCase):
+    """global_route(engine='pattern', hotspot=True): the repair on the evaluation router's routes."""
+    @classmethod
+    def setUpClass(cls):
+        cls.d = need(GCD)
+        cls.d.load_reference()
+
+    def test_off_and_clean(self):
+        rt0, st0 = route.global_route(self.d, verbose=False)
+        rt1, st1 = route.global_route(self.d, verbose=False, hotspot=True)
+        self.assertEqual(st0['overflow_3d'], 0)
+        self.assertTrue(np.array_equal(rt0.seg, rt1.seg) and np.array_equal(rt0.seg_net, rt1.seg_net))
+        self.assertNotIn('hotspot', st1)
+        self.assertTrue(hasattr(rt1, '_router_state'))           # (unrepaired: still incremental)
+
+    def test_option(self):
+        kw = dict(verbose=False, adjustment=ADJ, iterations=2, la_iterations=2)
+        rt0, st0 = route.global_route(self.d, **kw)
+        rt1, st1 = route.global_route(self.d, hotspot=True, hotspot_params={'rounds': 2}, **kw)
+        self.assertGreater(st0['overflow_3d'], 0)
+        hs = st1['hotspot']
+        self.assertEqual(hs['overflow_3d_before'], st0['overflow_3d'])
+        self.assertEqual(st1['overflow_3d'], hs['overflow_3d'])
+        self.assertLess(st1['overflow_3d'], st0['overflow_3d'])
+        self.assertLessEqual(len(hs['rounds']), 2)
+        self.assertEqual(st1['vias'], rt1.vias())
+        self.assertEqual(st1['engine'], 'pattern')
+        self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
+        # the same through the design's method, positional pos
+        rt2, st2 = self.d.global_route(None, verbose=False, adjustment=ADJ, iterations=2, la_iterations=2, hotspot=True,
+                                       hotspot_params={'rounds': 2})
+        self.assertEqual(st2['overflow_3d'], st1['overflow_3d'])
 
 
 if __name__ == '__main__':

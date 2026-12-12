@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.1.5
+
+Changes
+- naive.hotspot: `work_budget=300000` (default; None: no limit) bounds the rounds by re-solved pieces
+  (deterministic with `work_limit`, the default since 1.1.4; with `work_limit=None` the rounds and programs still stop
+  on the clock). With it and 1.1.4's `cg_rounds='auto'` the deterministic default takes about the time of the
+  wall-clock mode `work_limit=None, region_time=20` (GB10; overflow / seconds): pci_bridge32_b 31387 / 343
+  (29532 / 253), des_perf_a 7637 / 68 (7497 / 177), matrix_mult_b 4917 / 305 (5203 / 256), edit_dist_a 67687 / 406
+  (66708 / 429). Routes are bit-identical across aarch64 machines; x86 and aarch64 can give different routes of the
+  same overflow.
+- route: `global_route(hotspot=True)` (off by default) on the default pattern engine too: `attar.naive.hotspot.repair`
+  on its routes when overflow remains, `hotspot_params` as with cugr. With `hotspot=False` the routes are bit for bit
+  1.1.4's.
+- naive.hotspot: `region_time=T` (None by default; wall-clock mode only, `work_limit=None`): a per-region time budget
+  (negotiation <= 0.4 T, checked between nets, then column generation and the integer programs in what is left), so
+  rounds wait less on one large region. T=20 vs 1.1.4's wall-clock mode (time_budget 1800): edit_dist_a 540 s /
+  overflow 66439 (640-665 s / 68024-68191), des_perf_a 182 s (229 s), fft_b 101 s (120 s), superblue12 overflow
+  50605 (56910); worse on nangate45 bp_be_top (overflow +0.2%) and bp_fe_top (vias +3.3%). `region_time=None` is
+  only the closest to 1.1.4's wall-clock routes, not bit for bit.
+- naive.hotspot: the candidate negotiation's Steiner steps search only to a distance limit (raised until a terminal
+  is in reach): the same trees (a test compares them with the unbounded search edge for edge), negotiation 1.3-2.7x
+  faster on large regions (hotspot end to end: test4 -18%, des_perf_a -15%, fft_b -31%, edit_dist_a -7%).
+
 ## 1.1.4
 
 Changes
