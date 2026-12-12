@@ -216,6 +216,8 @@ def _update_full(T, e, tn, t, functions, arc_when, lmap):
             T.host_tables = T.host.Tables(T.t_ix1, T.t_ix2, T.t_val, T.t_n)
         if T.triton is not None:
             T.t_n32 = T.t_n.to(torch.int32).contiguous()
+    else:                                                   # (the same arrays: a master with no arcs, e.g. a
+        T._masters = tuple(d.names['masters'])              # filler, joined the list; Timer.resized keeps working)
     # -- pins: Liberty data, via resistance; clock network flags (the edit leaves clocks alone) -------------------------
     cap_n, capmin_n, ctp_n, sthr_n = T._pin_library(t, info, p_cell[newp], p_mpin[newp])
     if tmin is not None:
@@ -511,6 +513,8 @@ def update_light(T, e, tn, t, functions, arc_when, lmap):
             T.t_n32 = T.t_n.to(torch.int32).contiguous()
         if len(T.k_lib):
             T.k_lib = torch.as_tensor(lmap, device=dev)[T.k_lib]
+    else:                                                   # (the same arrays: a master with no arcs, e.g. a
+        T._masters = tuple(d.names['masters'])              # filler, joined the list; Timer.resized keeps working)
     # -- pins
     cap_n, capmin_n, ctp_n, sthr_n = T._pin_library(t, info, p_cell[newp], p_mpin[newp])
     if tmin is not None:
