@@ -285,7 +285,7 @@ def _count_pieces(job):
     terminals or more), without solving it."""
     W, H, L = job['W'], job['H'], job['L']
     n = 0
-    for net, edges, terms in job['nets']:
+    for _net, edges, terms in job['nets']:
         ue = np.unique(edges)
         a, b = _edge_nodes(ue, W, H, L)
         n += sum(len(ts) >= 2 for _, ts in _components(list(zip(a.tolist(), b.tolist())), terms.tolist()))
