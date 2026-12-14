@@ -630,7 +630,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     """Repair the overflow hotspots of routes (GlobalRoutes, from any router, on d's gcell grid and capacities: the
     same adjustment / layers / pos as the routing) exactly, region by region (see the module docstring). Returns
     (GlobalRoutes, stats): the routes as they were (the same object) when they have no overflow or no net
-    changed; stats: overflow_3d / overflow_2d before and after, vias, wirelength_um, nets changed, seconds, and per
+    changed; stats: overflow_3d / overflow_2d before and after, vias, wirelength_um, nets changed, seconds (with the
+    timing guard: all its tries and timing runs), and per
     round (rounds) its regions, nets changed, overflow, pieces, LP bound (with column generation), slowest region's
     seconds and most column generation rounds in a region (cg_rounds_max). rounds: hotspot rounds at most (the capped
     rounds of wl_cap='auto' not counted); margin: gcells around the overflowing edges; max_side: a region's largest side; max_nets: re-solved nets per region at most; cand_rounds /
@@ -678,6 +679,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
         raise ValueError('hotspot.repair: region_time is a wall-clock budget: it needs work_limit=None (with '
                          'work_limit the programs are node-limited and region_time would be ignored)')
     _check_knobs(dict(kw, work_limit=work_limit))
+    t_call = time.time()
     kw['capacity'] = kw.get('capacity') or R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)   # (once)
     kw['work_limit'] = work_limit
     if not isinstance(timing, str) and np.ndim(timing) == 0:
@@ -709,7 +711,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     w0, t0_ = float(tm0.wns), float(tm0.tns)
     pw = pin_weights(tm0)
     nw = np.zeros(routes.E); np.maximum.at(nw, d.p_net.cpu().numpy(), pw)
-    tries = []
+    tries, timed_other = [], False
     tb, t_start = kw.pop('time_budget', None), time.time()
     for fw in (freeze_w,) + tuple(timing_steps):
         fz = nw >= fw
@@ -721,6 +723,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
         else:
             tm = d.timing(pos, routes=rt)
             wn, tn = float(tm.wns), float(tm.tns)
+            timed_other = True
         tries.append({'freeze_w': fw, 'frozen': int(fz.sum()), 'overflow_3d': st['overflow_3d'], 'wns': wn, 'tns': tn})
         if verbose:
             print('  hotspot: timing, %d nets frozen (weight >= %g): WNS %.1f -> %.1f ps, TNS %.0f -> %.0f ps'
@@ -732,10 +735,11 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
         rt, wn, tn = routes, w0, t0_                # every try worse in timing: the routes as they were
         st.update(overflow_3d=st['overflow_3d_before'], overflow_2d=st['overflow_2d_before'], vias=st['vias_before'],
                   wirelength_um=st['wirelength_um_before'], nets_changed=0)
-    if rt is routes:                                 # (the timer keeps the last routes it timed)
+    if rt is routes and timed_other:                 # (the timer keeps the last routes it timed)
         d.timing(pos, routes=routes)
     st.update(timing_frozen_nets=int(fz.sum()) if rt is not routes else 0, timing_freeze_w=fw if rt is not routes else None,
-              wns_before=w0, tns_before=t0_, wns=wn, tns=tn, timing_tries=tries)
+              wns_before=w0, tns_before=t0_, wns=wn, tns=tn, timing_tries=tries,
+              seconds=time.time() - t_call)           # (all the tries and the timing runs)
     return rt, st
 
 
@@ -759,9 +763,11 @@ def _check_knobs(kw):
                          'work_limit no decision reads the clock and time_budget would be ignored)')
 
 
-def check_params(params, who):
-    """A router's hotspot_params: ValueError when they set what the repair takes from the routing itself (pos,
-    adjustment, layers, capacity)."""
+def check_params(params, who, hotspot=True):
+    """A router's hotspot_params: ValueError when given (non-empty) without hotspot=True, or when they set what the
+    repair takes from the routing itself (pos, adjustment, layers, capacity)."""
+    if params and not hotspot:
+        raise ValueError('%s: hotspot_params without hotspot=True would be ignored' % who)
     bad = sorted({'pos', 'adjustment', 'layers', 'capacity'} & set(params or {}))
     if bad:
         raise ValueError('%s: hotspot_params cannot set %s (the repair uses the routing\'s own pos, adjustment, layers '
@@ -821,10 +827,10 @@ def after_routing(d, rt, st, params=None, pos=None, adjustment=None, layers=None
     if st['overflow_3d'] <= 0:
         return rt, st
     t0 = time.time()
-    kw = dict(params or {})
+    kw = dict({'verbose': verbose}, **(params or {}))     # (verbose: the params' if given, else the router's)
     if capacity is not None:
         kw['capacity'] = capacity
-    rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, verbose=verbose, **kw)
+    rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, **kw)
     st.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
               wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
               seconds=st.get('seconds', 0.0) + time.time() - t0)
@@ -882,8 +888,6 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
         # wl_cap='auto': under a time budget that 20 rounds at the first (uncapped) round's pace would exceed, rounds
         # with wl_cap=0 (fast, no piece longer) next, then uncapped ones again once they slow down (the capped rounds
         # not counted in rounds); else uncapped throughout
-        if work_limit is not None:                   # (deterministic: no wall clock in any decision)
-            time_budget = None
         if isinstance(work_budget, str):            # 'auto': the deterministic mode's bound; none on the clock
             work_budget = 300000 if work_limit is not None else None
         if isinstance(cg_rounds, str):              # 'auto': no column generation with work_limit (its LPs run to
