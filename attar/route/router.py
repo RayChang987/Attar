@@ -576,7 +576,7 @@ def global_route(d, *args, engine=None, timing=False, **kw):
         hotspot, hp = kw.pop('hotspot', False), kw.pop('hotspot_params', None)
         if hp:
             from ..naive.hotspot import check_params
-            check_params(hp, 'global_route(timing=True)')
+            check_params(hp, 'global_route(timing=True)', hotspot)
         rt, st = tdgr_route(d, **kw)
         if hotspot:                             # (after the timing-driven routing, as cugr's hotspot=True)
             rt, st = _hotspot(d, rt, st, hp, kw)
@@ -598,7 +598,7 @@ def global_route(d, *args, engine=None, timing=False, **kw):
     hotspot, hp = kw.pop('hotspot', False), kw.pop('hotspot_params', None)
     if hp:
         from ..naive.hotspot import check_params
-        check_params(hp, 'global_route')
+        check_params(hp, 'global_route', hotspot)
     cap = []
     rt, st = _route_pattern(d, *args, _capacity=cap if hotspot else None, **kw)
     if hotspot:

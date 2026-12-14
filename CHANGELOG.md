@@ -84,7 +84,9 @@ Changes
   torch.get_num_threads())` processes, each single-threaded, spawned: a script that runs the repair keeps its
   top-level code under `if __name__ == '__main__':` (the caller's `__main__` is not modified). `timing=1` / `np.bool_`
   are flags; per-net weights must have shape (E,). A knob that would be ignored or misread raises ValueError:
-  `time_budget` with `work_limit` set, a `cg_rounds` / `wl_cap` string other than 'auto'.
+  `time_budget` with `work_limit` set, a `cg_rounds` / `wl_cap` string other than 'auto', `hotspot_params` without
+  `hotspot=True`. `hotspot_params` may set `verbose` (else the router's). With the timing guard,
+  `stats['hotspot']['seconds']` covers all its tries and timing runs.
 
 ## 1.1.3
 

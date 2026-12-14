@@ -1,6 +1,7 @@
 """The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(hotspot=True))."""
 import json
 import os
+import time
 import unittest
 
 import numpy as np
@@ -313,6 +314,45 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual(len(n), 1)
         self.assertEqual(hs['overflow_3d_before'], self.hs['overflow_3d_before'])
 
+    def _fake_repair(self, sleep=0.0):
+        """A _repair stand-in that returns the routes as they were (after sleep seconds), and the d.timing calls."""
+        from unittest import mock
+        calls = []
+
+        def fake(d, routes, *a, **k):
+            time.sleep(sleep)
+            return routes, {'overflow_3d': 1.0, 'overflow_3d_before': 1.0, 'overflow_2d': 1.0, 'overflow_2d_before': 1.0,
+                            'vias': 0, 'vias_before': 0, 'wirelength_um': 0.0, 'wirelength_um_before': 0.0,
+                            'nets_changed': 0, 'rounds': [], 'seconds': 0.0}
+        real = self.d.timing
+
+        def timing(*a, **k):
+            calls.append(1)
+            return real(*a, **k)
+        return mock.patch.object(hotspot, '_repair', fake), mock.patch.object(self.d, 'timing', timing), calls
+
+    def test_seconds_all_tries(self):
+        """With the timing guard, stats['seconds'] is the whole call: all the tries (three, forced) and the timing."""
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        p1, p2, _ = self._fake_repair(sleep=0.1)
+        with p1, p2:
+            _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                                   timing_steps=(0.05, 0.005))
+        self.assertEqual(len(hs['timing_tries']), 3)
+        self.assertGreaterEqual(hs['seconds'], 0.3)
+
+    def test_no_extra_timing(self):
+        """Tries that return the routes as they were are not timed again: one timing run in all (the routes before),
+        whether the first try is kept or every try falls back."""
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        for tol in (1.0, -1e9):
+            p1, p2, calls = self._fake_repair()
+            with p1, p2:
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=tol)
+            self.assertEqual(len(calls), 1, tol)
+
     def test_knobs_checked(self):
         """A knob that would be ignored or misread raises: time_budget with work_limit (the default 50 or given),
         a cg_rounds / wl_cap string other than 'auto'. time_budget with work_limit=None is taken."""
@@ -411,6 +451,28 @@ class CugrHotspotTest(unittest.TestCase):
         rt, st = route.global_route(self.d, engine='cugr', verbose=False)
         with self.assertRaisesRegex(ValueError, 'capacity'):
             hotspot.after_routing(self.d, rt, dict(st), {'capacity': None})
+
+    def test_params_need_hotspot(self):
+        """hotspot_params without hotspot=True would be ignored: ValueError, on cugr, global_route(timing=True) and
+        the pattern engine, before routing; an empty dict is fine."""
+        for kw in ({'engine': 'cugr'}, {'timing': True}, {}):
+            with self.assertRaisesRegex(ValueError, 'hotspot=True'):
+                route.global_route(self.d, verbose=False, hotspot_params={'rounds': 1}, **kw)
+        route.global_route(self.d, engine='cugr', verbose=False, hotspot_params={})
+
+    def test_params_verbose(self):
+        """hotspot_params may set verbose (the repair's own; it was a duplicate keyword): it prints with a quiet
+        router, and is quiet with a verbose one."""
+        import contextlib
+        import io
+        kw = dict(verbose=False, adjustment=ADJ, iterations=1, maze_rounds=0, hotspot=True)
+        for extra, hp, printed in (({'engine': 'cugr'}, {'verbose': True, 'rounds': 1, 'timing': None}, True),
+                                   ({'timing': True}, {'verbose': False, 'rounds': 1, 'timing': None}, False)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                _, st = route.global_route(self.d, hotspot_params=hp, **dict(kw, **extra))
+            self.assertIn('hotspot', st)
+            self.assertEqual('hotspot: round' in out.getvalue(), printed)
 
     def test_timing_true(self):
         """global_route(timing=True, hotspot=True): the repair after the timing-driven routing, its stats folded in;
