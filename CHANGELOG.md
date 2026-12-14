@@ -75,18 +75,19 @@ Changes
   vias, test10 unchanged), wirelength down by up to 5% (netcard with `timing=True`: +0.03 to +0.26%); on these runs
   WNS was never worse and TNS unchanged or better (bp_quad -10%), though the timing guard itself accepts WNS within
   `timing_tol=1` ps and TNS within 1 ps + 1% of the routes before. Routes without overflow are not touched (156
-  designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.9.
-  Deterministic by default: `work_limit=50` (each integer program stops after 50 branch-and-bound nodes, LPs run to
-  their end, no column generation: `cg_rounds='auto'` is 0 with `work_limit`, 10 without; no decision reads the
-  clock), the same routes under any load within one CPU architecture; on cugr's seed-0 routes (GB10) pci_bridge32_b
-  122 -> 116 overflow in 4.5 s (with column generation, `cg_rounds=10`: 116 in 6.4 s), test4 245 / test5 207 (241 /
-  202 with it); `work_limit=None` is the opt-in wall-clock mode (`time_limit`, `time_budget`). Region workers: `max(1,
-  torch.get_num_threads())` processes, each single-threaded, spawned: a script that runs the repair keeps its
-  top-level code under `if __name__ == '__main__':` (the caller's `__main__` is not modified). `timing=1` / `np.bool_`
-  are flags; per-net weights must have shape (E,). A knob that would be ignored or misread raises ValueError:
-  `time_budget` with `work_limit` set, a `cg_rounds` / `wl_cap` string other than 'auto', `hotspot_params` without
-  `hotspot=True`. `hotspot_params` may set `verbose` (else the router's). With the timing guard,
-  `stats['hotspot']['seconds']` covers all its tries and timing runs.
+  designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.10
+  (`scipy.optimize.milp` takes `node_limit`, which the deterministic default needs, from 1.9.3 and `mip_rel_gap` from
+  1.10; an older scipy raises ImportError). Deterministic by default: `work_limit=50` (each integer program stops
+  after 50 branch-and-bound nodes, LPs run to their end, no column generation: `cg_rounds='auto'` is 0 with
+  `work_limit`, 10 without; no decision reads the clock), the same routes under any load within one CPU architecture;
+  on cugr's seed-0 routes (GB10) pci_bridge32_b 122 -> 116 overflow in 4.5 s (with column generation, `cg_rounds=10`:
+  116 in 6.4 s), test4 245 / test5 207 (241 / 202 with it); `work_limit=None` is the opt-in wall-clock mode
+  (`time_limit`, `time_budget`). Region workers: `max(1, torch.get_num_threads())` processes, each single-threaded,
+  spawned: a script that runs the repair keeps its top-level code under `if __name__ == '__main__':` (the caller's
+  `__main__` is not modified). `timing=1` / `np.bool_` are flags; per-net weights must have shape (E,). A knob that
+  would be ignored or misread raises ValueError: `time_budget` with `work_limit` set, a `cg_rounds` / `wl_cap` string
+  other than 'auto', `hotspot_params` without `hotspot=True`. `hotspot_params` may set `verbose` (else the router's).
+  With the timing guard, `stats['hotspot']['seconds']` covers all its tries and timing runs.
 
 ## 1.1.3
 
