@@ -75,8 +75,9 @@ Changes
   overflow are not touched (156 designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.9.
   Deterministic by default: `work_limit=50` (each integer program stops after 50 branch-and-bound nodes, LPs run
   to their end, no column generation: `cg_rounds='auto'` is 0 with `work_limit`, 10 without; no decision reads the
-  clock), the same routes under any load within one CPU architecture; pci_bridge32_b 41,287 -> 31,387 overflow in
-  343 s (with column generation: 29,146 in 2,162 s), test4 245 / test5 207 (241 / 202 with it); `work_limit=None` is the opt-in wall-clock mode (`time_limit`, `time_budget`). Region workers:
+  clock), the same routes under any load within one CPU architecture; on cugr's
+  seed-0 routes (GB10) pci_bridge32_b 122 -> 116 overflow in 4.5 s (with column generation, `cg_rounds=10`: 116 in
+  6.4 s), test4 245 / test5 207 (241 / 202 with it); `work_limit=None` is the opt-in wall-clock mode (`time_limit`, `time_budget`). Region workers:
   `max(1, torch.get_num_threads())` processes, each single-threaded, spawned: a script that runs the repair keeps its
   top-level code under `if __name__ == '__main__':` (the caller's `__main__` is not modified). The routing capacity is built once per call; the
   per-unit Python loops (job building, run splitting, piece cost) are vectorized (same routes). `timing=1` /

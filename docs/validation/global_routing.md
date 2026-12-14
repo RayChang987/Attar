@@ -547,7 +547,7 @@ re-solved inside it, pins and border crossings fixed, by an integer program over
 then vias and wire); a region never gets worse. On designs with static timing the critical nets keep their routes
 and a WNS / TNS guard checks the result. Zoo designs with overflow after cugr, in the wall-clock mode: `hotspot_params={'work_limit':
 None, 'time_budget': 1800}` (so `cg_rounds` 10, `time_limit=20` s per program, `work_budget` None (its default in
-this mode since review fixes to 1.1.5), `region_time=None`, the other parameters their defaults; from 1.1.5 on the closest setting, not bit for bit), GB10 (1.1.1 base; spot checks on 1.1.4 match; the default `work_limit=50` gives other numbers):
+this mode since 1.1.5), `region_time=None`, the other parameters their defaults; from 1.1.5 on the closest setting, not bit for bit), GB10 (1.1.1 base; spot checks on 1.1.4 match; the default `work_limit=50` gives other numbers):
 
 | design | overflow 3D, cugr -> hotspot (seeds 0 / 1 / 2) | vias | WL | WNS / TNS |
 |---|---|---|---|---|
@@ -568,7 +568,7 @@ this mode since review fixes to 1.1.5), `region_time=None`, the other parameters
 | iccad2025 netcard_fast (placed) | 285543 / 284690 / 290479 -> 118260 / 128337 / 126490 | -5.8 to -6.9% | -0.04 to -0.26% | same / same |
 | ns3k pl_u80 bp_quad | 1383105 / 1381567 / 1391801 -> 1047334 / 1034545 / 1040839 | -3.3 to -3.9% | -0.4 to -0.5% | same or better / -9 to -10% |
 
-Default mode against the wall-clock mode with a per-region budget (1.1.5 after its review fixes; GB10; cugr's seed-0
+Default mode against the wall-clock mode with a per-region budget (1.1.5; GB10; cugr's seed-0
 routes in the zoo placement; the deterministic default `work_limit=50` with `work_budget` 300000, and `work_limit=None,
 region_time=20` with `work_budget` None; overflow 3D after / seconds of the repair):
 
