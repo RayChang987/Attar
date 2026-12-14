@@ -64,10 +64,12 @@ Changes
   integer program over candidate trees (negotiated rerouting plus column generation; `scipy.optimize.milp`): least
   overflow first, then vias and wire. A region never gets worse, regions are solved in parallel processes, rounds run
   while the overflow goes down. On designs with static timing the routes are timed first and the critical nets keep
-  their routes; a WNS / TNS guard repairs again with more nets frozen, or keeps the routes (`timing='auto'`). Under
-  a `time_budget` that the first round's pace would overrun, rounds where no piece gets longer come first
-  (`wl_cap='auto'`). `global_route(timing=True, hotspot=True)` repairs after the timing-driven routing. On the zoo's
-  overflowing designs (three seeds, `time_budget=1800`): overflow -5% (fft_a) to -70% (matrix_mult_b), -100% on
+  their routes; a WNS / TNS guard repairs again with more nets frozen, or keeps the routes (`timing='auto'`). With
+  `wl_cap='auto'`, rounds where no piece gets longer come first on large repairs (with `work_limit`: from the first
+  round when it re-solves 10,000 (region, net) pairs or more; with `work_limit=None`: under a `time_budget` the first
+  round's pace would overrun). `global_route(timing=True, hotspot=True)` repairs after the timing-driven routing. On
+  the zoo's overflowing designs (three seeds, in the wall-clock mode `work_limit=None, time_budget=1800`; the default
+  `work_limit=50` ignores `time_budget` and gives other numbers): overflow -5% (fft_a) to -70% (matrix_mult_b), -100% on
   mempool_tile_wrap and on two of three test10 seeds, test5 to its lower bound 202, netcard_fast -55 to -60%, NS3K
   pl_u80 bp_quad -25%; vias -0.3 to -7.7%, wirelength down by up to 5% (netcard with `timing=True`: +0.03 to
   +0.26%); on these runs WNS was never worse and TNS unchanged or better (bp_quad -10%), though the timing guard
