@@ -10,8 +10,9 @@ Fixes
   2025 des, INVx13_SL -> INVx8_SL: TNS -9563 ps incremental instead of -2029.22 ps fresh). The arrays now hold every
   master of the design's master list (`d.names['masters']`, which only grows; on every zoo design with a library it
   is exactly the used masters when loaded), Late and Early alike, so a resize never shifts an arc id: freeing a master
-  updates the timer in place, and only a master new to the design rebuilds it. Arc ids depend on the design's state
-  only, not on what was timed before; `Timer.resized` and the arrays' cache compare the whole master list (a list rewritten at the
+  updates the timer in place, and only a master new to the design rebuilds it. Arc ids depend on the design's master list, not on
+  what was timed before; the list only grows, so a resize to a master new to the design and back keeps that master's
+  arcs (the ids then differ from the design loaded again; the timing does not); `Timer.resized` and the arrays' cache compare the whole master list (a list rewritten at the
   same length is not taken for the old one). An
   interim fix that rebuilt the timer whenever the used masters changed was exact but made gate sizing rebuild on most
   resizes (NVDLA greedy sizing stalled for hours). Netlist edits (`attar.timing.inplace`) already remapped the ids

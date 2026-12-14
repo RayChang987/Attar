@@ -19,6 +19,12 @@ from .ir import T_COMB, T_TRISTATE
 INF = float('inf')
 
 
+def _sync_masters(T, d):
+    """The timer's master list (Timer.resized compares it) after an edit whose new masters have no arcs (the arrays,
+    so the arc ids, are those it has)."""
+    T._masters = tuple(d.names['masters'])
+
+
 def touched_nets(e):
     """The nets an applied edit changed: new nets, the nets new pins joined, both nets of a moved pin, the nets of
     the removed cells' pins."""
@@ -217,7 +223,7 @@ def _update_full(T, e, tn, t, functions, arc_when, lmap):
         if T.triton is not None:
             T.t_n32 = T.t_n.to(torch.int32).contiguous()
     else:                                                   # (the same arrays: a master with no arcs, e.g. a
-        T._masters = tuple(d.names['masters'])              # filler, joined the list; Timer.resized keeps working)
+        _sync_masters(T, d)                                 # filler, joined the list; Timer.resized keeps working)
     # -- pins: Liberty data, via resistance; clock network flags (the edit leaves clocks alone) -------------------------
     cap_n, capmin_n, ctp_n, sthr_n = T._pin_library(t, info, p_cell[newp], p_mpin[newp])
     if tmin is not None:
@@ -514,7 +520,7 @@ def update_light(T, e, tn, t, functions, arc_when, lmap):
         if len(T.k_lib):
             T.k_lib = torch.as_tensor(lmap, device=dev)[T.k_lib]
     else:                                                   # (the same arrays: a master with no arcs, e.g. a
-        T._masters = tuple(d.names['masters'])              # filler, joined the list; Timer.resized keeps working)
+        _sync_masters(T, d)                                 # filler, joined the list; Timer.resized keeps working)
     # -- pins
     cap_n, capmin_n, ctp_n, sthr_n = T._pin_library(t, info, p_cell[newp], p_mpin[newp])
     if tmin is not None:
