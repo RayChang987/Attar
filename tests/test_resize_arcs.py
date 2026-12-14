@@ -24,7 +24,11 @@ class ResizeArcIdsTest(unittest.TestCase):
         d = need(SMALL)
         d.timing()
         names = d.names['masters']
-        used_arcs = lambda cm: timing_mod.arrays(d, c_master=cm)[0]['a_master'].astype(np.int64)  # noqa: E731
+        # per Liberty arc its master, read once (the arrays hold every master of the list); the arcs of the masters
+        # used under c_master cm: what the arrays held before 1.1.7
+        a_master = timing_mod.arrays(d)[0]['a_master'].astype(np.int64)
+        used_arcs = lambda cm: a_master[np.isin(a_master, np.unique(cm))]  # noqa: E731
+        eqv = {}
         cm = np.asarray(d.raw['c_master']).astype(np.int64)
         found = None
         for c1, m1, n1 in self._sole_users(d):
@@ -33,7 +37,7 @@ class ResizeArcIdsTest(unittest.TestCase):
             old = used_arcs(cmA)
             for c2 in torch.nonzero(d.movable).flatten().tolist():
                 i2 = int(cmA[c2])
-                if c2 == c1 or i2 == i1 or (cmA == i2).sum() != 1 or m1 not in d.equivalents(c2):
+                if c2 == c1 or i2 == i1 or (cmA == i2).sum() != 1 or m1 not in eqv.setdefault(c2, d.equivalents(c2)):
                     continue
                 cmB = cmA.copy(); cmB[c2] = i1
                 lo, hi = sorted((i1, i2))
