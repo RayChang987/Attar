@@ -15,8 +15,9 @@ Changes
   overflowing designs (three seeds, `time_budget=1800`): overflow -5% (fft_a) to -70% (matrix_mult_b), -100% on
   mempool_tile_wrap and on two of three test10 seeds, test5 to its lower bound 202, netcard_fast -55 to -60%, NS3K
   pl_u80 bp_quad -25%; vias -0.3 to -7.7%, wirelength down by up to 5% (netcard with `timing=True`: +0.03 to
-  +0.26%); WNS never worse, TNS unchanged or better (bp_quad -10%). Routes without overflow are not touched (156
-  designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.9.
+  +0.26%); on these runs WNS was never worse and TNS unchanged or better (bp_quad -10%), though the timing guard
+  itself accepts WNS within `timing_tol=1` ps and TNS within 1 ps + 1% of the routes before. Routes without
+  overflow are not touched (156 designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.9.
   Deterministic by default: `work_limit=50` (each integer program stops after 50 branch-and-bound nodes, LPs run
   to their end, no column generation: `cg_rounds='auto'` is 0 with `work_limit`, 10 without; no decision reads the
   clock), the same routes under any load within one CPU architecture; pci_bridge32_b 41,287 -> 31,387 overflow in

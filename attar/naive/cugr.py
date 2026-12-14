@@ -757,9 +757,13 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
 
     hotspot: when overflow remains, repair its hotspots afterwards (attar.naive.hotspot.repair: per region of the
     overflowing edges an integer program over candidate routes of its nets; never more overflow; routes without
-    overflow untouched); hotspot_params: its parameters (dict). stats then hold overflow_3d / overflow_2d / vias /
+    overflow untouched); hotspot_params: its parameters (dict; not pos, adjustment, layers or capacity, which are cugr's: ValueError). stats then hold overflow_3d / overflow_2d / vias /
     wirelength_um after it, and stats['hotspot'] its own (before / after, rounds, seconds); with keep_state,
     stats['state'] is cugr's state before the repair (a warm= start from it does not hold the repair)."""
+    bad = sorted({'pos', 'adjustment', 'layers', 'capacity'} & set(hotspot_params or {}))
+    if bad:                  # (the repair takes the routing's own)
+        raise ValueError('cugr: hotspot_params cannot set %s (the repair uses cugr\'s pos, adjustment, layers and '
+                         'capacity)' % ', '.join(bad))
     if rrr_batching not in ('hash', 'boxes'):
         raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
     t0 = time.time()
@@ -1307,7 +1311,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     if hotspot and o3 > 0:
         from .hotspot import repair
         rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, verbose=verbose,
-                        **dict({'capacity': (g, h3, v3)}, **(hotspot_params or {})))
+                        capacity=(g, h3, v3), **(hotspot_params or {}))
         stats.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
                      wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
                      seconds=time.time() - t0)

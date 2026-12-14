@@ -35,6 +35,11 @@ def pieces(rt, n_ptr):
     return np.bincount(pairs[:, 0], minlength=rt.E)
 
 
+def _die(_):
+    """A region job whose worker process dies (as one does that cannot import the caller's script)."""
+    os._exit(3)
+
+
 class HotspotTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -144,6 +149,71 @@ class HotspotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(3))
 
+    def test_wl_cap_positive(self):
+        """wl_cap a positive number: that cap in every round; less overflow, nets in one piece."""
+        rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, wl_cap=3, timing=None)
+        self.assertTrue(all(r['wl_cap'] == 3 for r in hs3['rounds']))
+        self.assertLess(hs3['overflow_3d'], hs3['overflow_3d_before'])
+        self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
+
+    def test_auto_cap_then_uncapped(self):
+        """wl_cap='auto' with work_limit: capped (0) from the first round when it re-solves cap_nets pairs or more;
+        uncapped again once a capped round gains less than cap_gain of the overflow."""
+        rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, cap_nets=1,
+                                  cap_gain=1.0)
+        r = hs3['rounds']
+        self.assertGreaterEqual(len(r), 2)
+        self.assertEqual(r[0]['wl_cap'], 0)
+        self.assertIsNone(r[1]['wl_cap'])
+        self.assertLessEqual(hs3['overflow_3d'], hs3['overflow_3d_before'])
+
+    def test_wall_clock_mode(self):
+        """work_limit=None (wall clock): a tiny time_budget ends the rounds after the first (and the auto cap's
+        switch, 20 rounds at its pace over the budget, is taken); with cg_rounds the column generation runs under
+        time_limit and gives the regions' LP bound."""
+        rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
+                                  time_budget=1e-6, time_limit=5.0)
+        self.assertEqual(len(hs3['rounds']), 1)
+        self.assertIsNone(hs3['rounds'][0]['wl_cap'])
+        self.assertLessEqual(hs3['overflow_3d'], hs3['overflow_3d_before'])
+        rt4, hs4 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
+                                  cg_rounds=3, time_limit=5.0, rounds=2)
+        lb = hs4['rounds'][0]['lp_bound']                     # (the LPs' overflow: a lower bound, 0 allowed)
+        self.assertTrue(0 <= lb <= hs4['overflow_3d_before'])
+        self.assertLess(hs4['overflow_3d'], hs4['overflow_3d_before'])
+        self.assertTrue((pieces(rt4, self.d.raw['n_ptr'])[rt4.routed()] == 1).all())
+
+    def test_dead_worker(self):
+        """A worker process that dies: a RuntimeError naming the __main__ guard, not a hang."""
+        pool = hotspot._pool(1)
+        try:
+            with self.assertRaisesRegex(RuntimeError, '__name__'):
+                hotspot._map(pool, _die, [0])
+        finally:
+            pool.shutdown(wait=True)
+
+    def test_timing_guard_fallback(self):
+        """Every try worse than timing_tol (forced: -1e9): each of timing_steps is tried, then the routes come back
+        as they were (the same object, the stats those before)."""
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                                  timing_steps=(0.05,))
+        self.assertIs(rt3, self.rt)
+        self.assertEqual([t['freeze_w'] for t in hs3['timing_tries']], [0.5, 0.05])
+        self.assertGreaterEqual(hs3['timing_tries'][1]['frozen'], hs3['timing_tries'][0]['frozen'])
+        self.assertEqual(hs3['overflow_3d'], hs3['overflow_3d_before'])
+        self.assertEqual(hs3['vias'], hs3['vias_before'])
+        self.assertEqual(hs3['nets_changed'], 0)
+        self.assertEqual((hs3['wns'], hs3['tns']), (hs3['wns_before'], hs3['tns_before']))
+        self.assertIsNone(hs3['timing_freeze_w'])
+
+    def test_timing_string(self):
+        """A timing string other than 'auto' is refused (not taken as 'auto')."""
+        for t in ('yes', 'Auto'):
+            with self.assertRaises(ValueError):
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=t)
+
     def test_timing_missing(self):
         """Without the 'sta' fact: timing=True raises MissingFacts, timing='auto' repairs timing-blind."""
         from attar.facts import MissingFacts
@@ -186,6 +256,12 @@ class CugrHotspotTest(unittest.TestCase):
         self.assertLess(st1['overflow_3d'], st0['overflow_3d'])
         self.assertEqual(st1['vias'], rt1.vias())
         self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
+
+    def test_params_owned_by_cugr(self):
+        """hotspot_params cannot set what the repair takes from cugr (pos, adjustment, layers, capacity)."""
+        for k in ('pos', 'capacity', 'adjustment', 'layers'):
+            with self.assertRaisesRegex(ValueError, k):
+                route.global_route(self.d, engine='cugr', verbose=False, hotspot=True, hotspot_params={k: None})
 
     def test_timing_true(self):
         """global_route(timing=True, hotspot=True): the repair after the timing-driven routing, its stats folded in;
