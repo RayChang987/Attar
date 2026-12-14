@@ -93,7 +93,7 @@ def _overflow(dh, dv, ch, cv):
 def _regions(dh, dv, ch, cv, margin, max_side, shift):
     """Disjoint boxes (x0, y0, x1, y1), inclusive, around the overflowing edges."""
     from scipy import ndimage
-    L, ny, _ = dh.shape
+    _, ny, _ = dh.shape
     nx = dv.shape[2]
     hot = np.zeros((ny, nx), bool)
     oh = (dh > ch).any(0); ov = (dv > cv).any(0)
@@ -101,7 +101,7 @@ def _regions(dh, dv, ch, cv, margin, max_side, shift):
     if not hot.any():
         return []
     big = ndimage.binary_dilation(hot, np.ones((2 * margin + 1, 2 * margin + 1), bool)) if margin else hot
-    lab, n = ndimage.label(big)
+    lab, _ = ndimage.label(big)
     boxes = [[s[1].start, s[0].start, s[1].stop - 1, s[0].stop - 1] for s in ndimage.find_objects(lab)]
     # merge overlapping boxes
     changed = True
@@ -629,11 +629,11 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
            timing_tol=1.0, verbose=True, work_limit=50, **kw):
     """Repair the overflow hotspots of routes (GlobalRoutes, from any router, on d's gcell grid and capacities: the
     same adjustment / layers / pos as the routing) exactly, region by region (see the module docstring). Returns
-    (GlobalRoutes, stats): the routes as they were (the same object) when they have no overflow or nothing
-    improved; stats: overflow_3d / overflow_2d before and after, vias, wirelength_um, nets changed, seconds, and per
+    (GlobalRoutes, stats): the routes as they were (the same object) when they have no overflow or no net
+    changed; stats: overflow_3d / overflow_2d before and after, vias, wirelength_um, nets changed, seconds, and per
     round (rounds) its regions, nets changed, overflow, pieces, LP bound (with column generation), slowest region's
-    seconds and most column generation rounds in a region (cg_rounds_max). rounds: hotspot rounds at most (stops
-    when one brings no improvement); margin: gcells around the overflowing edges; max_side: a region's largest side; max_nets: re-solved nets per region at most; cand_rounds /
+    seconds and most column generation rounds in a region (cg_rounds_max). rounds: hotspot rounds at most (the capped
+    rounds of wl_cap='auto' not counted); margin: gcells around the overflowing edges; max_side: a region's largest side; max_nets: re-solved nets per region at most; cand_rounds /
     min_rounds: negotiation rounds generating the candidates (at least min_rounds once overflow-free); via_weight: a
     via's cost in gcells of wire (secondary objective, after overflow); time_limit: seconds per integer program
     (with work_limit=None only);
@@ -645,13 +645,13 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
     torch.get_num_threads(), each worker single-threaded); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
     'auto', the default: with work_limit, capped (0) from the first round when it re-solves cap_nets (region, net)
-    pairs or more, else uncapped; with work_limit=None, uncapped except under a time_budget that 20 rounds at the first round's pace would
+    pairs or more, until a capped round lowers the overflow by less than cap_gain of it, then uncapped; else uncapped; with work_limit=None, uncapped except under a time_budget that 20 rounds at the first round's pace would
     exceed: then rounds with wl_cap=0 (much faster on large designs) from the second (from the first when it
     re-solves cap_nets (region, net) pairs or more, judged before solving it), and from the first of them that
     lowers the overflow by less than cap_gain of it, uncapped ones again; the capped rounds are not counted in rounds).
     work_limit: 50 (the default): deterministic, the same routes for the same input under any load (within one CPU
     architecture: x86 and aarch64 can differ): each integer program stops after that many branch-and-bound nodes, the
-    LPs run to their end (no column generation: cg_rounds), time_budget is ignored, and wl_cap='auto' caps by size only
+    LPs run to their end (no column generation: cg_rounds), time_budget raises ValueError, and wl_cap='auto' caps by size only
     (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
     work_budget: 'auto' (the default: 300000 with work_limit, None with work_limit=None) / N: no new round once the
@@ -677,6 +677,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     if kw.get('region_time') is not None and work_limit is not None:
         raise ValueError('hotspot.repair: region_time is a wall-clock budget: it needs work_limit=None (with '
                          'work_limit the programs are node-limited and region_time would be ignored)')
+    _check_knobs(dict(kw, work_limit=work_limit))
     kw['capacity'] = kw.get('capacity') or R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)   # (once)
     kw['work_limit'] = work_limit
     if not isinstance(timing, str) and np.ndim(timing) == 0:
@@ -746,6 +747,16 @@ def _grid(U, g, h3, v3):
     nL = min(L, len(h3))
     ch[:nL] = h3[:nL]; cv[:nL] = v3[:nL]
     return L, ch, cv
+
+
+def _check_knobs(kw):
+    """repair's knobs that would otherwise be ignored or read as 'auto': ValueError."""
+    for k in ('cg_rounds', 'wl_cap'):
+        if isinstance(kw.get(k), str) and kw[k] != 'auto':
+            raise ValueError("hotspot.repair: %s is 'auto' or a number, not %r" % (k, kw[k]))
+    if kw.get('time_budget') is not None and kw.get('work_limit', 50) is not None:
+        raise ValueError('hotspot.repair: time_budget is a wall-clock budget: it needs work_limit=None (with '
+                         'work_limit no decision reads the clock and time_budget would be ignored)')
 
 
 def check_params(params, who):
@@ -1105,7 +1116,7 @@ def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx,
             nets.append((n, eid.astype(np.int64), tid.astype(np.int64)))
         if not nets:
             continue
-        job = dict(par, rid=rr, W=W, H=H, L=L, box=(x0, y0, x1, y1), nets=nets, seed=seed + rr,
+        job = dict(par, rid=rr, W=W, H=H, L=L, nets=nets, seed=seed + rr,
                    ch=ch[:, y0:y1 + 1, x0:x1], cv=cv[:, y0:y1, x0:x1 + 1],
                    dh=dh[:, y0:y1 + 1, x0:x1], dv=dv[:, y0:y1, x0:x1 + 1],
                    okh=np.broadcast_to(okh_l[:, None, None], (L, H, W - 1)),
