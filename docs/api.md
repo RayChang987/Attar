@@ -200,11 +200,11 @@ regions re-solves fewer than `cg_pieces=4000` pieces (an int >= 0), counted befo
 new columns lower its LP objective by less than `cg_tol=0.02` (>= 0) of it; the objective is the program's whole
 weighted one, overflow at weight 1000 plus vias and wire, not the overflow alone. `cg_rounds` is 10 without
 `work_limit`; an int >= 0 sets the rounds; `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs the column
-generation to its end. A knob that would be ignored raises ValueError: `cg_tol` with `work_limit=None`, `cg_pieces`
-unless `cg_rounds='auto'` with `work_limit`; so do invalid values. `stats['cg_rounds']` and `stats['pieces_first']`
-say what was chosen: pieces_first is the count (at least `cg_pieces` when it reached it), None unless
-`cg_rounds='auto'` with `work_limit` counted it; without overflow `cg_rounds` is 0; under the timing guard it is
-decided once, on the first try. No
+generation to its end. A knob that would be ignored raises ValueError: `cg_tol` with `work_limit=None` or
+`cg_rounds=0`, `cg_pieces` unless `cg_rounds='auto'` with `work_limit`; so do invalid values. `stats['cg_rounds']`
+and `stats['pieces_first']` say what was chosen: pieces_first is the count (at least `cg_pieces` when it reached
+it), None unless `cg_rounds='auto'` with `work_limit` counted it; without overflow `cg_rounds` is 0; under the timing
+guard it is decided once, on the first try. No
 decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
 program, `time_budget` ends the rounds (with `work_limit` set, `time_budget` raises ValueError), `region_time=T` (default None) gives each region T seconds in all, its

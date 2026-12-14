@@ -28,8 +28,8 @@ Changes
   once it reached it; None unless `cg_rounds='auto'` with `work_limit` counted it); without overflow `cg_rounds` is 0.
   `cg_tol` is relative to the program's whole weighted LP objective (overflow at weight 1000 plus vias and wire).
   Invalid `cg_rounds` / `cg_pieces` / `cg_tol` raise ValueError, and so does a knob that would be ignored: `cg_tol`
-  with `work_limit=None`, `cg_pieces` unless `cg_rounds='auto'` with `work_limit`. Opt-outs: `cg_rounds=0` gives
-  1.1.5-1.1.7's routes, `cg_tol=0` runs the column generation to its end.
+  with `work_limit=None` or `cg_rounds=0`, `cg_pieces` unless `cg_rounds='auto'` with `work_limit`. Opt-outs:
+  `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs the column generation to its end.
 
 ## 1.1.7
 

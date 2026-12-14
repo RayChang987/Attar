@@ -666,7 +666,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     the default) pieces (counted before solving it, and only up to cg_pieces: cheap there, and fewer vias / less
     overflow on small designs), else 0 (on many pieces it takes most of the time; also 0 when no round has regions),
     each region's stopping once a round's new columns lower its LP objective by less than cg_tol (>= 0; 0.02, the
-    default; 0: to its end; with work_limit only: passing it with work_limit=None raises ValueError) of it, the objective being the program's whole weighted one (the
+    default; 0: to its end; with work_limit only: passing it with work_limit=None or cg_rounds=0 raises ValueError) of it, the objective being the program's whole weighted one (the
     overflow term at weight 1000 plus vias and wire), not the overflow alone; an int >= 0 sets the rounds;
     10 with work_limit=None; cg_pieces with anything but cg_rounds='auto' and work_limit raises ValueError;
     stats['cg_rounds'] / stats['pieces_first'] tell what was chosen (pieces_first: the count, at least cg_pieces when
@@ -709,6 +709,9 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     if 'cg_tol' in kw and work_limit is None:
         raise ValueError('hotspot.repair: cg_tol stops the column generation with work_limit only (with '
                          'work_limit=None the time limits do and cg_tol would be ignored)')
+    if 'cg_tol' in kw and kw.get('cg_rounds', 'auto') == 0:
+        raise ValueError('hotspot.repair: cg_tol stops the column generation, which cg_rounds=0 turns off (cg_tol '
+                         'would be ignored)')
     if 'cg_pieces' in kw and not (kw.get('cg_rounds', 'auto') == 'auto' and work_limit is not None):
         raise ValueError("hotspot.repair: cg_pieces decides cg_rounds='auto' with work_limit only (otherwise "
                          'cg_pieces would be ignored)')

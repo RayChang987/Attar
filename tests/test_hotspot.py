@@ -189,12 +189,12 @@ class HotspotTest(unittest.TestCase):
             self._cg_per_region(cg_rounds=10, cg_tol=0.5, work_limit=None, time_limit=60.0)
 
     def test_cg_knobs_not_ignored(self):
-        """A knob that would be ignored raises: cg_tol with work_limit=None, cg_pieces unless cg_rounds='auto' with
-        work_limit. cg_tol with an explicit cg_rounds and work_limit is used, and accepted."""
+        """A knob that would be ignored raises: cg_tol with work_limit=None or cg_rounds=0, cg_pieces unless
+        cg_rounds='auto' with work_limit. cg_tol with an explicit cg_rounds and work_limit is used, and accepted."""
         kw = dict(adjustment=ADJ, verbose=False, timing=None)
         for bad in (dict(work_limit=None, cg_tol=0.3), dict(work_limit=None, cg_tol=0.02),
                     dict(work_limit=None, cg_pieces=5), dict(cg_rounds=10, cg_pieces=5),
-                    dict(cg_rounds=0, cg_pieces=4000)):
+                    dict(cg_rounds=0, cg_pieces=4000), dict(cg_rounds=0, cg_tol=0.02), dict(cg_rounds=0, cg_tol=0)):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 hotspot.repair(self.d, self.rt, **kw, **bad)
         _, hs = hotspot.repair(self.d, self.rt, cg_rounds=10, cg_tol=0.5, rounds=1, **kw)
