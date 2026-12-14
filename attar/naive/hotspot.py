@@ -756,6 +756,15 @@ def _grid(U, g, h3, v3):
     return L, ch, cv
 
 
+def check_params(params, who):
+    """A router's hotspot_params: ValueError when they set what the repair takes from the routing itself (pos,
+    adjustment, layers, capacity)."""
+    bad = sorted({'pos', 'adjustment', 'layers', 'capacity'} & set(params or {}))
+    if bad:
+        raise ValueError('%s: hotspot_params cannot set %s (the repair uses the routing\'s own pos, adjustment, layers '
+                         'and capacity)' % (who, ', '.join(bad)))
+
+
 def _overflow_3d(routes, capacity):
     g, h3, v3 = capacity
     nx, ny = int(g['nx']), int(g['ny'])
@@ -804,12 +813,13 @@ def after_routing(d, rt, st, params=None, pos=None, adjustment=None, layers=None
     router's R.capacity result, built when None); the stats st then hold the repaired routes' overflow, vias and
     wirelength, stats['hotspot'] the repair's own and seconds its time added; the router's other fields describe
     the routing before the repair. Routes without overflow are returned as they are."""
+    check_params(params, 'hotspot')                  # (the routers check before routing; this covers any caller)
     if st['overflow_3d'] <= 0:
         return rt, st
     t0 = time.time()
     kw = dict(params or {})
     if capacity is not None:
-        kw.setdefault('capacity', capacity)
+        kw['capacity'] = capacity
     rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, verbose=verbose, **kw)
     st.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
               wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
