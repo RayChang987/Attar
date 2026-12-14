@@ -201,7 +201,11 @@ are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more
 0.005)`), else keeps the routes; without static timing it repairs timing-blind, while `timing=True` raises
 `MissingFacts`; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
 timing-driven routing. stats then hold the repaired routes' overflow, vias and
-wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `rounds`, `nets_changed`, `seconds`).
+wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `nets_changed`, `seconds`: with the timing guard
+all its tries and timing runs; `rounds`: per round its regions, nets changed, overflow, pieces, LP bound, slowest
+region's seconds and `cg_rounds_max`, the most column generation rounds a region ran). `hotspot_params` are the
+repair's parameters (`verbose` too, else the router's); given without `hotspot=True`, or setting `pos`,
+`adjustment`, `layers` or `capacity` (the routing's), they raise ValueError.
 
 Each engine checks its facts first and writes its answer back into the design (`global_route`: returns its routes).
 

@@ -757,12 +757,13 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
 
     hotspot: when overflow remains, repair its hotspots afterwards (attar.naive.hotspot.repair: per region of the
     overflowing edges an integer program over candidate routes of its nets; never more overflow; routes without
-    overflow untouched); hotspot_params: its parameters (dict; not pos, adjustment, layers or capacity, which are cugr's: ValueError). stats then hold overflow_3d / overflow_2d / vias /
+    overflow untouched); hotspot_params: its parameters (dict; not pos, adjustment, layers or capacity, which are cugr's, and
+    not without hotspot=True: ValueError; verbose: cugr's unless given). stats then hold overflow_3d / overflow_2d / vias /
     wirelength_um after it, and stats['hotspot'] its own (before / after, rounds, seconds); with keep_state,
     stats['state'] is cugr's state before the repair (a warm= start from it does not hold the repair)."""
     if hotspot_params:
         from .hotspot import check_params
-        check_params(hotspot_params, 'cugr')
+        check_params(hotspot_params, 'cugr', hotspot)
     if rrr_batching not in ('hash', 'boxes'):
         raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
     t0 = time.time()
@@ -1309,8 +1310,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                           'roles': (iterm, drv), 'hpwl': hpwl, 'nbox': nbox, 'nets': nets}
     if hotspot and o3 > 0:
         from .hotspot import repair
-        rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, verbose=verbose,
-                        capacity=(g, h3, v3), **(hotspot_params or {}))
+        rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, capacity=(g, h3, v3),
+                        **dict({'verbose': verbose}, **(hotspot_params or {})))     # (verbose: the repair's own if given)
         stats.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
                      wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
                      seconds=time.time() - t0)
