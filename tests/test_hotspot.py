@@ -418,6 +418,13 @@ class CugrHotspotTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, k):
                     route.global_route(self.d, verbose=False, hotspot=True, hotspot_params={k: None}, **kw)
 
+    def test_after_routing_params(self):
+        """after_routing (the routers' shared step) refuses routing-owned params for any caller, also on routes
+        without overflow."""
+        rt, st = route.global_route(self.d, engine='cugr', verbose=False)
+        with self.assertRaisesRegex(ValueError, 'capacity'):
+            hotspot.after_routing(self.d, rt, dict(st), {'capacity': None})
+
     def test_timing_true(self):
         """global_route(timing=True, hotspot=True): the repair after the timing-driven routing, its stats folded in;
         hotspot=False (the default) is the timing-driven routing alone."""

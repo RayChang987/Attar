@@ -180,7 +180,8 @@ differ from plain cugr at `via_cost=2.5` (the overflow guard holds as everywhere
 counts as met (the weights' normaliser is at least 1 ps: no pin reaches `warm_w=0.5`): the plain run is returned,
 `stats['timing_critical_nets'] = 0`.
 
-`hotspot=True` (`hotspot_params={...}`): when overflow remains, `attar.naive.hotspot.repair` runs on cugr's routes (also
+`hotspot=True` (`hotspot_params={...}`; not `pos`, `adjustment`, `layers` or `capacity`, which are the routing's own:
+ValueError before routing, for every engine): when overflow remains, `attar.naive.hotspot.repair` runs on cugr's routes (also
 callable on its own, `repair(d, routes, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
 edges grouped into disjoint regions; per region its nets on full edges re-solved inside it (pins and border crossings
 fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
