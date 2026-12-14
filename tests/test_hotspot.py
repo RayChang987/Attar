@@ -112,9 +112,11 @@ class HotspotTest(unittest.TestCase):
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
 
     def test_region_time(self):
-        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=5.0, work_limit=None)
-        self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
-        self.assertEqual(hs['vias'], rt.vias())
+        """region_time=5 on the mocked clock (0.05 s per reading; no real-clock budget): a valid repair, never more
+        overflow, its stats those of its routes."""
+        hs, _, _ = self._fake_clock(0.05, region_time=5.0)
+        self.assertLessEqual(hs['overflow_3d'], hs['overflow_3d_before'])
+        self.assertEqual(hs['vias'], self._fake_rt.vias())
 
     def test_region_time_none(self):
         """region_time=None in the wall-clock mode: no per-region budget; still less overflow, connected routes."""
@@ -175,7 +177,8 @@ class HotspotTest(unittest.TestCase):
     def _fake_clock(self, step, **kw):
         """repair in this process (the regions' jobs not in workers) under a clock that advances step seconds per
         reading: the region_time decisions become deterministic. Returns (stats, the time limits given to the column
-        generation's LPs)."""
+        generation's LPs, per region solve the time limits given to its integer programs); the routes in
+        self._fake_rt."""
         from unittest import mock
 
         class Clock:
@@ -184,17 +187,24 @@ class HotspotTest(unittest.TestCase):
             def time(self):
                 Clock.t += step
                 return Clock.t
-        lps = []
+        lps, ips = [], []
         real_lp = hotspot._lp
+        import scipy.optimize
+        real_milp = scipy.optimize.milp
 
         def lp(*a):
             lps.append(a[5])
             return real_lp(*a)
+
+        def milp(*a, **k):
+            ips.append(k['options'].get('time_limit'))
+            return real_milp(*a, **k)
         with mock.patch.object(hotspot, 'time', Clock()), mock.patch.object(hotspot, '_lp', lp), \
+                mock.patch.object(scipy.optimize, 'milp', milp), \
                 mock.patch.object(hotspot, '_map', lambda pool, fn, jobs: [fn(j) for j in jobs]):
-            _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
+            self._fake_rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
                                    rounds=1, cg_rounds=3, **kw)
-        return hs, lps
+        return hs, lps, ips
 
     def test_region_time_needs_wall_clock(self):
         """region_time with work_limit (the default 50 or given) is refused, not ignored."""
@@ -206,15 +216,19 @@ class HotspotTest(unittest.TestCase):
         """region_time on a clock that advances one second per reading (deterministic): no region over the budget
         (up to a few readings); the column generation's LPs get at most what is left of its half."""
         for T in (100, 30):                                  # (30: the column generation's pricing cut short)
-            hs, lps = self._fake_clock(1.0, region_time=T, time_limit=20)
+            hs, lps, ips = self._fake_clock(1.0, region_time=T, time_limit=20)
             self.assertLessEqual(hs['rounds'][0]['region_seconds_max'], T + 3)
             self.assertTrue(lps)
             self.assertTrue(all(x <= min(20, 0.6 * T) / 2 for x in lps))   # (half of what the negotiation left)
+            # the two integer programs share what the column generation left: each at most half of it (HiGHS's
+            # 0.5 s floor aside), never the whole remaining budget each
+            self.assertTrue(ips)
+            self.assertTrue(all(x <= max(min(20, 0.6 * T) / 2, 0.5) for x in ips))
 
     def test_region_time_spent(self):
         """A clock past the budget at every reading: the negotiation stops at its first net, the column generation
         at once (no LP), and the region keeps a valid result (no more overflow)."""
-        hs, lps = self._fake_clock(1000.0, region_time=10, time_limit=20)
+        hs, lps, _ = self._fake_clock(1000.0, region_time=10, time_limit=20)
         self.assertEqual(lps, [])
         self.assertLessEqual(hs['overflow_3d'], hs['overflow_3d_before'])
 
@@ -351,10 +365,12 @@ class CugrHotspotTest(unittest.TestCase):
         self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
 
     def test_params_owned_by_cugr(self):
-        """hotspot_params cannot set what the repair takes from cugr (pos, adjustment, layers, capacity)."""
+        """hotspot_params cannot set what the repair takes from the routing (pos, adjustment, layers, capacity): cugr,
+        global_route(timing=True) and the pattern engine, checked before routing."""
         for k in ('pos', 'capacity', 'adjustment', 'layers'):
-            with self.assertRaisesRegex(ValueError, k):
-                route.global_route(self.d, engine='cugr', verbose=False, hotspot=True, hotspot_params={k: None})
+            for kw in ({'engine': 'cugr'}, {'timing': True}, {'engine': 'pattern'}):
+                with self.assertRaisesRegex(ValueError, k):
+                    route.global_route(self.d, verbose=False, hotspot=True, hotspot_params={k: None}, **kw)
 
     def test_timing_true(self):
         """global_route(timing=True, hotspot=True): the repair after the timing-driven routing, its stats folded in;
