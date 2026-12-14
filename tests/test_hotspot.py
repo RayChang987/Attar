@@ -284,6 +284,14 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual([c is self.rt for c in calls], [True, False, False, True])
         self.assertGreater(hs['seconds'], 0.0)
 
+    def test_scipy_version(self):
+        """An older scipy than 1.10 raises ImportError (milp takes node_limit from 1.9.3, mip_rel_gap from 1.10)."""
+        from unittest import mock
+        import scipy
+        with mock.patch.object(scipy, '__version__', '1.9.3'):
+            with self.assertRaisesRegex(ImportError, '1.10'):
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None)
+
     def test_knobs_checked(self):
         """A knob that would be ignored or misread raises: time_budget with work_limit (the default 50 or given),
         a cg_rounds / wl_cap string other than 'auto'. time_budget with work_limit=None is taken."""
