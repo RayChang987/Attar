@@ -601,20 +601,10 @@ def global_route(d, *args, engine=None, timing=False, **kw):
 
 
 def _hotspot(d, rt, st, hp, kw):
-    """hotspot=True: attar.naive.hotspot.repair on rt when overflow remains (hp: its parameters); the stats then hold
-    the repaired routes' overflow, vias and wirelength, and stats['hotspot'] its own; the router's own fields
-    (incremental, nets_rerouted, overflow_initial, la_rounds, ...) describe the routing before the repair. Routes
-    without overflow are returned as they are."""
-    if st['overflow_3d'] <= 0:
-        return rt, st
-    from ..naive.hotspot import repair
-    t0 = time.time()
-    rt, hs = repair(d, rt, pos=kw.get('pos'), adjustment=kw.get('adjustment'), layers=kw.get('layers'),
-                    verbose=kw.get('verbose', False), **(hp or {}))
-    st.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
-              wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
-              seconds=st.get('seconds', 0.0) + time.time() - t0)
-    return rt, st
+    """hotspot=True: attar.naive.hotspot.after_routing (shared with the cugr engine's hotspot=True)."""
+    from ..naive.hotspot import after_routing
+    return after_routing(d, rt, st, hp, pos=kw.get('pos'), adjustment=kw.get('adjustment'), layers=kw.get('layers'),
+                         verbose=kw.get('verbose', False))
 
 
 def _route_pattern(d, pos=None, adjustment=None, layers=None, iterations=30, batches=8, margin=10, via=2.0, pres=0.5,
