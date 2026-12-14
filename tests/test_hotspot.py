@@ -107,9 +107,13 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual(hs3['overflow_3d'], self.hs['overflow_3d'])
 
     def test_column_generation(self):
+        """cg_rounds=5: never more overflow, connected routes; each round reports its regions' most column generation
+        rounds (1 to 5; 0 without it)."""
         rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, cg_rounds=5)
         self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
+        self.assertTrue(all(1 <= r['cg_rounds_max'] <= 5 for r in hs3['rounds']))
+        self.assertTrue(all(r['cg_rounds_max'] == 0 for r in self.hs['rounds']))
 
     def test_region_time(self):
         """region_time=5 on the mocked clock (0.05 s per reading; no real-clock budget): a valid repair, never more
@@ -290,6 +294,24 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual(hs3['nets_changed'], 0)
         self.assertEqual((hs3['wns'], hs3['tns']), (hs3['wns_before'], hs3['tns_before']))
         self.assertIsNone(hs3['timing_freeze_w'])
+
+    def test_units_built_once(self):
+        """The routes' units and demand are built once per repair() call: the timing guard's tries (three here,
+        forced by timing_tol=-1e9) share them, and each try reports the same overflow before."""
+        from unittest import mock
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        real, n = hotspot._to_units, []
+
+        def count(*a, **k):
+            n.append(1)
+            return real(*a, **k)
+        with mock.patch.object(hotspot, '_to_units', count):
+            _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                                   timing_steps=(0.05, 0.005), rounds=1)
+        self.assertEqual(len(hs['timing_tries']), 3)
+        self.assertEqual(len(n), 1)
+        self.assertEqual(hs['overflow_3d_before'], self.hs['overflow_3d_before'])
 
     def test_timing_string(self):
         """A timing string other than 'auto' is refused (not taken as 'auto')."""
