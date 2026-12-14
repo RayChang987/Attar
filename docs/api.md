@@ -50,8 +50,11 @@ environment variables.
 
 Attribute `pin_latency_dropped` (int, 0 on a new design): how many pin clock latencies (timing.json `pin_latency`)
 netlist edits have dropped because their pins were removed (`remove_cell`); the other pins' latencies follow the
-edit's renumbering. An edit that drops any warns (`UserWarning`: `netlist edit: N pin clock latencies dropped`) once
-its timers are released.
+edit's renumbering. It counts the latencies the timer reads (`set_timing`'s `pin_latency` when given, else
+timing.json's). An edit that drops any warns (`UserWarning`: `netlist edit: N pin clock latencies dropped`) once
+its timers are released, at the caller's line; latencies dropped only from timing.json's copy that `set_timing`
+overrides get a warning of their own (`... dropped from the timing.json copy, which set_timing overrides`) and are
+not counted.
 
 ### TimingResult
 
