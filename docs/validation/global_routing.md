@@ -618,6 +618,16 @@ about ±20% noise from concurrent jobs, test10's 1.84x included). With column ge
 | iccad2025_mempool_tile_wrap | 18 | 0 / 1467411 / 1159573 / 3 s | 0 (+0.0%) / +0.00% / +0.00% | 0 (+0.0%) / +0.00% / +0.00% / 3 s (1.19x) | on |
 | ispd2019_test10 | 2 | 16 / 34495978 / 7477029 / 32 s | 16 (+0.0%) / +0.00% / +0.00% | 16 (+0.0%) / +0.00% / +0.00% / 58 s (1.84x) | on |
 
+Column generation to its end (`cg_tol=0`, the 1.1.8 code before the early stop, 651cb99) on the three congested
+small repairs, against none (1.1.5) and the early stop (1.1.8); the wall-clock, 1.1.5 and `cg_tol=0` runs on a second
+GB10-class host, the 1.1.8 runs on GB10; Δ and (x) against the wall-clock mode:
+
+| design | first-round pieces | wall-clock mode: overflow / s | 1.1.5 (none): overflow / vias Δ / s | `cg_tol=0`: overflow / vias Δ / s (x) | 1.1.8: overflow / vias Δ / s (x) |
+|---|---|---|---|---|---|
+| before_fp orfs_nangate45_swerv_wrapper | 942 | 32791 / 201 s | 32481 / +2.83% / 101 s | 32501 / +0.24% / 804 s (4.00x) | 32478 / +0.20% / 183 s (0.91x) |
+| before_fp orfs_nangate45_bp_multi_top | 800 | 79848 / 101 s | 79797 / +2.21% / 39 s | 79735 / +0.06% / 322 s (3.19x) | 79753 / +0.01% / 50 s (0.50x) |
+| before_fp orfs_nangate45_bp_be_top | 722 | 30127 / 79 s | 30110 / +3.87% / 32 s | 30062 / -0.04% / 222 s (2.82x) | 30100 / -0.14% / 36 s (0.46x) |
+
 Repairs of 4000 first-round pieces or more (column generation off): 1.1.8 against 1.1.5 (`release-1.1.5`), the same
 routes bit for bit and the same overflow; the first three ran one after the other, the other four as
 1.1.5 / 1.1.8 pairs side by side under a load of about 55-60, so compare times within a row only (their absolute times
