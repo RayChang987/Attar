@@ -230,6 +230,17 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual(len(n), 1)
         self.assertEqual(hs['overflow_3d_before'], self.hs['overflow_3d_before'])
 
+    def test_knobs_checked(self):
+        """A knob that would be ignored or misread raises: time_budget with work_limit (the default 50 or given),
+        a cg_rounds / wl_cap string other than 'auto'. time_budget with work_limit=None is taken."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None)
+        for bad in (dict(time_budget=60.0), dict(time_budget=60.0, work_limit=20), dict(cg_rounds='none'),
+                    dict(wl_cap='none'), dict(wl_cap='Auto')):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                hotspot.repair(self.d, self.rt, **kw, **bad)
+        _, hs = hotspot.repair(self.d, self.rt, work_limit=None, time_budget=600.0, rounds=1, **kw)
+        self.assertLessEqual(hs['overflow_3d'], hs['overflow_3d_before'])
+
     def test_timing_string(self):
         """A timing string other than 'auto' is refused (not taken as 'auto')."""
         for t in ('yes', 'Auto'):

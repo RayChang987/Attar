@@ -187,11 +187,15 @@ cap_nets=10000, cap_gain=0.02, work_limit=50`. **Deterministic by default**:
 column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran to its end and took most of the time on
 congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
-program, `time_budget` ends the rounds (a loaded machine can then give other routes). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
-net) pairs or more, every round from the first on lets no re-solved piece get longer; else no cap. `wl_cap='auto'` with
-`work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget`, rounds that let no
+program, `time_budget` ends the rounds (a loaded machine can then give other routes; with `work_limit` set,
+`time_budget` raises ValueError). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
+net) pairs or more, the rounds from the first on let no re-solved piece get longer, until one of them lowers the
+overflow by less than `cap_gain=0.02` of it; then uncapped rounds; else no cap. `wl_cap='auto'` with
+`work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget` (from the first round when
+it re-solves 10,000 pairs or more), rounds that let no
 re-solved piece get longer (much faster on large designs) until they slow down, then uncapped ones; without a
-`time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap. Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
+`time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap (`cg_rounds` / `wl_cap`: 'auto' or a number; another string
+raises ValueError). Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
 the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
 are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
 0.005)`), else keeps the routes; without static timing it repairs timing-blind, while `timing=True` raises
