@@ -98,15 +98,18 @@ class PinLatencyEditTest(unittest.TestCase):
             warnings.simplefilter('always')
             with d.edit() as e:
                 e.remove_cell(c)
-        msg = [str(x.message) for x in w if 'pin clock latenc' in str(x.message)]
-        self.assertEqual(len(msg), 1)
+        ws = [x for x in w if 'pin clock latenc' in str(x.message)]
+        msg = [str(x.message) for x in ws]
+        self.assertEqual(len(msg), 1)                                   # (the same pins in both copies: once)
         self.assertIn('%d pin clock latenc' % gone, msg[0])
+        self.assertEqual(ws[0].filename, __file__)                      # (stacklevel: the caller's d.edit() line)
         self.assertEqual(len(d.timing_settings()['pin_latency']), n0)
         self.assertEqual(d.pin_latency_dropped, gone)                    # counted once over the two copies
 
     def test_shadowed_copy_not_counted(self):
         """Latencies on removed pins only in timing.json's copy, which set_timing's pin_latency overrides (the timer
-        never reads it): no warning, nothing counted; the file's copy is still renumbered."""
+        never reads it): a warning of its own (pointing at the caller's d.edit()), nothing counted; the file's copy is
+        still renumbered."""
         from common import SMALL, need
         d = need(SMALL)
         T = d.timing().timer
@@ -123,7 +126,11 @@ class PinLatencyEditTest(unittest.TestCase):
             warnings.simplefilter('always')
             with d.edit() as e:
                 e.remove_cell(c)
-        self.assertFalse([x for x in w if 'pin clock latenc' in str(x.message)])
+        msg = [x for x in w if 'pin clock latenc' in str(x.message)]
+        self.assertEqual(len(msg), 1)
+        self.assertIn('%d pin clock latenc' % len(on_c), str(msg[0].message))
+        self.assertIn('from the timing.json copy', str(msg[0].message))
+        self.assertEqual(msg[0].filename, __file__)                     # (stacklevel: the caller's line)
         self.assertEqual(d.pin_latency_dropped, 0)
         pm = e.pin_map
         self.assertEqual(sorted(x['pin'] for x in d._timing_json['pin_latency']), sorted(int(pm[p]) for p in rest))

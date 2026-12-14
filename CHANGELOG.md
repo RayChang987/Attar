@@ -26,9 +26,10 @@ Fixes
 - timing: pin clock latencies (`set_clock_latency` on pins; timing.json `pin_latency`, by pin index) now follow
   netlist edits (`d.edit()`, which renumbers pins: `Edit.pin_map`), in timing.json's in-memory copy and in
   `set_timing`'s. Before, the timer rebuilt after an edit read the old indices, so the latencies landed on other
-  pins, silently (ICCAD 2025 aes, cadc1007's changelist: TNS -11776 ps instead of -230 ps). Latencies on removed
+  pins, silently (ICCAD 2025 aes with clock buffers inserted by an ECO edit: TNS -11776 ps instead of -230 ps). Latencies on removed
   pins are dropped with a warning, given after the timers are released (`d.pin_latency_dropped`, 0 on a new
-  design, counts the removed pins that had one, once over both copies); `d.debuffer()` goes through the same path. Other constraints are by cell or port index
+  design, counts the removed pins that had one in the copy the timer reads; those only in timing.json's copy that
+  `set_timing` overrides get a warning of their own and are not counted; the warnings point at the caller's line); `d.debuffer()` goes through the same path. Other constraints are by cell or port index
   (not renumbered) and were not affected. `pin_latency_dropped` and the warning are in `docs/api.md` (Design).
 
 ## 1.1.5
@@ -70,8 +71,9 @@ Changes
   overflowing designs (three seeds, `time_budget=1800`): overflow -5% (fft_a) to -70% (matrix_mult_b), -100% on
   mempool_tile_wrap and on two of three test10 seeds, test5 to its lower bound 202, netcard_fast -55 to -60%, NS3K
   pl_u80 bp_quad -25%; vias -0.3 to -7.7%, wirelength down by up to 5% (netcard with `timing=True`: +0.03 to
-  +0.26%); WNS never worse, TNS unchanged or better (bp_quad -10%). Routes without overflow are not touched (156
-  designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.9.
+  +0.26%); on these runs WNS was never worse and TNS unchanged or better (bp_quad -10%), though the timing guard
+  itself accepts WNS within `timing_tol=1` ps and TNS within 1 ps + 1% of the routes before. Routes without
+  overflow are not touched (156 designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.9.
   Deterministic by default: `work_limit=50` (each integer program stops after 50 branch-and-bound nodes, LPs run
   to their end, no column generation: `cg_rounds='auto'` is 0 with `work_limit`, 10 without; no decision reads the
   clock), the same routes under any load within one CPU architecture; pci_bridge32_b 41,287 -> 31,387 overflow in
