@@ -139,10 +139,10 @@ class HotspotTest(unittest.TestCase):
 
     def test_cg_keys(self):
         """cg_rounds / pieces_first are always in the stats: without overflow (nothing counted: 0, None; no column
-        generation is reported that did not run) and with work_limit=None ('auto': 10, not counted)."""
+        generation is reported that did not run, in either mode) and with work_limit=None ('auto': 10, not counted)."""
         rt, st = route.global_route(self.d, engine='pattern', verbose=False)
         self.assertEqual(st['overflow_3d'], 0)
-        for kw in ({}, {'cg_pieces': 0}):
+        for kw in ({}, {'cg_pieces': 0}, {'work_limit': None}, {'cg_rounds': 10}):
             _, hs = hotspot.repair(self.d, rt, verbose=False, **kw)
             self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (0, None))
         _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
@@ -173,15 +173,26 @@ class HotspotTest(unittest.TestCase):
 
     def test_cg_tol_stops_early(self):
         """cg_tol with work_limit: fewer column generation rounds at 0.5 than at 0 (to its end); with work_limit=None
-        it has no effect (the same rounds)."""
+        it would have no effect, so passing it raises."""
         a = self._cg_per_region(cg_rounds=10, cg_tol=0.0)
         b = self._cg_per_region(cg_rounds=10, cg_tol=0.5)
         self.assertEqual(len(a), len(b))
         self.assertLess(sum(b), sum(a))
         self.assertTrue(all(x <= y for x, y in zip(b, a)))
-        c = self._cg_per_region(cg_rounds=10, cg_tol=0.0, work_limit=None, time_limit=60.0)
-        e = self._cg_per_region(cg_rounds=10, cg_tol=0.5, work_limit=None, time_limit=60.0)
-        self.assertEqual(c, e)
+        with self.assertRaises(ValueError):
+            self._cg_per_region(cg_rounds=10, cg_tol=0.5, work_limit=None, time_limit=60.0)
+
+    def test_cg_knobs_not_ignored(self):
+        """A knob that would be ignored raises: cg_tol with work_limit=None, cg_pieces unless cg_rounds='auto' with
+        work_limit. cg_tol with an explicit cg_rounds and work_limit is used, and accepted."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None)
+        for bad in (dict(work_limit=None, cg_tol=0.3), dict(work_limit=None, cg_tol=0.02),
+                    dict(work_limit=None, cg_pieces=5), dict(cg_rounds=10, cg_pieces=5),
+                    dict(cg_rounds=0, cg_pieces=4000)):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                hotspot.repair(self.d, self.rt, **kw, **bad)
+        _, hs = hotspot.repair(self.d, self.rt, cg_rounds=10, cg_tol=0.5, rounds=1, **kw)
+        self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (10, None))
 
     def test_timing_retry_keeps_cg(self):
         """Under the timing guard, a later try keeps the first try's cg_rounds (an int) and pieces_first."""

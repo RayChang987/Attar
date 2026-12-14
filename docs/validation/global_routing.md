@@ -583,39 +583,40 @@ region_time=20` with `work_budget` None; overflow 3D after / seconds of the repa
 
 1.1.8 default against the wall-clock mode (GB10, with a second GB10-class host for some reference runs, same host per
 design; cugr's seed-0 routes; the default `work_limit=50`, `cg_pieces=4000`, `cg_tol=0.02` against `work_limit=None,
-region_time=20`; Δ and (x) against the wall-clock mode; times carry about ±20% noise from concurrent jobs, test10's
-1.84x included). With column generation on, small repairs take 0.46-1.19x the wall-clock mode's time:
+region_time=20`; 1.1.5 default: column generation off; WL in um; Δ and (x) against the wall-clock mode; times carry
+about ±20% noise from concurrent jobs, test10's 1.84x included). With column generation on, small repairs take
+0.46-1.19x the wall-clock mode's time:
 
-| design | first-round pieces | wall-clock mode: overflow / vias / s | 1.1.8 default: overflow (Δ) / vias Δ / s (x) | column generation |
-|---|---|---|---|---|
-| ns3k_pl_u80_bp_quad | 318712 | 1126693 / 9917003 / 497 s | 1216342 (+8.0%) / +2.52% / as 1.1.5 (next table) | off |
-| ispd2015_mgc_superblue12 (posdir) | 147391 | 73097 / 9177848 / 429 s | 78611 (+7.5%) / +0.41% / as 1.1.5 (next table) | off |
-| iccad2025_netcard_fast (posdir) | 102822 | 155407 / 2721283 / 766 s | 105815 (-31.9%) / +5.25% / as 1.1.5 (next table) | off |
-| ispd2015_mgc_edit_dist_a | 31751 | 66860 / 590561 / 459 s | 67687 (+1.2%) / +0.49% / as 1.1.5 (next table) | off |
-| ispd2015_mgc_matrix_mult_b | 14626 | 5285 / 554355 / 253 s | 4917 (-7.0%) / -0.29% / as 1.1.5 (next table) | off |
-| ispd2015_mgc_fft_b | 7369 | 2838 / 136698 / 87 s | 2907 (+2.4%) / +0.50% / as 1.1.5 (next table) | off |
-| ispd2015_mgc_des_perf_a | 6802 | 7497 / 428536 / 179 s | 7637 (+1.9%) / +0.12% / as 1.1.5 (next table) | off |
-| ispd2015_mgc_matrix_mult_c (posdir) | 2781 | 1031 / 551994 / 26 s | 1031 (+0.0%) / +0.01% / 15 s (0.59x) | on |
-| ispd2015_mgc_matrix_mult_a (posdir) | 2468 | 1310 / 558037 / 30 s | 1311 (+0.1%) / +0.04% / 19 s (0.63x) | on |
-| ispd2015_mgc_pci_bridge32_a | 2385 | 1110 / 111684 / 56 s | 1132 (+2.0%) / +0.08% / 55 s (0.97x) | on |
-| iccad2025_NV_NVDLA_partition_c (posdir) | 1791 | 3 / 1345854 / 30 s | 3 (+0.0%) / +0.01% / 20 s (0.65x) | on |
-| ispd2019_test4 | 1033 | 241 / 243547 / 27 s | 242 (+0.4%) / +0.04% / 14 s (0.53x) | on |
-| before_fp orfs_nangate45_swerv_wrapper | 942 | 32791 / 215559 / 201 s | 32478 (-1.0%) / +0.20% / 183 s (0.91x) | on |
-| before_fp orfs_nangate45_bp_multi_top | 800 | 79848 / 255717 / 101 s | 79753 (-0.1%) / +0.01% / 50 s (0.50x) | on |
-| before_fp orfs_nangate45_bp_be_top | 722 | 30127 / 145658 / 79 s | 30100 (-0.1%) / -0.14% / 36 s (0.46x) | on |
-| ispd2015_mgc_fft_a (posdir) | 585 | 166 / 132637 / 14 s | 166 (+0.0%) / +0.10% / 8 s (0.57x) | on |
-| ispd2015_mgc_pci_bridge32_b (posdir) | 563 | 116 / 119942 / 6 s | 116 (+0.0%) / +0.02% / 5 s (0.82x) | on |
-| iccad2025_NV_NVDLA_partition_c | 522 | 0 / 1306422 / 15 s | 0 (+0.0%) / +0.03% / 8 s (0.55x) | on |
-| ispd2019_test5 | 464 | 202 / 55243 / 6 s | 202 (+0.0%) / +0.03% / 5 s (0.86x) | on |
-| before_fp orfs_asap7_riscv32i | 415 | 2724 / 14004 / 21 s | 2724 (+0.0%) / +0.00% / 22 s (1.06x) | on |
-| before_fp orfs_nangate45_ariane136 | 400 | 44675 / 433459 / 12 s | 44675 (+0.0%) / +0.00% / 12 s (1.03x) | on |
-| before_fp orfs_asap7_ibex | 400 | 5335 / 33659 / 15 s | 5335 (+0.0%) / +0.22% / 10 s (0.67x) | on |
-| before_fp orfs_asap7_jpeg | 400 | 5966 / 77577 / 8 s | 5966 (+0.0%) / +0.01% / 8 s (1.12x) | on |
-| before_fp orfs_asap7_aes | 400 | 869 / 13360 / 8 s | 869 (+0.0%) / +0.46% / 8 s (0.93x) | on |
-| before_fp orfs_asap7_tinyRocket | 400 | 5295 / 51351 / 11 s | 5295 (+0.0%) / +0.01% / 12 s (1.10x) | on |
-| ispd2015_mgc_superblue11_a | 138 | 0 / 5648781 / 11 s | 0 (+0.0%) / +0.00% / 12 s (1.12x) | on |
-| iccad2025_mempool_tile_wrap | 18 | 0 / 1159573 / 3 s | 0 (+0.0%) / +0.00% / 3 s (1.19x) | on |
-| ispd2019_test10 | 2 | 16 / 7477029 / 32 s | 16 (+0.0%) / +0.00% / 58 s (1.84x) | on |
+| design | first-round pieces | wall-clock mode: overflow / WL / vias / s | 1.1.5 default: overflow (Δ) / WL Δ / vias Δ | 1.1.8 default: overflow (Δ) / WL Δ / vias Δ / s (x) | column generation |
+|---|---|---|---|---|---|
+| ns3k_pl_u80_bp_quad | 318712 | 1126693 / 34512661 / 9917003 / 497 s | 1216342 (+8.0%) / -0.61% / +2.52% | 1216342 (+8.0%) / -0.61% / +2.52% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_superblue12 (posdir) | 147391 | 73097 / 40979068 / 9177848 / 429 s | 78611 (+7.5%) / -0.24% / +0.41% | 78611 (+7.5%) / -0.24% / +0.41% / as 1.1.5 (next table) | off |
+| iccad2025_netcard_fast (posdir) | 102822 | 155407 / 4017988 / 2721283 / 766 s | 105815 (-31.9%) / -0.10% / +5.25% | 105815 (-31.9%) / -0.10% / +5.25% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_edit_dist_a | 31751 | 66860 / 5574321 / 590561 / 459 s | 67687 (+1.2%) / -0.16% / +0.49% | 67687 (+1.2%) / -0.16% / +0.49% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_matrix_mult_b | 14626 | 5285 / 4295316 / 554355 / 253 s | 4917 (-7.0%) / -0.31% / -0.29% | 4917 (-7.0%) / -0.31% / -0.29% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_fft_b | 7369 | 2838 / 1183542 / 136698 / 87 s | 2907 (+2.4%) / +0.21% / +0.50% | 2907 (+2.4%) / +0.21% / +0.50% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_des_perf_a | 6802 | 7497 / 2814660 / 428536 / 179 s | 7637 (+1.9%) / +0.01% / +0.12% | 7637 (+1.9%) / +0.01% / +0.12% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_matrix_mult_c (posdir) | 2781 | 1031 / 3809352 / 551994 / 26 s | 1041 (+1.0%) / +0.02% / +0.01% | 1031 (+0.0%) / +0.01% / +0.01% / 15 s (0.59x) | on |
+| ispd2015_mgc_matrix_mult_a (posdir) | 2468 | 1310 / 4217226 / 558037 / 30 s | 1325 (+1.1%) / +0.03% / +0.06% | 1311 (+0.1%) / +0.03% / +0.04% / 19 s (0.63x) | on |
+| ispd2015_mgc_pci_bridge32_a | 2385 | 1110 / 738822 / 111684 / 56 s | 1137 (+2.4%) / +0.03% / +0.12% | 1132 (+2.0%) / +0.02% / +0.08% / 55 s (0.97x) | on |
+| iccad2025_NV_NVDLA_partition_c (posdir) | 1791 | 3 / 2784554 / 1345854 / 30 s | 6 (+100.0%) / +0.01% / +0.01% | 3 (+0.0%) / +0.01% / +0.01% / 20 s (0.65x) | on |
+| ispd2019_test4 | 1033 | 241 / 6319272 / 243547 / 27 s | 245 (+1.7%) / +0.01% / +0.03% | 242 (+0.4%) / +0.01% / +0.04% / 14 s (0.53x) | on |
+| before_fp orfs_nangate45_swerv_wrapper | 942 | 32791 / 174220 / 215559 / 201 s | 32481 (-0.9%) / +3.36% / +2.83% | 32478 (-1.0%) / +3.25% / +0.20% / 183 s (0.91x) | on |
+| before_fp orfs_nangate45_bp_multi_top | 800 | 79848 / 301951 / 255717 / 101 s | 79797 (-0.1%) / +0.57% / +2.21% | 79753 (-0.1%) / +0.43% / +0.01% / 50 s (0.50x) | on |
+| before_fp orfs_nangate45_bp_be_top | 722 | 30127 / 126728 / 145658 / 79 s | 30110 (-0.1%) / +0.48% / +3.87% | 30100 (-0.1%) / +0.35% / -0.14% / 36 s (0.46x) | on |
+| ispd2015_mgc_fft_a (posdir) | 585 | 166 / 1050402 / 132637 / 14 s | 166 (+0.0%) / +0.11% / +0.09% | 166 (+0.0%) / +0.06% / +0.10% / 8 s (0.57x) | on |
+| ispd2015_mgc_pci_bridge32_b (posdir) | 563 | 116 / 1010835 / 119942 / 6 s | 116 (+0.0%) / +0.01% / +0.02% | 116 (+0.0%) / +0.01% / +0.02% / 5 s (0.82x) | on |
+| iccad2025_NV_NVDLA_partition_c | 522 | 0 / 2537800 / 1306422 / 15 s | 0 (+0.0%) / +0.00% / +0.01% | 0 (+0.0%) / +0.02% / +0.03% / 8 s (0.55x) | on |
+| ispd2019_test5 | 464 | 202 / 1105785 / 55243 / 6 s | 207 (+2.5%) / +0.00% / +0.04% | 202 (+0.0%) / -0.00% / +0.03% / 5 s (0.86x) | on |
+| before_fp orfs_asap7_riscv32i | 415 | 2724 / 7090 / 14004 / 21 s | 3115 (+14.4%) / +6.16% / +31.62% | 2724 (+0.0%) / +0.04% / +0.00% / 22 s (1.06x) | on |
+| before_fp orfs_nangate45_ariane136 | 400 | 44675 / 213849 / 433459 / 12 s | 44675 (+0.0%) / +0.06% / +1.30% | 44675 (+0.0%) / +0.00% / +0.00% / 12 s (1.03x) | on |
+| before_fp orfs_asap7_ibex | 400 | 5335 / 5476 / 33659 / 15 s | 5335 (+0.0%) / +0.05% / +10.90% | 5335 (+0.0%) / -0.11% / +0.22% / 10 s (0.67x) | on |
+| before_fp orfs_asap7_jpeg | 400 | 5966 / 6911 / 77577 / 8 s | 5966 (+0.0%) / +0.00% / +5.21% | 5966 (+0.0%) / +0.06% / +0.01% / 8 s (1.12x) | on |
+| before_fp orfs_asap7_aes | 400 | 869 / 1126 / 13360 / 8 s | 869 (+0.0%) / +0.27% / +16.24% | 869 (+0.0%) / -0.09% / +0.46% / 8 s (0.93x) | on |
+| before_fp orfs_asap7_tinyRocket | 400 | 5295 / 5783 / 51351 / 11 s | 5295 (+0.0%) / +0.03% / +7.90% | 5295 (+0.0%) / +0.02% / +0.01% / 12 s (1.10x) | on |
+| ispd2015_mgc_superblue11_a | 138 | 0 / 42945397 / 5648781 / 11 s | 0 (+0.0%) / +0.00% / +0.00% | 0 (+0.0%) / +0.00% / +0.00% / 12 s (1.12x) | on |
+| iccad2025_mempool_tile_wrap | 18 | 0 / 1467411 / 1159573 / 3 s | 0 (+0.0%) / +0.00% / +0.00% | 0 (+0.0%) / +0.00% / +0.00% / 3 s (1.19x) | on |
+| ispd2019_test10 | 2 | 16 / 34495978 / 7477029 / 32 s | 16 (+0.0%) / +0.00% / +0.00% | 16 (+0.0%) / +0.00% / +0.00% / 58 s (1.84x) | on |
 
 Repairs of 4000 first-round pieces or more (column generation off): 1.1.8 against 1.1.5 (`release-1.1.5`), the same
 routes bit for bit and the same overflow; the first three ran one after the other, the other four as

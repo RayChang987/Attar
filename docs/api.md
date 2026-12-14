@@ -192,15 +192,17 @@ script that runs it keeps its top-level code under `if __name__ == '__main__':`)
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
 slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50, work_budget='auto', region_time=None, cg_pieces=4000, cg_tol=0.02`. **Deterministic by default**:
 `work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, column
-generation runs to its end only on small repairs (`cg_rounds='auto'` with `work_limit`: 10 rounds when the first round
-with regions re-solves fewer than `cg_pieces=4000` pieces (an int >= 0), counted before solving it and only up to
-`cg_pieces`, each region's stopping early once a round's new columns lower its LP objective by less than `cg_tol=0.02`
-(>= 0) of it, else none, since on many pieces it takes most of the time; the objective is the program's whole weighted
-one, overflow at weight 1000 plus vias and wire, not the overflow alone; 10 without `work_limit`; an int >= 0 sets the
-rounds; `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs it to its end; `stats['cg_rounds']` and
-`stats['pieces_first']` say what was chosen: pieces_first is the count, at least `cg_pieces` when it reached it, None
-when nothing was counted, and then `cg_rounds` is 0; under the timing guard it is decided once, on the first try;
-invalid `cg_rounds` / `cg_pieces` / `cg_tol` raise ValueError) and no
+generation runs only on small repairs (`cg_rounds='auto'` with `work_limit`: 10 rounds when the first round with
+regions re-solves fewer than `cg_pieces=4000` pieces (an int >= 0), counted before solving it and only up to
+`cg_pieces`, else none, since on many pieces it takes most of the time), each region's stopping early once a round's
+new columns lower its LP objective by less than `cg_tol=0.02` (>= 0) of it; the objective is the program's whole
+weighted one, overflow at weight 1000 plus vias and wire, not the overflow alone. `cg_rounds` is 10 without
+`work_limit`; an int >= 0 sets the rounds; `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs the column
+generation to its end. A knob that would be ignored raises ValueError: `cg_tol` with `work_limit=None`, `cg_pieces`
+unless `cg_rounds='auto'` with `work_limit`; so do invalid values. `stats['cg_rounds']` and `stats['pieces_first']`
+say what was chosen: pieces_first is the count (at least `cg_pieces` when it reached it), None unless
+`cg_rounds='auto'` with `work_limit` counted it; without overflow `cg_rounds` is 0; under the timing guard it is
+decided once, on the first try. No
 decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
 program, `time_budget` ends the rounds, `region_time=T` (default None) gives each region T seconds in all, its
