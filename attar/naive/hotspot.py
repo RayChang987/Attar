@@ -26,6 +26,7 @@ a script calling it needs the `if __name__ == '__main__':` guard).
 6. Rounds while the overflow goes down. The repaired nets' routes are rebuilt from their unit wires and vias (straight
    runs split where a via, a pin or a same-layer branch is); every other net keeps its segments as they were.
 """
+import os
 import re
 import time
 
@@ -602,11 +603,11 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     (with work_limit=None only);
     grow / grow_steps / min_gain: after two rounds that lowered the overflow by less than min_gain of it, regions
     (margin, side, nets) grow by grow, at most grow_steps times; then it stops; time_budget: seconds after which no
-    new round starts (None: no limit; with the timing guard's tries, for all of them together); cg_rounds: column generation rounds per region (0: off; 'auto', the default: 0 with work_limit, whose column
+    new round starts (None: no limit; with the timing guard's tries, for all of them together: no try after it is spent); cg_rounds: column generation rounds per region (0: off; 'auto', the default: 0 with work_limit, whose column
     generation runs to its end and takes most of the time on congested designs, 10 with work_limit=None); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
-    torch.get_num_threads(), each worker single-threaded); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
+    torch.get_num_threads(), each worker with one BLAS / OpenMP / torch thread); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
     'auto', the default: with work_limit, capped (0) from the first round when it re-solves cap_nets (region, net)
     pairs or more, until a capped round lowers the overflow by less than cap_gain of it, then uncapped; else uncapped; with work_limit=None, uncapped except under a time_budget that 20 rounds at the first round's pace would
     exceed: then rounds with wl_cap=0 (much faster on large designs) from the second (from the first when it
@@ -659,11 +660,13 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     w0, t0_ = float(tm0.wns), float(tm0.tns)
     pw = pin_weights(tm0)
     nw = np.zeros(routes.E); np.maximum.at(nw, d.p_net.cpu().numpy(), pw)
-    tries, timed_other = [], False
+    tries, timed_other, ok = [], False, False
     tb, t_start = kw.pop('time_budget', None), time.time()
     for fw in (freeze_w,) + tuple(timing_steps):
         fz = nw >= fw
         left = None if tb is None else max(tb - (time.time() - t_start), 0.0)     # one budget for all the tries
+        if left is not None and left <= 0 and tries:
+            break                                    # (spent by the tries before: no further try, not even a round)
         rt, st = _repair(d, routes, pos, adjustment, layers, frozen=fz, verbose=verbose, time_budget=left, state=state,
                          **kw)
         if rt is routes:
@@ -679,8 +682,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
         ok = wn >= w0 - timing_tol and tn >= t0_ - timing_tol - 0.01 * abs(t0_)
         if ok:
             break
-    else:
-        rt, wn, tn = routes, w0, t0_                # every try worse in timing: the routes as they were
+    if not ok:
+        rt, wn, tn = routes, w0, t0_                # every try worse in timing (or the budget spent): as they were
         st.update(overflow_3d=st['overflow_3d_before'], overflow_2d=st['overflow_2d_before'], vias=st['vias_before'],
                   wirelength_um=st['wirelength_um_before'], nets_changed=0)
     if rt is routes and timed_other:                 # (the timer keeps the last routes it timed)
@@ -744,23 +747,35 @@ def _pool(workers):
     return ProcessPoolExecutor(workers, mp_context=mp.get_context('spawn'), initializer=_one_thread)
 
 
+# a region worker's BLAS / OpenMP thread pools: one thread, set before it imports numpy (they size their pools then)
+_ONE_THREAD = {'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'}
+
+
 def _map(pool, fn, jobs):
-    """fn over jobs in the pool's workers, in jobs' order."""
+    """fn over jobs in the pool's workers, in jobs' order. The pool starts its workers as the jobs are submitted
+    (here, in this thread), with _ONE_THREAD in their environment; the caller's is restored after."""
     from concurrent.futures.process import BrokenProcessPool
+    old = {k: os.environ.get(k) for k in _ONE_THREAD}
     try:
-        return list(pool.map(fn, jobs, chunksize=1))
+        os.environ.update(_ONE_THREAD)
+        try:
+            it = pool.map(fn, jobs, chunksize=1)
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        return list(it)
     except BrokenProcessPool as e:
         raise RuntimeError("attar.naive.hotspot: a region worker process died. The workers are spawned and import the "
                            "calling script: keep its top-level code under `if __name__ == '__main__':`") from e
 
 
 def _one_thread():
-    """A region worker's initializer: its thread pools (BLAS / OpenMP via threadpoolctl, torch) at one thread (workers x threads stays at the pool size)."""
-    try:
-        from threadpoolctl import threadpool_limits
-        threadpool_limits(1)
-    except ImportError:
-        pass
+    """A region worker's initializer: torch (if the worker imported it) at one thread; BLAS / OpenMP are at one
+    through _ONE_THREAD (_map). HiGHS keeps its own pool (half the cores, fixed per machine), idle in these solves
+    (each one runs on one core), so workers x threads stays at the pool size."""
     import sys
     if 'torch' in sys.modules:
         sys.modules['torch'].set_num_threads(1)

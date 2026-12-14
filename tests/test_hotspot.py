@@ -41,6 +41,11 @@ def _die(_):
     os._exit(3)
 
 
+def _threads_env(_):
+    """A region job that returns its worker's BLAS / OpenMP thread settings."""
+    return [os.environ.get(k) for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')]
+
+
 class HotspotTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -197,7 +202,19 @@ class HotspotTest(unittest.TestCase):
         finally:
             pool.shutdown(wait=True)
 
-    def test_timing_guard_fallback(self):
+    def test_workers_one_thread(self):
+        """The workers start with one BLAS / OpenMP thread (set in their environment before they import numpy,
+        whether threadpoolctl is installed or not); the caller's environment is left as it was."""
+        before = {k: os.environ.get(k) for k in hotspot._ONE_THREAD}
+        pool = hotspot._pool(2)
+        try:
+            got = hotspot._map(pool, _threads_env, [0, 1, 2])
+        finally:
+            pool.shutdown(wait=True)
+        self.assertEqual(got, [['1', '1', '1']] * 3)
+        self.assertEqual({k: os.environ.get(k) for k in hotspot._ONE_THREAD}, before)
+
+
         """Every try worse than timing_tol (forced: -1e9): each of timing_steps is tried, then the routes come back
         as they were (the same object, the stats those before)."""
         if 'wns_before' not in self.hs:
@@ -283,6 +300,20 @@ class HotspotTest(unittest.TestCase):
         self.assertIs(rt, self.rt)
         self.assertEqual([c is self.rt for c in calls], [True, False, False, True])
         self.assertGreater(hs['seconds'], 0.0)
+
+    def test_budget_ends_tries(self):
+        """time_budget is one budget for the timing guard's tries: once a try has spent it (the stand-in sleeps
+        past it), no further try starts (each would run a round), and the routes come back as they were (the try
+        made timing worse, forced)."""
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        p1, p2, _ = self._fake_repair(sleep=0.2, out=self.rt2)
+        with p1, p2:
+            rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                                    timing_steps=(0.05, 0.005), work_limit=None, time_budget=0.1)
+        self.assertEqual(len(hs['timing_tries']), 1)
+        self.assertIs(rt, self.rt)
+        self.assertEqual(hs['nets_changed'], 0)
 
     def test_scipy_version(self):
         """An older scipy than 1.10 raises ImportError (milp takes node_limit from 1.9.3, mip_rel_gap from 1.10)."""
