@@ -1228,6 +1228,9 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         if o3 > log['best'][0]:
             restore(log['best'][1])
         else:
+            # at an overflow equal to the saved best, the state now (not the saved one): without reselect cugr
+            # ends in the state now then too (the restore below is only at more overflow), so a reselect that
+            # finds nothing lower returns cugr's own routes (test_cugr.test_reselect_equal_best)
             log['best'] = (o3, save())
         from . import cugr_reselect
         rk = dict(reselect_kw or {})
@@ -1304,7 +1307,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     if hotspot and o3 > 0:
         from .hotspot import repair
         rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, verbose=verbose,
-                        **(hotspot_params or {}))
+                        **dict({'capacity': (g, h3, v3)}, **(hotspot_params or {})))
         stats.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
                      wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
                      seconds=time.time() - t0)

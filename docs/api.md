@@ -147,7 +147,7 @@ reselect=0, reselect_kw=None, hotspot=False, hotspot_params=None` (in the order 
 `maze_slack` stops the maze once a round brings no new lowest overflow and the time since the last lowest exceeds
 `maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap; `reselect=8` adds up to 8 rounds of
 net-level concurrent rerouting after the maze where overflow remains, `attar.naive.cugr_reselect`: never more
-overflow, wirelength or vias than without it; at most `reselect_kw={'max_nets': 50000}` nets per round, those with the most overflow). On a GPU its DP, costs, commits and maze
+overflow than without it, nor more wirelength or vias unless `reselect_kw={'tol': None}` drops that guard; at most `reselect_kw={'max_nets': 50000}` nets per round, those with the most overflow). On a GPU its DP, costs, commits and maze
 run as Triton kernels; without Triton, or on the CPU, the same algorithm runs in torch (the maze in CPU processes). No
 incremental mode. stats add `nets_ripped`, `nets_mazed`, `maze_best`, `maze_seconds`, `tree_nodes`, `seconds_rrr`,
 `seconds_maze`, `seconds_maze_layers`, `seconds_routes`; with `reselect`, `reselect` (per round) and `seconds_reselect`.
@@ -199,7 +199,8 @@ re-solved piece get longer (much faster on large designs) until they slow down, 
 `time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap. Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
 the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
 are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
-0.005)`), else keeps the routes; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
+0.005)`), else keeps the routes; without static timing it repairs timing-blind, while `timing=True` raises
+`MissingFacts`; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
 timing-driven routing. stats then hold the repaired routes' overflow, vias and
 wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `rounds`, `nets_changed`, `seconds`). The default
 engine takes it too: `d.global_route(hotspot=True)` repairs the pattern router's routes the same way (same

@@ -167,6 +167,22 @@ class HotspotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(3))
 
+    def test_timing_missing(self):
+        """Without the 'sta' fact: timing=True raises MissingFacts, timing='auto' repairs timing-blind."""
+        from attar.facts import MissingFacts
+
+        def require(*a, **k):
+            raise MissingFacts('gcd', 'sta', ['liberty'])
+        self.d.require = require
+        try:
+            with self.assertRaises(MissingFacts):
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=True)
+            rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False)
+        finally:
+            del self.d.require
+        self.assertNotIn('wns_before', hs3)
+        self.assertLess(hs3['overflow_3d'], hs3['overflow_3d_before'])
+
 
 class SteinerLimitTest(unittest.TestCase):
     def test_bounded_search_same_trees(self):
@@ -217,6 +233,21 @@ class CugrHotspotTest(unittest.TestCase):
         self.assertLess(st1['overflow_3d'], st0['overflow_3d'])
         self.assertEqual(st1['vias'], rt1.vias())
         self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
+
+    def test_timing_true(self):
+        """global_route(timing=True, hotspot=True): the repair after the timing-driven routing, its stats folded in;
+        hotspot=False (the default) is the timing-driven routing alone."""
+        kw = dict(timing=True, verbose=False, adjustment=ADJ, iterations=1, maze_rounds=0)
+        rt0, st0 = route.global_route(self.d, **kw)
+        rt1, st1 = route.global_route(self.d, hotspot=True, hotspot_params={'timing': None}, **kw)
+        self.assertGreater(st0['overflow_3d'], 0)
+        self.assertNotIn('hotspot', st0)
+        hs = st1['hotspot']
+        self.assertEqual(hs['overflow_3d_before'], st0['overflow_3d'])
+        self.assertEqual(st1['overflow_3d'], hs['overflow_3d'])
+        self.assertLess(st1['overflow_3d'], st0['overflow_3d'])
+        self.assertEqual(st1['vias'], rt1.vias())
+        self.assertGreaterEqual(st1['seconds'], hs['seconds'])
 
 
 class SegmentsTest(unittest.TestCase):
