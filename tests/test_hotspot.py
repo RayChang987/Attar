@@ -258,10 +258,12 @@ class CugrHotspotTest(unittest.TestCase):
         self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
 
     def test_params_owned_by_cugr(self):
-        """hotspot_params cannot set what the repair takes from cugr (pos, adjustment, layers, capacity)."""
+        """hotspot_params cannot set what the repair takes from the routing (pos, adjustment, layers, capacity): cugr and
+        global_route(timing=True), checked before routing."""
         for k in ('pos', 'capacity', 'adjustment', 'layers'):
-            with self.assertRaisesRegex(ValueError, k):
-                route.global_route(self.d, engine='cugr', verbose=False, hotspot=True, hotspot_params={k: None})
+            for kw in ({'engine': 'cugr'}, {'timing': True}):
+                with self.assertRaisesRegex(ValueError, k):
+                    route.global_route(self.d, verbose=False, hotspot=True, hotspot_params={k: None}, **kw)
 
     def test_timing_true(self):
         """global_route(timing=True, hotspot=True): the repair after the timing-driven routing, its stats folded in;

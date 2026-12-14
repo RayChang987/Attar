@@ -703,6 +703,15 @@ def _grid(U, g, h3, v3):
     return L, ch, cv
 
 
+def check_params(params, who):
+    """A router's hotspot_params: ValueError when they set what the repair takes from the routing itself (pos,
+    adjustment, layers, capacity)."""
+    bad = sorted({'pos', 'adjustment', 'layers', 'capacity'} & set(params or {}))
+    if bad:
+        raise ValueError('%s: hotspot_params cannot set %s (the repair uses the routing\'s own pos, adjustment, layers '
+                         'and capacity)' % (who, ', '.join(bad)))
+
+
 def _overflow_3d(routes, capacity):
     g, h3, v3 = capacity
     nx, ny = int(g['nx']), int(g['ny'])
