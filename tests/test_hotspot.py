@@ -314,20 +314,21 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual(len(n), 1)
         self.assertEqual(hs['overflow_3d_before'], self.hs['overflow_3d_before'])
 
-    def _fake_repair(self, sleep=0.0):
-        """A _repair stand-in that returns the routes as they were (after sleep seconds), and the d.timing calls."""
+    def _fake_repair(self, sleep=0.0, out=None):
+        """A _repair stand-in that returns out (default: the routes as they were) after sleep seconds, and the
+        routes d.timing was called with."""
         from unittest import mock
         calls = []
 
         def fake(d, routes, *a, **k):
             time.sleep(sleep)
-            return routes, {'overflow_3d': 1.0, 'overflow_3d_before': 1.0, 'overflow_2d': 1.0, 'overflow_2d_before': 1.0,
+            return routes if out is None else out, {'overflow_3d': 1.0, 'overflow_3d_before': 1.0, 'overflow_2d': 1.0, 'overflow_2d_before': 1.0,
                             'vias': 0, 'vias_before': 0, 'wirelength_um': 0.0, 'wirelength_um_before': 0.0,
                             'nets_changed': 0, 'rounds': [], 'seconds': 0.0}
         real = self.d.timing
 
         def timing(*a, **k):
-            calls.append(1)
+            calls.append(k.get('routes'))
             return real(*a, **k)
         return mock.patch.object(hotspot, '_repair', fake), mock.patch.object(self.d, 'timing', timing), calls
 
@@ -352,6 +353,19 @@ class HotspotTest(unittest.TestCase):
             with p1, p2:
                 hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=tol)
             self.assertEqual(len(calls), 1, tol)
+
+    def test_timing_back_to_before(self):
+        """Every try changes the routes and is worse in timing (forced): each try is timed, then the routes before
+        are timed again (the timer holds them, as returned), and seconds covers it all."""
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        p1, p2, calls = self._fake_repair(out=self.rt2)
+        with p1, p2:
+            rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                                    timing_steps=(0.05,))
+        self.assertIs(rt, self.rt)
+        self.assertEqual([c is self.rt for c in calls], [True, False, False, True])
+        self.assertGreater(hs['seconds'], 0.0)
 
     def test_knobs_checked(self):
         """A knob that would be ignored or misread raises: time_budget with work_limit (the default 50 or given),
@@ -473,6 +487,11 @@ class CugrHotspotTest(unittest.TestCase):
                 _, st = route.global_route(self.d, hotspot_params=hp, **dict(kw, **extra))
             self.assertIn('hotspot', st)
             self.assertEqual('hotspot: round' in out.getvalue(), printed)
+        out = io.StringIO()                                    # (the pattern engine: verbose by default, the repair too)
+        with contextlib.redirect_stdout(out):
+            route.global_route(self.d, adjustment=ADJ, iterations=2, la_iterations=2, hotspot=True,
+                               hotspot_params={'rounds': 1, 'timing': None})
+        self.assertIn('hotspot: round', out.getvalue())
 
     def test_timing_true(self):
         """global_route(timing=True, hotspot=True): the repair after the timing-driven routing, its stats folded in;
