@@ -107,9 +107,14 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual(hs3['overflow_3d'], self.hs['overflow_3d'])
 
     def test_column_generation(self):
+        """cg_rounds=5: never more overflow, connected routes; each round reports its regions' most column generation
+        rounds (1 to 5; 0 without it)."""
         rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, cg_rounds=5)
         self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
+        self.assertTrue(all(1 <= r['cg_rounds_max'] <= 5 for r in hs3['rounds']))
+        n = self.hs['cg_rounds']                                   # (the default's choice: 10 on gcd, 0 on large repairs)
+        self.assertTrue(all(1 <= r['cg_rounds_max'] <= n if n else r['cg_rounds_max'] == 0 for r in self.hs['rounds']))
 
     def test_cg_pieces(self):
         """cg_rounds='auto' with work_limit: column generation (10 rounds) when the first round has fewer than
@@ -403,6 +408,35 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual(hs3['nets_changed'], 0)
         self.assertEqual((hs3['wns'], hs3['tns']), (hs3['wns_before'], hs3['tns_before']))
         self.assertIsNone(hs3['timing_freeze_w'])
+
+    def test_units_built_once(self):
+        """The routes' units and demand are built once per repair() call: the timing guard's tries (three here,
+        forced by timing_tol=-1e9) share them, and each try reports the same overflow before."""
+        from unittest import mock
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        real, n = hotspot._to_units, []
+
+        def count(*a, **k):
+            n.append(1)
+            return real(*a, **k)
+        with mock.patch.object(hotspot, '_to_units', count):
+            _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                                   timing_steps=(0.05, 0.005), rounds=1)
+        self.assertEqual(len(hs['timing_tries']), 3)
+        self.assertEqual(len(n), 1)
+        self.assertEqual(hs['overflow_3d_before'], self.hs['overflow_3d_before'])
+
+    def test_knobs_checked(self):
+        """A knob that would be ignored or misread raises: time_budget with work_limit (the default 50 or given),
+        a cg_rounds / wl_cap string other than 'auto'. time_budget with work_limit=None is taken."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None)
+        for bad in (dict(time_budget=60.0), dict(time_budget=60.0, work_limit=20), dict(cg_rounds='none'),
+                    dict(wl_cap='none'), dict(wl_cap='Auto')):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                hotspot.repair(self.d, self.rt, **kw, **bad)
+        _, hs = hotspot.repair(self.d, self.rt, work_limit=None, time_budget=600.0, rounds=1, **kw)
+        self.assertLessEqual(hs['overflow_3d'], hs['overflow_3d_before'])
 
     def test_timing_string(self):
         """A timing string other than 'auto' is refused (not taken as 'auto')."""
