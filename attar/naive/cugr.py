@@ -1222,6 +1222,9 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         if o3 > log['best'][0]:
             restore(log['best'][1])
         else:
+            # at an overflow equal to the saved best, the state now (not the saved one): without reselect cugr
+            # ends in the state now then too (the restore below is only at more overflow), so a reselect that
+            # finds nothing lower returns cugr's own routes (test_cugr.test_reselect_equal_best)
             log['best'] = (o3, save())
         from . import cugr_reselect
         rk = dict(reselect_kw or {})
