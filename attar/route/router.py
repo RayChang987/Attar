@@ -596,6 +596,9 @@ def global_route(d, *args, engine=None, timing=False, **kw):
     if engine != 'pattern':
         raise ValueError("global_route: engine is 'pattern' or 'cugr', not %r" % (engine,))
     hotspot, hp = kw.pop('hotspot', False), kw.pop('hotspot_params', None)
+    if hp:
+        from ..naive.hotspot import check_params
+        check_params(hp, 'global_route')
     cap = []
     rt, st = _route_pattern(d, *args, _capacity=cap if hotspot else None, **kw)
     if hotspot:

@@ -813,12 +813,13 @@ def after_routing(d, rt, st, params=None, pos=None, adjustment=None, layers=None
     router's R.capacity result, built when None); the stats st then hold the repaired routes' overflow, vias and
     wirelength, stats['hotspot'] the repair's own and seconds its time added; the router's other fields describe
     the routing before the repair. Routes without overflow are returned as they are."""
+    check_params(params, 'hotspot')                  # (the routers check before routing; this covers any caller)
     if st['overflow_3d'] <= 0:
         return rt, st
     t0 = time.time()
     kw = dict(params or {})
     if capacity is not None:
-        kw.setdefault('capacity', capacity)
+        kw['capacity'] = capacity
     rt, hs = repair(d, rt, pos=pos, adjustment=adjustment, layers=layers, verbose=verbose, **kw)
     st.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
               wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
