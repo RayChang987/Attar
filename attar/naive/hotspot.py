@@ -673,8 +673,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     time_limit) is shared by the column generation (half of it at most, its LPs and pricing included) and the two
     integer programs (what the column generation left, half each). A bound on the whole region up to one Steiner tree
     (the checks are between nets) and HiGHS's 0.5 s floor per program;
-    rounds then wait less on a single large region (edit_dist_a, region_time=20: 540 s instead of 640-665 s at lower
-    overflow).
+    rounds then wait less on a single large region (edit_dist_a, region_time=20, work_budget None: overflow 65766 in
+    476 s, where 1.1.4's wall-clock mode took 640-665 s to 68024-68191).
     timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact; True without it raises
     MissingFacts, 'auto' repairs timing-blind), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
