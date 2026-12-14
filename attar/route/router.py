@@ -603,16 +603,16 @@ def global_route(d, *args, engine=None, timing=False, **kw):
     rt, st = _route_pattern(d, *args, _capacity=cap if hotspot else None, **kw)
     if hotspot:
         kw.update(zip(('pos', 'adjustment', 'layers'), args))
-        rt, st = _hotspot(d, rt, st, hp, kw, capacity=cap[0])
+        rt, st = _hotspot(d, rt, st, hp, kw, capacity=cap[0], verbose=True)     # (_route_pattern's default)
     return rt, st
 
 
-def _hotspot(d, rt, st, hp, kw, capacity=None):
+def _hotspot(d, rt, st, hp, kw, capacity=None, verbose=False):
     """hotspot=True: attar.naive.hotspot.after_routing (shared with the cugr engine's hotspot=True); capacity: the
-    router's (g, h3, v3), built again when None."""
+    router's (g, h3, v3), built again when None; verbose: the router's default, when kw does not set it."""
     from ..naive.hotspot import after_routing
     return after_routing(d, rt, st, hp, pos=kw.get('pos'), adjustment=kw.get('adjustment'), layers=kw.get('layers'),
-                         verbose=kw.get('verbose', False), capacity=capacity)
+                         verbose=kw.get('verbose', verbose), capacity=capacity)
 
 
 def _route_pattern(d, pos=None, adjustment=None, layers=None, iterations=30, batches=8, margin=10, via=2.0, pres=0.5,
