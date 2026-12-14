@@ -568,7 +568,9 @@ this mode since 1.1.5), `region_time=None`, the other parameters their defaults;
 | iccad2025 netcard_fast (placed) | 285543 / 284690 / 290479 -> 118260 / 128337 / 126490 | -5.8 to -6.9% | -0.04 to -0.26% | same / same |
 | ns3k pl_u80 bp_quad | 1383105 / 1381567 / 1391801 -> 1047334 / 1034545 / 1040839 | -3.3 to -3.9% | -0.4 to -0.5% | same or better / -9 to -10% |
 
-Default mode against the wall-clock mode with a per-region budget (1.1.5; GB10; cugr's seed-0
+Default mode against the wall-clock mode with a per-region budget (1.1.5, column generation off in the default mode;
+from 1.1.8 it runs on repairs under 4000 first-round pieces, so pci_bridge32_b (563 pieces) takes 5 s there, same
+overflow: see the 1.1.8 table below; GB10; cugr's seed-0
 routes in the zoo placement; the deterministic default `work_limit=50` with `work_budget` 300000, and `work_limit=None,
 region_time=20` with `work_budget` None; overflow 3D after / seconds of the repair):
 
@@ -578,6 +580,57 @@ region_time=20` with `work_budget` None; overflow 3D after / seconds of the repa
 | mgc_des_perf_a | 10295 | 7637 / 68 s | 7483 / 181 s |
 | mgc_matrix_mult_b | 17058 | 4917 / 316 s | 5128 / 263 s |
 | mgc_edit_dist_a | 84333 | 67687 / 404 s | 65766 / 476 s |
+
+1.1.8 default against the wall-clock mode (GB10, with a second GB10-class host for some reference runs, same host per
+design; cugr's seed-0 routes; the default `work_limit=50`, `cg_pieces=4000`, `cg_tol=0.02` against `work_limit=None,
+region_time=20`; Δ and (x) against the wall-clock mode; times carry about ±20% noise from concurrent jobs, test10's
+1.84x included). With column generation on, small repairs take 0.46-1.19x the wall-clock mode's time:
+
+| design | first-round pieces | wall-clock mode: overflow / vias / s | 1.1.8 default: overflow (Δ) / vias Δ / s (x) | column generation |
+|---|---|---|---|---|
+| ns3k_pl_u80_bp_quad | 318712 | 1126693 / 9917003 / 497 s | 1216342 (+8.0%) / +2.52% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_superblue12 (posdir) | 147391 | 73097 / 9177848 / 429 s | 78611 (+7.5%) / +0.41% / as 1.1.5 (next table) | off |
+| iccad2025_netcard_fast (posdir) | 102822 | 155407 / 2721283 / 766 s | 105815 (-31.9%) / +5.25% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_edit_dist_a | 31751 | 66860 / 590561 / 459 s | 67687 (+1.2%) / +0.49% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_matrix_mult_b | 14626 | 5285 / 554355 / 253 s | 4917 (-7.0%) / -0.29% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_fft_b | 7369 | 2838 / 136698 / 87 s | 2907 (+2.4%) / +0.50% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_des_perf_a | 6802 | 7497 / 428536 / 179 s | 7637 (+1.9%) / +0.12% / as 1.1.5 (next table) | off |
+| ispd2015_mgc_matrix_mult_c (posdir) | 2781 | 1031 / 551994 / 26 s | 1031 (+0.0%) / +0.01% / 15 s (0.59x) | on |
+| ispd2015_mgc_matrix_mult_a (posdir) | 2468 | 1310 / 558037 / 30 s | 1311 (+0.1%) / +0.04% / 19 s (0.63x) | on |
+| ispd2015_mgc_pci_bridge32_a | 2385 | 1110 / 111684 / 56 s | 1132 (+2.0%) / +0.08% / 55 s (0.97x) | on |
+| iccad2025_NV_NVDLA_partition_c (posdir) | 1791 | 3 / 1345854 / 30 s | 3 (+0.0%) / +0.01% / 20 s (0.65x) | on |
+| ispd2019_test4 | 1033 | 241 / 243547 / 27 s | 242 (+0.4%) / +0.04% / 14 s (0.53x) | on |
+| before_fp orfs_nangate45_swerv_wrapper | 942 | 32791 / 215559 / 201 s | 32478 (-1.0%) / +0.20% / 183 s (0.91x) | on |
+| before_fp orfs_nangate45_bp_multi_top | 800 | 79848 / 255717 / 101 s | 79753 (-0.1%) / +0.01% / 50 s (0.50x) | on |
+| before_fp orfs_nangate45_bp_be_top | 722 | 30127 / 145658 / 79 s | 30100 (-0.1%) / -0.14% / 36 s (0.46x) | on |
+| ispd2015_mgc_fft_a (posdir) | 585 | 166 / 132637 / 14 s | 166 (+0.0%) / +0.10% / 8 s (0.57x) | on |
+| ispd2015_mgc_pci_bridge32_b (posdir) | 563 | 116 / 119942 / 6 s | 116 (+0.0%) / +0.02% / 5 s (0.82x) | on |
+| iccad2025_NV_NVDLA_partition_c | 522 | 0 / 1306422 / 15 s | 0 (+0.0%) / +0.03% / 8 s (0.55x) | on |
+| ispd2019_test5 | 464 | 202 / 55243 / 6 s | 202 (+0.0%) / +0.03% / 5 s (0.86x) | on |
+| before_fp orfs_asap7_riscv32i | 415 | 2724 / 14004 / 21 s | 2724 (+0.0%) / +0.00% / 22 s (1.06x) | on |
+| before_fp orfs_nangate45_ariane136 | 400 | 44675 / 433459 / 12 s | 44675 (+0.0%) / +0.00% / 12 s (1.03x) | on |
+| before_fp orfs_asap7_ibex | 400 | 5335 / 33659 / 15 s | 5335 (+0.0%) / +0.22% / 10 s (0.67x) | on |
+| before_fp orfs_asap7_jpeg | 400 | 5966 / 77577 / 8 s | 5966 (+0.0%) / +0.01% / 8 s (1.12x) | on |
+| before_fp orfs_asap7_aes | 400 | 869 / 13360 / 8 s | 869 (+0.0%) / +0.46% / 8 s (0.93x) | on |
+| before_fp orfs_asap7_tinyRocket | 400 | 5295 / 51351 / 11 s | 5295 (+0.0%) / +0.01% / 12 s (1.10x) | on |
+| ispd2015_mgc_superblue11_a | 138 | 0 / 5648781 / 11 s | 0 (+0.0%) / +0.00% / 12 s (1.12x) | on |
+| iccad2025_mempool_tile_wrap | 18 | 0 / 1159573 / 3 s | 0 (+0.0%) / +0.00% / 3 s (1.19x) | on |
+| ispd2019_test10 | 2 | 16 / 7477029 / 32 s | 16 (+0.0%) / +0.00% / 58 s (1.84x) | on |
+
+Repairs of 4000 first-round pieces or more (column generation off): 1.1.8 against 1.1.5 (`release-1.1.5`), the same
+routes bit for bit and the same overflow; the first three ran one after the other, the other four as
+1.1.5 / 1.1.8 pairs side by side under a load of about 55-60, so compare times within a row only (their absolute times
+are 1.8-3.3x the sweep's above). 1.1.8 counts the first round's pieces only up to `cg_pieces`:
+
+| design | route hash (both) | 1.1.5 | 1.1.8 |
+|---|---|---|---|
+| ispd2015_mgc_fft_b | fa0341b11996 | 31.4 s | 30.6 s |
+| ispd2015_mgc_des_perf_a | 954633471626 | 73.9 s | 77.6 s |
+| ispd2015_mgc_superblue12 (posdir) | 8cf248556553 | 208.6 s | 214.0 s |
+| ns3k_pl_u80_bp_quad | ca19e9c1eef2 | 705.0 s | 714.1 s |
+| ispd2015_mgc_matrix_mult_b | f99f8546076c | 842.6 s | 847.3 s |
+| ispd2015_mgc_edit_dist_a | 182cd40d141d | 1292.1 s | 1310.5 s |
+| iccad2025_netcard_fast (posdir) | 4217b3e335fd | 3722.2 s | 3715.6 s |
 
 With `timing=True, hotspot=True`: netcard_fast overflow -58 to -60% (vias -4.0 to -5.8%, WL +0.03 to +0.26%, WNS
 the same), bp_quad -25% (TNS -10%), NV_NVDLA_partition_c 1 / 4 / 4 -> 0 / 0 / 4. Routes without overflow are not
