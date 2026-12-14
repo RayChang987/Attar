@@ -21,11 +21,12 @@
    then, with that overflow, the least via_weight x vias + wire (gcells, plus one per straight run as the routes'
    wirelength counts a segment). The present routes are always a candidate, and a region whose exact overflow would
    rise keeps them: a region never gets worse.
-Dependencies: numpy and scipy (>= 1.9) only. Regions are solved in worker processes (spawned:
+Dependencies: numpy and scipy (>= 1.10: milp's node_limit and mip_rel_gap) only. Regions are solved in worker processes (spawned:
 a script calling it needs the `if __name__ == '__main__':` guard).
 6. Rounds while the overflow goes down. The repaired nets' routes are rebuilt from their unit wires and vias (straight
    runs split where a via, a pin or a same-layer branch is); every other net keeps its segments as they were.
 """
+import re
 import time
 
 import numpy as np
@@ -847,10 +848,10 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     None; state: _state(routes, capacity) when the caller has it)."""
     from ..route.groutes import GlobalRoutes
     from ..rules import routing as R
-    try:
-        from scipy.optimize import milp  # noqa: F401
-    except ImportError:                              # pragma: no cover
-        raise ImportError('attar.naive.hotspot needs scipy >= 1.9 (scipy.optimize.milp, HiGHS)') from None
+    import scipy
+    if tuple(int(x) for x in re.findall(r'\d+', scipy.__version__)[:2]) < (1, 10):
+        raise ImportError('attar.naive.hotspot needs scipy >= 1.10 (scipy.optimize.milp takes node_limit from '
+                          '1.9.3, mip_rel_gap from 1.10), not %s' % scipy.__version__)
     t0 = time.time()
     g, h3, v3 = capacity or R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)
     lo0, hi0 = g['layers']
