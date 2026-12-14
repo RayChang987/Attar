@@ -181,13 +181,14 @@ routes without overflow are returned as they are (bit for bit). numpy / scipy on
 in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each single-threaded; they are spawned, so a
 script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
-slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50`. **Deterministic by default**:
+slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0, pres_grow=1.5, workers=None, seed=0, wl_cap='auto',
+cap_nets=10000, cap_gain=0.02, work_limit=50`. **Deterministic by default**:
 `work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, there is no
 column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran to its end and took most of the time on
 congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
 program, `time_budget` ends the rounds (a loaded machine can then give other routes). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
-net) pairs or more, the rounds after it let no re-solved piece get longer; else no cap. `wl_cap='auto'` with
+net) pairs or more, every round from the first on lets no re-solved piece get longer; else no cap. `wl_cap='auto'` with
 `work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget`, rounds that let no
 re-solved piece get longer (much faster on large designs) until they slow down, then uncapped ones; without a
 `time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap. Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
@@ -221,4 +222,4 @@ Each engine checks its facts first and writes its answer back into the design (`
 | `attar/timing/` | `sta.py` (the `Timer`: lifecycle and runs) with its parts `graph.py`, `wires.py`, `prepare.py`, `propagate.py`, `tables.py`, `clocks.py`, `result.py` (`TimingResult`); `incremental.py`, `cpu_inc.py` (cone re-timing), `inplace.py` (netlist edits), `crpr.py`, `drv.py`, `power.py`, `dmp*.py` (delay calculation), `steiner*.py`, `grpar.py` (parasitics), `sizing.py`, `ir.py`, `library.py` (the timing fact); `csrc/` C++ |
 | `attar/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/rules/` | routing capacity, rail parity, PDN blockages, pin access |
-| `attar/naive/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven) |
+| `attar/naive/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
