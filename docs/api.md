@@ -187,7 +187,7 @@ edges grouped into disjoint regions; per region its nets on full edges re-solved
 fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
 overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow;
 routes without overflow are returned as they are (bit for bit). numpy / scipy >= 1.10 only (`scipy.optimize.milp`), regions
-in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each with one BLAS / OpenMP / torch thread; they are spawned, so a
+in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each using about one core; they are spawned, so a
 script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
 slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0, pres_grow=1.5, workers=None, seed=0, wl_cap='auto',
