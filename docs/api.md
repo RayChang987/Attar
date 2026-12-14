@@ -187,8 +187,9 @@ column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran t
 congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
 program, `time_budget` ends the rounds, `region_time=T` (default None) gives each region T seconds in all, its
-negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation and
-programs the rest; a loaded machine can then give other routes, and no setting gives 1.1.4's routes bit for bit
+negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation (its
+LPs and pricing, half at most) and the two programs share the rest (a bound up to HiGHS's 0.5 s floor per program;
+with `work_limit` set, `region_time` raises ValueError); a loaded machine can then give other routes, and no setting gives 1.1.4's routes bit for bit
 (`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget=300000`: no new round once the rounds so far re-solved
 that many pieces (None: no limit). Default vs the wall-clock mode `work_limit=None, region_time=20` (GB10, cugr routes,
 overflow / seconds): pci_bridge32_b 31387 / 343 (29532 / 253), des_perf_a 7637 / 68 (7497 / 177), matrix_mult_b

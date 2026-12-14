@@ -167,6 +167,16 @@ class HotspotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(3))
 
+    def test_region_time_needs_wall_clock(self):
+        """region_time with work_limit (the default 50 or given) is refused, not ignored; with work_limit=None each
+        region stays within it (up to HiGHS's 0.5 s floor per program)."""
+        for kw in ({}, {'work_limit': 10}):
+            with self.assertRaises(ValueError):
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, region_time=5, **kw)
+        _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, region_time=2,
+                               work_limit=None)
+        self.assertLessEqual(max(r['region_seconds_max'] for r in hs['rounds']), 2 + 1.0)
+
     def test_timing_missing(self):
         """Without the 'sta' fact: timing=True raises MissingFacts, timing='auto' repairs timing-blind."""
         from attar.facts import MissingFacts

@@ -14,7 +14,8 @@ Changes
   on its routes when overflow remains, `hotspot_params` as with cugr. With `hotspot=False` the routes are bit for bit
   1.1.4's.
 - naive.hotspot: `region_time=T` (None by default; wall-clock mode only, `work_limit=None`): a per-region time budget
-  (negotiation <= 0.4 T, checked between nets, then column generation and the integer programs in what is left), so
+  (negotiation <= 0.4 T, checked between nets, then column generation and the integer programs share what is left:
+  a bound up to one Steiner tree and HiGHS's 0.5 s floor per program; with `work_limit` set it raises ValueError), so
   rounds wait less on one large region. T=20 vs 1.1.4's wall-clock mode (time_budget 1800): edit_dist_a 540 s /
   overflow 66439 (640-665 s / 68024-68191), des_perf_a 182 s (229 s), fft_b 101 s (120 s), superblue12 overflow
   50605 (56910); worse on nangate45 bp_be_top (overflow +0.2%) and bp_fe_top (vias +3.3%). `region_time=None` is
