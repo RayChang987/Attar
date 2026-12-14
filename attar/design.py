@@ -775,7 +775,8 @@ class Design:
     def _remap_pin_latency(self, e):
         """Pin clock latencies (timing.json 'pin_latency', by pin index) follow the edit's renumbering (e.pin_map) in
         the in-memory constraints (the files' copy and set_timing's); latencies on removed pins are dropped. Returns how
-        many removed pins had a latency (each counted once over the two copies; d.pin_latency_dropped adds them)."""
+        many removed pins had a latency in the copy the timer reads (set_timing's when it set pin_latency, else the
+        file's; both copies are remapped; d.pin_latency_dropped adds them)."""
         pm = e.pin_map
         if pm is None or (len(pm) == e.P0 and np.array_equal(pm, np.arange(e.P0))):
             return 0
@@ -784,7 +785,9 @@ class Design:
         self._timing_info(('pin_latency', ))                  # (reads timing.json once)
         pm = np.asarray(pm, np.int64)
         gone = set()
-        for src in (self._timing_json, getattr(self, '_timing_over', None) or {}):
+        over = getattr(self, '_timing_over', None) or {}
+        used = over if 'pin_latency' in over else self._timing_json     # (the copy _timing_info gives the timer)
+        for src in (self._timing_json, over):
             pl = src.get('pin_latency')
             if not pl:
                 continue
@@ -793,7 +796,8 @@ class Design:
                 p = int(x['pin'])
                 q = int(pm[p]) if 0 <= p < len(pm) else -1
                 if q < 0:
-                    gone.add(p)
+                    if src is used:
+                        gone.add(p)
                     continue
                 out.append(dict(x, pin=q))
             src['pin_latency'] = out
