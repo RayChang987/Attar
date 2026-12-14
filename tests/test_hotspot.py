@@ -41,11 +41,6 @@ def _die(_):
     os._exit(3)
 
 
-def _threads_env(_):
-    """A region job that returns its worker's BLAS / OpenMP thread settings."""
-    return [os.environ.get(k) for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')]
-
-
 class HotspotTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -284,18 +279,6 @@ class HotspotTest(unittest.TestCase):
                 hotspot._map(pool, _die, [0])
         finally:
             pool.shutdown(wait=True)
-
-    def test_workers_one_thread(self):
-        """The workers start with one BLAS / OpenMP thread (set in their environment before they import numpy,
-        whether threadpoolctl is installed or not); the caller's environment is left as it was."""
-        before = {k: os.environ.get(k) for k in hotspot._ONE_THREAD}
-        pool = hotspot._pool(2)
-        try:
-            got = hotspot._map(pool, _threads_env, [0, 1, 2])
-        finally:
-            pool.shutdown(wait=True)
-        self.assertEqual(got, [['1', '1', '1']] * 3)
-        self.assertEqual({k: os.environ.get(k) for k in hotspot._ONE_THREAD}, before)
 
     def test_timing_guard_fallback(self):
         """Every try worse than timing_tol (forced: -1e9): each of timing_steps is tried, then the routes come back

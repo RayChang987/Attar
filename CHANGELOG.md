@@ -51,13 +51,13 @@ Changes
   on cugr's seed-0 routes (GB10) pci_bridge32_b 122 -> 116 overflow in 4.5 s (with column generation, `cg_rounds=10`:
   116 in 6.4 s), test4 245 / test5 207 (241 / 202 with it); `work_limit=None` is the opt-in wall-clock mode
   (`time_limit`, `time_budget`; with the timing guard one budget for all its tries: none starts once it is spent).
-  Region workers: `max(1, torch.get_num_threads())` processes, each with one BLAS / OpenMP / torch thread (set in its
-  environment as it starts, so without threadpoolctl too), spawned: a script that runs the repair keeps its top-level
-  code under `if __name__ == '__main__':` (the caller's `__main__` is not modified). `timing=1` / `np.bool_` are
-  flags; per-net weights must have shape (E,). A knob that would be ignored or misread raises ValueError:
-  `time_budget` with `work_limit` set, a `cg_rounds` / `wl_cap` string other than 'auto', `hotspot_params` without
-  `hotspot=True`. `hotspot_params` may set `verbose` (else the router's). With the timing guard,
-  `stats['hotspot']['seconds']` covers all its tries and timing runs.
+  Region workers: `max(1, torch.get_num_threads())` processes, each using about one core (torch at one thread; HiGHS's
+  and BLAS's own pools stay idle), spawned: a script that runs the repair keeps its top-level code under
+  `if __name__ == '__main__':` (the caller's `__main__` is not modified). `timing=1` / `np.bool_` are flags; per-net
+  weights must have shape (E,). A knob that would be ignored or misread raises ValueError: `time_budget` with
+  `work_limit` set, a `cg_rounds` / `wl_cap` string other than 'auto', `hotspot_params` without `hotspot=True`.
+  `hotspot_params` may set `verbose` (else the router's). With the timing guard, `stats['hotspot']['seconds']` covers
+  all its tries and timing runs.
 
 ## 1.1.3
 
