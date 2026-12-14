@@ -26,7 +26,6 @@ a script calling it needs the `if __name__ == '__main__':` guard).
 6. Rounds while the overflow goes down. The repaired nets' routes are rebuilt from their unit wires and vias (straight
    runs split where a via, a pin or a same-layer branch is); every other net keeps its segments as they were.
 """
-import os
 import re
 import time
 
@@ -646,7 +645,7 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     generation runs to its end and takes most of the time on congested designs, 10 with work_limit=None); slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
-    torch.get_num_threads(), each worker with one BLAS / OpenMP / torch thread); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
+    torch.get_num_threads(), each worker using about one core); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
     'auto', the default: with work_limit, capped (0) from the first round when it re-solves cap_nets (region, net)
     pairs or more, until a capped round lowers the overflow by less than cap_gain of it, then uncapped; else uncapped; with work_limit=None, uncapped except under a time_budget that 20 rounds at the first round's pace would
     exceed: then rounds with wl_cap=0 (much faster on large designs) from the second (from the first when it
@@ -800,35 +799,21 @@ def _pool(workers):
     return ProcessPoolExecutor(workers, mp_context=mp.get_context('spawn'), initializer=_one_thread)
 
 
-# a region worker's BLAS / OpenMP thread pools: one thread, set before it imports numpy (they size their pools then)
-_ONE_THREAD = {'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'}
-
-
 def _map(pool, fn, jobs):
-    """fn over jobs in the pool's workers, in jobs' order. The pool starts its workers as the jobs are submitted
-    (here, in this thread), with _ONE_THREAD in their environment; the caller's is restored after."""
+    """fn over jobs in the pool's workers, in jobs' order."""
     from concurrent.futures.process import BrokenProcessPool
-    old = {k: os.environ.get(k) for k in _ONE_THREAD}
     try:
-        os.environ.update(_ONE_THREAD)
-        try:
-            it = pool.map(fn, jobs, chunksize=1)
-        finally:
-            for k, v in old.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-        return list(it)
+        return list(pool.map(fn, jobs, chunksize=1))
     except BrokenProcessPool as e:
         raise RuntimeError("attar.naive.hotspot: a region worker process died. The workers are spawned and import the "
                            "calling script: keep its top-level code under `if __name__ == '__main__':`") from e
 
 
 def _one_thread():
-    """A region worker's initializer: torch (if the worker imported it) at one thread; BLAS / OpenMP are at one
-    through _ONE_THREAD (_map). HiGHS keeps its own pool (half the cores, fixed per machine), idle in these solves
-    (each one runs on one core), so workers x threads stays at the pool size."""
+    """A region worker's initializer: torch (if the worker imported it) at one thread. A worker's solves keep about one
+    core busy: HiGHS (its own pool, half the cores, fixed per machine) and numpy's BLAS / OpenMP pools stay idle in them
+    (no BLAS work but 1-D dot products; CPU / wall time 1.04 on des_perf_a), so workers x busy threads stays at the
+    pool size without capping those pools."""
     import sys
     if 'torch' in sys.modules:
         sys.modules['torch'].set_num_threads(1)
