@@ -201,9 +201,10 @@ negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree
 LPs and pricing, half at most) and the two programs share the rest (a bound up to HiGHS's 0.5 s floor per program;
 with `work_limit` set, `region_time` raises ValueError); a loaded machine can then give other routes, and no setting gives 1.1.4's routes bit for bit
 (`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget='auto'`: 300000 with `work_limit` (no new round once the rounds
-so far re-solved that many pieces), None (no limit) in the wall-clock mode; a number or None sets it in either mode. Default vs the wall-clock mode `work_limit=None, region_time=20` (GB10, cugr routes,
-overflow / seconds): pci_bridge32_b 31387 / 343 (29532 / 253), des_perf_a 7637 / 68 (7497 / 177), matrix_mult_b
-4917 / 305 (5203 / 256), edit_dist_a 67687 / 406 (66708 / 429). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
+so far re-solved that many pieces), None (no limit) in the wall-clock mode; a number or None sets it in either mode. Default (`work_budget` 300000) vs the wall-clock mode `work_limit=None, region_time=20` (`work_budget` None), GB10,
+cugr's seed-0 routes, overflow / seconds: pci_bridge32_b 116 / 3.8 (116 / 5.7), des_perf_a 7637 / 68 (7483 / 181),
+matrix_mult_b 4917 / 316 (5128 / 263), edit_dist_a 67687 / 404 (65766 / 476)
+([validation](validation/global_routing.md)). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
 net) pairs or more, the rounds after it let no re-solved piece get longer; else no cap. `wl_cap='auto'` with
 `work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget`, rounds that let no
 re-solved piece get longer (much faster on large designs) until they slow down, then uncapped ones; without a
