@@ -152,7 +152,7 @@ reselect=0, reselect_kw=None, hotspot=False, hotspot_params=None` (in the order 
 `maze_slack` stops the maze once a round brings no new lowest overflow and the time since the last lowest exceeds
 `maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap; `reselect=8` adds up to 8 rounds of
 net-level concurrent rerouting after the maze where overflow remains, `attar.naive.cugr_reselect`: never more
-overflow, wirelength or vias than without it; at most `reselect_kw={'max_nets': 50000}` nets per round, those with the most overflow). On a GPU its DP, costs, commits and maze
+overflow than without it, nor more wirelength or vias unless `reselect_kw={'tol': None}` drops that guard; at most `reselect_kw={'max_nets': 50000}` nets per round, those with the most overflow). On a GPU its DP, costs, commits and maze
 run as Triton kernels; without Triton, or on the CPU, the same algorithm runs in torch (the maze in CPU processes). No
 incremental mode. stats add `nets_ripped`, `nets_mazed`, `maze_best`, `maze_seconds`, `tree_nodes`, `seconds_rrr`,
 `seconds_maze`, `seconds_maze_layers`, `seconds_routes`; with `reselect`, `reselect` (per round) and `seconds_reselect`.
@@ -192,8 +192,9 @@ column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran t
 congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
 program, `time_budget` ends the rounds, `region_time=T` (default None) gives each region T seconds in all, its
-negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation and
-programs the rest; a loaded machine can then give other routes, and no setting gives 1.1.4's routes bit for bit
+negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation (its
+LPs and pricing, half at most) and the two programs share the rest (a bound up to HiGHS's 0.5 s floor per program;
+with `work_limit` set, `region_time` raises ValueError); a loaded machine can then give other routes, and no setting gives 1.1.4's routes bit for bit
 (`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget=300000`: no new round once the rounds so far re-solved
 that many pieces (None: no limit). Default vs the wall-clock mode `work_limit=None, region_time=20` (GB10, cugr routes,
 overflow / seconds): pci_bridge32_b 31387 / 343 (29532 / 253), des_perf_a 7637 / 68 (7497 / 177), matrix_mult_b
@@ -204,7 +205,8 @@ re-solved piece get longer (much faster on large designs) until they slow down, 
 `time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap. Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
 the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
 are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
-0.005)`), else keeps the routes; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
+0.005)`), else keeps the routes; without static timing it repairs timing-blind, while `timing=True` raises
+`MissingFacts`; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
 timing-driven routing. stats then hold the repaired routes' overflow, vias and
 wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `rounds`, `nets_changed`, `seconds`). The default
 engine takes it too: `d.global_route(hotspot=True)` repairs the pattern router's routes the same way (same

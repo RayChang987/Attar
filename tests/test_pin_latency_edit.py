@@ -25,7 +25,7 @@ def _clock_buffer(e, k, loads):
 
 
 def _net_of(d, p):
-    return int(np.searchsorted(d.raw['n_ptr'], p, side='right') - 1)
+    return int(d.p_net[p])
 
 
 class PinLatencyEditTest(unittest.TestCase):
@@ -103,6 +103,31 @@ class PinLatencyEditTest(unittest.TestCase):
         self.assertIn('%d pin clock latenc' % gone, msg[0])
         self.assertEqual(len(d.timing_settings()['pin_latency']), n0)
         self.assertEqual(d.pin_latency_dropped, gone)                    # counted once over the two copies
+
+    def test_shadowed_copy_not_counted(self):
+        """Latencies on removed pins only in timing.json's copy, which set_timing's pin_latency overrides (the timer
+        never reads it): no warning, nothing counted; the file's copy is still renumbered."""
+        from common import SMALL, need
+        d = need(SMALL)
+        T = d.timing().timer
+        regs = sorted(set(T.k_fr.cpu().numpy().tolist()))
+        ck = T.clock_names[int(T.clk_of[regs[0]])]
+        c = int(d.raw['p_cell'][regs[0]])
+        on_c = [p for p in regs if d.raw['p_cell'][p] == c]
+        rest = [p for p in regs if d.raw['p_cell'][p] != c]
+        lat = lambda ps: [{'pin': p, 'clock': ck, 'value': 9.0, 'rf': [0, 1], 'mm': ['max', 'min']} for p in ps]  # noqa: E731
+        d.set_timing(pin_latency=lat(rest))
+        d._timing_info(('pin_latency', ))
+        d._timing_json['pin_latency'] = lat(regs)                    # the file's copy: also the removed cell's pins
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always')
+            with d.edit() as e:
+                e.remove_cell(c)
+        self.assertFalse([x for x in w if 'pin clock latenc' in str(x.message)])
+        self.assertEqual(d.pin_latency_dropped, 0)
+        pm = e.pin_map
+        self.assertEqual(sorted(x['pin'] for x in d._timing_json['pin_latency']), sorted(int(pm[p]) for p in rest))
+        self.assertEqual(len(on_c), len(regs) - len(rest))
 
     def test_dropped_warning_as_error(self):
         """Under warnings-as-errors the warning escapes d.edit() only after the timer is released."""

@@ -44,7 +44,8 @@ Changes
   on its routes when overflow remains, `hotspot_params` as with cugr. With `hotspot=False` the routes are bit for bit
   1.1.4's.
 - naive.hotspot: `region_time=T` (None by default; wall-clock mode only, `work_limit=None`): a per-region time budget
-  (negotiation <= 0.4 T, checked between nets, then column generation and the integer programs in what is left), so
+  (negotiation <= 0.4 T, checked between nets, then column generation and the integer programs share what is left:
+  a bound up to one Steiner tree and HiGHS's 0.5 s floor per program; with `work_limit` set it raises ValueError), so
   rounds wait less on one large region. T=20 vs 1.1.4's wall-clock mode (time_budget 1800): edit_dist_a 540 s /
   overflow 66439 (640-665 s / 68024-68191), des_perf_a 182 s (229 s), fft_b 101 s (120 s), superblue12 overflow
   50605 (56910); worse on nangate45 bp_be_top (overflow +0.2%) and bp_fe_top (vias +3.3%). `region_time=None` is
@@ -86,7 +87,8 @@ Changes
   rerouting after the maze stage while overflow remains. The nets over an overflowing edge get candidate trees from
   the maze on several cost maps; a relaxed joint choice (as DGR, DAC 2024) picks one per net, accepted in groups
   only where the exact 2D overflow drops; then the layer DP and negotiation. A state counts only at lower overflow
-  and no more wirelength and vias than before the stage, so the result is never worse in any of the three. On the
+  and no more wirelength and vias than before the stage, so the result is never worse in any of the three
+  (`reselect_kw={'tol': None}` drops the wirelength / via guard: lower overflow at more of both, on edit_dist_a +13% wirelength and +14% vias). On the
   15 zoo designs with overflow after cugr (three seeds): overflow -14% (des_perf_a) to -57% (matrix_mult_b),
   -2.7 to -3.2% vias and -2.3 to -2.7% wirelength on des_perf_a, unchanged on 4; routes without overflow are not
   touched (171 designs bit for bit). The maze's tree replacement is a function now (`replace`), as is the final
