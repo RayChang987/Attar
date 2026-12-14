@@ -411,7 +411,7 @@ class HotspotTest(unittest.TestCase):
         self.assertEqual(got, [['1', '1', '1']] * 3)
         self.assertEqual({k: os.environ.get(k) for k in hotspot._ONE_THREAD}, before)
 
-
+    def test_timing_guard_fallback(self):
         """Every try worse than timing_tol (forced: -1e9): each of timing_steps is tried, then the routes come back
         as they were (the same object, the stats those before)."""
         if 'wns_before' not in self.hs:
