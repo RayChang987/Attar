@@ -193,7 +193,8 @@ re-solved piece get longer (much faster on large designs) until they slow down, 
 `time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap. Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
 the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
 are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
-0.005)`), else keeps the routes; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
+0.005)`), else keeps the routes; without static timing it repairs timing-blind, while `timing=True` raises
+`MissingFacts`; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
 timing-driven routing. stats then hold the repaired routes' overflow, vias and
 wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `rounds`, `nets_changed`, `seconds`).
 

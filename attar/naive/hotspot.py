@@ -629,7 +629,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     LPs run to their end (no column generation: cg_rounds), time_budget is ignored, and wl_cap='auto' caps by size only
     (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
-    timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact), the routes are
+    timing: 'auto' (the default) / True: when d has static timing (the 'sta' fact; True without it raises
+    MissingFacts, 'auto' repairs timing-blind), the routes are
     timed first (d.timing(pos, routes=routes)) and the nets with a sink of criticality freeze_w or more
     (attar.naive.tdgr.pin_weights: 0.5 at half the WNS) keep their routes (frozen); the repaired routes are timed
     again, and if their WNS is worse by more than timing_tol ps or their TNS by more than timing_tol ps + 1%, the
@@ -654,6 +655,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     try:
         d.require('sta')
     except MissingFacts:
+        if timing is True:                           # (asked for explicitly: no timing-blind fallback)
+            raise
         return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
     if _overflow_3d(routes, kw['capacity']) <= 0:     # (nothing to repair: not timed)
         return _repair(d, routes, pos, adjustment, layers, verbose=verbose, **kw)
@@ -818,6 +821,9 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
                               time_limit=time_limit, hist=hist, pres=pres, pres_grow=pres_grow, wl_cap=cap,
                               work_limit=work_limit),
                          seed + 1000 * rd, frozen)
+            if not jobs and not _movable_over(U, dh, dv, ch, cv, frozen):
+                break                                # (no net that may move is over an overflowing edge: other
+                                                     # tilings or larger regions would find none either)
             if auto and rd == 0 and sum(len(j['nets']) for j in jobs) >= cap_nets:
                 # (a first round this large would take much of the budget uncapped: capped from it on)
                 cap, capped, auto = 0, True, False
@@ -894,6 +900,23 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
     return rt, stats
 
 
+def _movable_over(U, dh, dv, ch, cv, frozen):
+    """Whether a net not frozen has a wire on an overflowing edge (anywhere, not only inside a region)."""
+    w = U.w
+    if frozen is not None:
+        w = w[~frozen[w[:, 0]]]
+    if not len(w):
+        return False
+    nx = dh.shape[2] + 1
+    ny = dv.shape[1] + 1
+    hz = w[:, 1] == 0
+    dem = np.where(hz, dh[w[:, 2], w[:, 4], np.minimum(w[:, 3], nx - 2)],
+                   dv[w[:, 2], np.minimum(w[:, 4], ny - 2), w[:, 3]])
+    cap = np.where(hz, ch[w[:, 2], w[:, 4], np.minimum(w[:, 3], nx - 2)],
+                   cv[w[:, 2], np.minimum(w[:, 4], ny - 2), w[:, 3]])
+    return bool((dem > cap).any())
+
+
 def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx, pgy, pl, max_nets, par, seed,
           frozen=None):
     """The regions' subproblems (local coordinates)."""
@@ -931,10 +954,6 @@ def _jobs(U, boxes, regmap, dh, dv, ch, cv, okh_l, okv_l, L, p_net, pin_ok, pgx,
         return jobs
     E1 = int(max(max(s) for s in sel.values() if s)) + 1 if any(sel.values()) else 0
     # per (region, net) flags as a dense lookup over the movable pairs
-    pair = {}
-    for rr, s in sel.items():
-        for n in s:
-            pair[(rr, n)] = True
     mov_net = np.zeros(max(E1, 1), bool)
     for s in sel.values():
         mov_net[list(s)] = True
