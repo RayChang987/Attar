@@ -638,7 +638,7 @@ def _segments(w, v, pins, tile, X0, Y0):
 
 # ---------------------------------------------------------------------------------------------------- the pass
 def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', freeze_w=0.5, timing_steps=(0.05, 0.005),
-           timing_tol=1.0, verbose=True, **kw):
+           timing_tol=1.0, verbose=True, work_limit=50, **kw):
     """Repair the overflow hotspots of routes (GlobalRoutes, from any router, on d's gcell grid and capacities: the
     same adjustment / layers / pos as the routing) exactly, region by region (see the module docstring). Returns
     (GlobalRoutes, stats): the routes as they were (the same object) when they have no overflow or nothing
@@ -665,9 +665,9 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     LPs run to their end (no column generation: cg_rounds), time_budget is ignored, and wl_cap='auto' caps by size only
     (cap_nets); no decision reads the clock. None: the wall-clock mode (opt-in): each region's programs stop at
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
-    work_budget: 300000 (the default) / N: no new round once the rounds so far re-solved that many pieces in all
-    (deterministic; None: no limit; it bounds only the largest designs: edit_dist_a stops after 12 rounds); with
-    work_limit, it takes time_budget's place.
+    work_budget: 'auto' (the default: 300000 with work_limit, None with work_limit=None) / N: no new round once the
+    rounds so far re-solved that many pieces in all (deterministic; None: no limit; it bounds only the largest
+    designs: edit_dist_a stops after 12 rounds); with work_limit, it takes time_budget's place.
     region_time: None (the default: no per-region budget) or seconds per region in all, with work_limit=None only
     (wall clock; with work_limit it raises ValueError): its negotiation stops at 0.4 of it, the rest (at most
     time_limit) is shared by the column generation (half of it at most, its LPs and pricing included) and the two
@@ -685,10 +685,11 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     stats then also hold timing_frozen_nets, timing_freeze_w and, when timed, wns / tns before and after
     (wns_before, tns_before, wns, tns) and timing_tries (per try: freeze_w, frozen nets, overflow_3d, wns, tns)."""
     from ..rules import routing as R
-    if kw.get('region_time') is not None and kw.get('work_limit', 50) is not None:     # (50: _repair's default)
+    if kw.get('region_time') is not None and work_limit is not None:
         raise ValueError('hotspot.repair: region_time is a wall-clock budget: it needs work_limit=None (with '
                          'work_limit the programs are node-limited and region_time would be ignored)')
     kw['capacity'] = kw.get('capacity') or R.capacity(d, adjustment=adjustment, layers=layers, pos=pos)   # (once)
+    kw['work_limit'] = work_limit
     if not isinstance(timing, str) and np.ndim(timing) == 0:
         timing = bool(timing)                        # (timing=1, np.bool_: a flag, not weights)
     if isinstance(timing, str) and timing != 'auto':
@@ -820,7 +821,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None,
             cand_rounds=12, min_rounds=3, cg_rounds='auto', slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0,
             pres_grow=1.5, workers=None, seed=0, verbose=True, frozen=None, wl_cap='auto', cap_gain=0.02, work_limit=50,
-            work_budget=300000,
+            work_budget='auto',
             region_time=None, cap_nets=10000, capacity=None):
     """repair's timing-blind pass (frozen: per net, True keeps its routes; capacity: R.capacity's result, built when
     None)."""
@@ -871,6 +872,8 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
         # not counted in rounds); else uncapped throughout
         if work_limit is not None:                   # (deterministic: no wall clock in any decision)
             time_budget = None
+        if isinstance(work_budget, str):            # 'auto': the deterministic mode's bound; none on the clock
+            work_budget = 300000 if work_limit is not None else None
         if isinstance(cg_rounds, str):              # 'auto': no column generation with work_limit (its LPs run to
             cg_rounds = 0 if work_limit is not None else 10     # their end: most of the time on large regions)
         auto = isinstance(wl_cap, str) and (time_budget is not None or work_limit is not None)
@@ -880,7 +883,7 @@ def _repair(d, routes, pos=None, adjustment=None, layers=None, rounds=12, margin
             rd += 1
             if time_budget is not None and rd and time.time() - t0 > time_budget:
                 break
-            if work_budget is not None and rd and sum(x['pieces'] for x in stats['rounds']) >= work_budget:
+            if work_budget is not None and sum(x['pieces'] for x in stats['rounds']) >= work_budget:
                 break                                # (deterministic: the pieces re-solved so far)
             side = int(round(max_side * grow ** stage)); mg = int(round(margin * grow ** stage))
             shift = (side // 2) if rd % 2 else 0

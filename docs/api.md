@@ -181,7 +181,7 @@ routes without overflow are returned as they are (bit for bit). numpy / scipy on
 in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each single-threaded; they are spawned, so a
 script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
-slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50, work_budget=300000, region_time=None`. **Deterministic by default**:
+slack=1, via_weight=2, time_limit=20.0, workers=None, seed=0, wl_cap='auto', work_limit=50, work_budget='auto', region_time=None`. **Deterministic by default**:
 `work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, there is no
 column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran to its end and took most of the time on
 congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
@@ -190,8 +190,8 @@ program, `time_budget` ends the rounds, `region_time=T` (default None) gives eac
 negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation (its
 LPs and pricing, half at most) and the two programs share the rest (a bound up to HiGHS's 0.5 s floor per program;
 with `work_limit` set, `region_time` raises ValueError); a loaded machine can then give other routes, and no setting gives 1.1.4's routes bit for bit
-(`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget=300000`: no new round once the rounds so far re-solved
-that many pieces (None: no limit). Default vs the wall-clock mode `work_limit=None, region_time=20` (GB10, cugr routes,
+(`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget='auto'`: 300000 with `work_limit` (no new round once the rounds
+so far re-solved that many pieces), None (no limit) in the wall-clock mode; a number or None sets it in either mode. Default vs the wall-clock mode `work_limit=None, region_time=20` (GB10, cugr routes,
 overflow / seconds): pci_bridge32_b 31387 / 343 (29532 / 253), des_perf_a 7637 / 68 (7497 / 177), matrix_mult_b
 4917 / 305 (5203 / 256), edit_dist_a 67687 / 406 (66708 / 429). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
 net) pairs or more, the rounds after it let no re-solved piece get longer; else no cap. `wl_cap='auto'` with

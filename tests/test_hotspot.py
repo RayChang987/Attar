@@ -172,15 +172,51 @@ class HotspotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(3))
 
+    def _fake_clock(self, step, **kw):
+        """repair in this process (the regions' jobs not in workers) under a clock that advances step seconds per
+        reading: the region_time decisions become deterministic. Returns (stats, the time limits given to the column
+        generation's LPs)."""
+        from unittest import mock
+
+        class Clock:
+            t = 0.0
+
+            def time(self):
+                Clock.t += step
+                return Clock.t
+        lps = []
+        real_lp = hotspot._lp
+
+        def lp(*a):
+            lps.append(a[5])
+            return real_lp(*a)
+        with mock.patch.object(hotspot, 'time', Clock()), mock.patch.object(hotspot, '_lp', lp), \
+                mock.patch.object(hotspot, '_map', lambda pool, fn, jobs: [fn(j) for j in jobs]):
+            _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
+                                   rounds=1, cg_rounds=3, **kw)
+        return hs, lps
+
     def test_region_time_needs_wall_clock(self):
-        """region_time with work_limit (the default 50 or given) is refused, not ignored; with work_limit=None each
-        region stays within it (up to HiGHS's 0.5 s floor per program)."""
+        """region_time with work_limit (the default 50 or given) is refused, not ignored."""
         for kw in ({}, {'work_limit': 10}):
             with self.assertRaises(ValueError):
                 hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, region_time=5, **kw)
-        _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, region_time=2,
-                               work_limit=None)
-        self.assertLessEqual(max(r['region_seconds_max'] for r in hs['rounds']), 2 + 1.0)
+
+    def test_region_time_bound(self):
+        """region_time on a clock that advances one second per reading (deterministic): no region over the budget
+        (up to a few readings); the column generation's LPs get at most what is left of its half."""
+        for T in (100, 30):                                  # (30: the column generation's pricing cut short)
+            hs, lps = self._fake_clock(1.0, region_time=T, time_limit=20)
+            self.assertLessEqual(hs['rounds'][0]['region_seconds_max'], T + 3)
+            self.assertTrue(lps)
+            self.assertTrue(all(x <= min(20, 0.6 * T) / 2 for x in lps))   # (half of what the negotiation left)
+
+    def test_region_time_spent(self):
+        """A clock past the budget at every reading: the negotiation stops at its first net, the column generation
+        at once (no LP), and the region keeps a valid result (no more overflow)."""
+        hs, lps = self._fake_clock(1000.0, region_time=10, time_limit=20)
+        self.assertEqual(lps, [])
+        self.assertLessEqual(hs['overflow_3d'], hs['overflow_3d_before'])
 
     def test_wl_cap_positive(self):
         """wl_cap a positive number: that cap in every round; less overflow, nets in one piece."""
