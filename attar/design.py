@@ -50,7 +50,6 @@ def _similar_designs(name, names, n=3):
     return cand[:n]
 
 
-
 def _user_stacklevel():
     """The warnings.warn stacklevel, for the function that calls this, of the first frame outside the attar package
     (the user's line, however many attar frames lie between)."""
@@ -59,6 +58,7 @@ def _user_stacklevel():
     while f is not None and os.path.abspath(f.f_code.co_filename).startswith(root):
         f, n = f.f_back, n + 1
     return n
+
 
 class Design:
     IO_DIRS = ('INPUT', 'OUTPUT', 'INOUT', 'FEEDTHRU')
