@@ -593,34 +593,39 @@ def global_route(d, *args, engine=None, timing=False, **kw):
     if engine != 'pattern':
         raise ValueError("global_route: engine is 'pattern' or 'cugr', not %r" % (engine,))
     hotspot, hp = kw.pop('hotspot', False), kw.pop('hotspot_params', None)
-    rt, st = _route_pattern(d, *args, **kw)
+    cap = []
+    rt, st = _route_pattern(d, *args, _capacity=cap if hotspot else None, **kw)
     if hotspot:
         kw.update(zip(('pos', 'adjustment', 'layers'), args))
-        rt, st = _hotspot(d, rt, st, hp, kw)
+        rt, st = _hotspot(d, rt, st, hp, kw, capacity=cap[0])
     return rt, st
 
 
-def _hotspot(d, rt, st, hp, kw):
-    """hotspot=True: attar.naive.hotspot.after_routing (shared with the cugr engine's hotspot=True)."""
+def _hotspot(d, rt, st, hp, kw, capacity=None):
+    """hotspot=True: attar.naive.hotspot.after_routing (shared with the cugr engine's hotspot=True); capacity: the
+    router's (g, h3, v3), built again when None."""
     from ..naive.hotspot import after_routing
     return after_routing(d, rt, st, hp, pos=kw.get('pos'), adjustment=kw.get('adjustment'), layers=kw.get('layers'),
-                         verbose=kw.get('verbose', False))
+                         verbose=kw.get('verbose', False), capacity=capacity)
 
 
 def _route_pattern(d, pos=None, adjustment=None, layers=None, iterations=30, batches=8, margin=10, via=2.0, pres=0.5,
                    pres_grow=1.2, pres_max=100.0, hist=1.0, la_batches=64, la_step=0.5, la_iterations=10, la_chunk=10,
-                   device=None, verbose=True, previous=None, max_changed=0.3):
+                   device=None, verbose=True, previous=None, max_changed=0.3, _capacity=None):
     """global_route(engine='pattern'): the evaluation router.
     previous: routes this function made for d earlier (the same netlist and parameters): route again only the nets
     with a pin in another gcell or on another layer (incremental, as OpenROAD's grt -incremental): their old routes are
     ripped up and they are routed against the others, which stay as they were (also in the negotiation and the layer
     assignment). The result is not what a full route would give: the other nets do not move out of their way. More
-    than max_changed of the nets changed: a full route."""
+    than max_changed of the nets changed: a full route. _capacity: a list the router's (g, h3, v3) is appended to
+    (for hotspot=True)."""
     t0 = time.time()
     dev = torch.device(device) if device is not None else d.device
     params = (adjustment, layers, iterations, batches, margin, via, pres, pres_grow, pres_max, hist, la_batches, la_step,
               la_iterations, la_chunk, str(dev))
     g, h3, v3, pt, gp, play, p_net, deg, ok, E = _setup(d, pos, adjustment, layers)
+    if _capacity is not None:
+        _capacity.append((g, h3, v3))
     lo0, hi0 = g['layers']                              # 0-based layer indices of the routing range
     lo = lo0 + 1                                        # routing level
     tile, nx, ny = g['tile'], g['nx'], g['ny']

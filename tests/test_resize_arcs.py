@@ -105,7 +105,7 @@ class ResizeArcIdsTest(unittest.TestCase):
         self.assertTrue(np.isin(np.arange(len(d.names['masters'])), cm).sum() < len(d.names['masters']))   # freed
 
     def test_arc_ids_follow_the_design_only(self):
-        """Arc ids depend on the design's state, not on its history: timed and then resized (freeing masters, in
+        """Arc ids depend on the master list, not on what was timed: timed and then resized (freeing masters, in
         place), the arrays and the timer's Liberty arc ids equal those of the design loaded again, resized alike and
         timed only then."""
         from common import SMALL, need
@@ -143,6 +143,41 @@ class ResizeArcIdsTest(unittest.TestCase):
                 d.timing()
         cells = sorted(cur)
         self._exact(d, cells, [cur[c] for c in cells])
+
+    def _new_master(self, d):
+        """(cell, its master, an equivalent the design does not have yet)."""
+        names = d.names['masters']
+        for c in torch.nonzero(d.movable).flatten().tolist():
+            for n in d.equivalents(c):
+                if n not in names:
+                    return c, names[int(d.raw['c_master'][c])], n
+        return None
+
+    def test_new_master_rebuilds_then_back_in_place(self):
+        """A resize to a master new to the design rebuilds the timer (its tables are not on the device), exact; the
+        resize back updates in place and stays exact, while the new master stays in the list: the arc ids then
+        depend on that history (they differ from the design loaded again), the timing does not."""
+        from common import SMALL, need
+        from attar.timing import ir as timing_mod
+        d = need(SMALL)
+        d.timing()
+        found = self._new_master(d)
+        if found is None:
+            self.skipTest('no equivalent outside the design')
+        c, m, n = found
+        T, M = d._timer, len(d.names['masters'])
+        d.resize([c], [n])
+        T2 = d.timing().timer
+        self.assertIsNot(T2, T)                                   # rebuilt
+        self.assertEqual(len(d.names['masters']), M + 1)
+        self._exact(d, [c], [n])
+        T3 = d.timing().timer
+        d.resize([c], [m])
+        self.assertIs(d._timer, T3)                               # back: in place
+        self.assertEqual(len(d.names['masters']), M + 1)          # (the list only grows)
+        self._exact(d, [c], [m])
+        d2 = need(SMALL)
+        self.assertGreater(len(timing_mod.arrays(d)[0]['a_master']), len(timing_mod.arrays(d2)[0]['a_master']))
 
     def test_master_list_rewritten_rebuilds(self):
         """Timer.resized and the arrays' cache compare the whole master list: one rewritten at the same length (not

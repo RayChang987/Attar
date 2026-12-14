@@ -124,6 +124,21 @@ class CugrTest(unittest.TestCase):
             self.assertEqual(s1['overflow_3d'], s0['overflow_3d'])
             self.assertTrue(np.array_equal(r1.seg, r0.seg) and np.array_equal(r1.seg_net, r0.seg_net))
 
+    def test_reselect_cuda_deterministic(self):
+        """On CUDA, a reselect round gives the same routes run to run (the joint choice under torch's deterministic
+        algorithms; index_add on CUDA otherwise accumulates in any order). CI has no GPU: skipped there."""
+        import torch
+        if not torch.cuda.is_available():
+            self.skipTest('no CUDA')
+        d = self.d                                      # (on CUDA: tests/common.DEV)
+        kw = dict(verbose=False, adjustment=0.8, batches=1, iterations=0, maze_rounds=1, reselect=1,
+                  reselect_kw={'tol': None})
+        runs = [naive.global_route(d, **kw) for _ in range(3)]
+        self.assertGreater(runs[0][1]['reselect'][0]['changed'], 0)
+        for rt, st in runs[1:]:
+            self.assertTrue(np.array_equal(rt.seg, runs[0][0].seg) and np.array_equal(rt.seg_net, runs[0][0].seg_net))
+            self.assertEqual(st['overflow_3d'], runs[0][1]['overflow_3d'])
+
     def test_gpu_maze(self):
         """On a GPU, the maze's sweeps: the CPU maze's result up to ties between equal-cost paths."""
         from attar.naive import cugr
