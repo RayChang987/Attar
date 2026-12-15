@@ -200,7 +200,11 @@ regions re-solves fewer than `cg_pieces=4000` pieces (an int >= 0), counted befo
 new columns lower its LP objective by less than `cg_tol=0.02` (>= 0) of it; the objective is the program's whole
 weighted one, overflow at weight 1000 plus vias and wire, not the overflow alone. `cg_rounds` is 10 without
 `work_limit`; an int >= 0 sets the rounds; `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs the column
-generation to its end. A knob that would be ignored raises ValueError: `cg_tol` with `work_limit=None` or
+generation to its end. How the two defaults were chosen: both are budgets, like `work_limit`, set on validation
+designs. `cg_tol=0.02` is the only one of 0, 0.001, 0.005 and 0.02 that kept nangate45 bp_be_top / bp_multi_top /
+swerv_wrapper within 1.2x of the wall-clock mode's time. `cg_pieces=4000` lies in the gap between 2781 and 6802
+first-round pieces of the 28 designs in the 1.1.8 table of docs/validation/global_routing.md: any value from 2782 to
+6802 gives the same routes on all of them. A knob that would be ignored raises ValueError: `cg_tol` with `work_limit=None` or
 `cg_rounds=0`, `cg_pieces` unless `cg_rounds='auto'` with `work_limit`; so do invalid values. `stats['cg_rounds']`
 and `stats['pieces_first']` say what was chosen: pieces_first is the count (at least `cg_pieces` when it reached
 it), None unless `cg_rounds='auto'` with `work_limit` counted it; without overflow `cg_rounds` is 0; under the timing

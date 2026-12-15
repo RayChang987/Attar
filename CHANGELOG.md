@@ -29,7 +29,11 @@ Changes
   `cg_tol` is relative to the program's whole weighted LP objective (overflow at weight 1000 plus vias and wire).
   Invalid `cg_rounds` / `cg_pieces` / `cg_tol` raise ValueError, and so does a knob that would be ignored: `cg_tol`
   with `work_limit=None` or `cg_rounds=0`, `cg_pieces` unless `cg_rounds='auto'` with `work_limit`. Opt-outs:
-  `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs the column generation to its end.
+  `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs the column generation to its end. How the two defaults
+  were chosen: both are budgets, like `work_limit`, set on validation designs. `cg_tol=0.02` is the only one of 0,
+  0.001, 0.005 and 0.02 that kept nangate45 bp_be_top / bp_multi_top / swerv_wrapper within 1.2x of the wall-clock
+  mode's time. `cg_pieces=4000` lies in the gap between 2781 (matrix_mult_c) and 6802 (des_perf_a) first-round pieces:
+  any value from 2782 to 6802 gives the same routes on all 28 designs of the 1.1.8 table.
 
 ## 1.1.7
 

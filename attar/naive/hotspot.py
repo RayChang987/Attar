@@ -671,7 +671,12 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     10 with work_limit=None; cg_pieces with anything but cg_rounds='auto' and work_limit raises ValueError;
     stats['cg_rounds'] / stats['pieces_first'] tell what was chosen (pieces_first: the count, at least cg_pieces when
     it reached it; None unless cg_rounds='auto' with work_limit counted it; cg_rounds 0 when there was no overflow);
-    under the timing guard it is decided once, on the first try, and kept for the others); slack: a region's
+    under the timing guard it is decided once, on the first try, and kept for the others). How the two defaults were
+    chosen: both are budgets, like work_limit, set on validation designs; cg_tol=0.02 is the only one of 0, 0.001,
+    0.005 and 0.02 that kept nangate45 bp_be_top / bp_multi_top / swerv_wrapper within 1.2x of the wall-clock mode's
+    time; cg_pieces=4000 lies in the gap between 2781 and 6802 first-round pieces of the 28 designs in the 1.1.8
+    table of docs/validation/global_routing.md, where any value from 2782 to 6802 gives the same routes on all of them;
+    cg_rounds=0 / cg_tol=0 turn them off; slack: a region's
     nets are those over an edge with less than slack tracks free (1: full edges), overflowing ones first;
     hist / pres / pres_grow: the negotiation's history and present-overflow costs; workers: processes (default:
     torch.get_num_threads(), each worker using about one core); wl_cap: a re-solved piece at most that many gcells of wire longer than it was (None: no cap;
