@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.1.4
+
+Changes
+- cugr: `hotspot=True` (off by default; `attar.naive.hotspot.repair`, also callable on any router's routes): an exact
+  repair of the overflow left after routing. The overflowing gcell edges are grouped into disjoint regions; in each,
+  the nets on full edges are re-solved inside the region (pins and border crossings fixed, layers kept) by an integer
+  program over candidate trees (negotiated rerouting plus column generation; `scipy.optimize.milp`): least overflow
+  first, then vias and wire. A region never gets worse, regions are solved in parallel processes, rounds run while the
+  overflow goes down. On designs with static timing the routes are timed first and the critical nets keep their
+  routes; a WNS / TNS guard repairs again with more nets frozen, or keeps the routes (`timing='auto'`). With
+  `wl_cap='auto'`, rounds where no piece gets longer come first on large repairs (with `work_limit`: from the first
+  round when it re-solves 10,000 (region, net) pairs or more; with `work_limit=None`: under a `time_budget` the first
+  round's pace would overrun). `global_route(timing=True, hotspot=True)` repairs after the timing-driven routing. On
+  the zoo's overflowing designs (three seeds, in the wall-clock mode `work_limit=None, time_budget=1800`; the default
+  `work_limit=50` takes no `time_budget` and gives other numbers): overflow -5% (pci_bridge32_b, fft_a) to -70%
+  (matrix_mult_b), -100% on mempool_tile_wrap and on two of three test10 seeds (the third unchanged, 16), test5 to its
+  lower bound 202, netcard_fast -55 to -60%, NS3K pl_u80 bp_quad -25%; vias -0.3 to -7.7% (mempool_tile_wrap +4 / +8
+  vias, test10 unchanged), wirelength down by up to 5% (netcard with `timing=True`: +0.03 to +0.26%); on these runs
+  WNS was never worse and TNS unchanged or better (bp_quad -10%), though the timing guard itself accepts WNS within
+  `timing_tol=1` ps and TNS within 1 ps + 1% of the routes before. Routes without overflow are not touched (156
+  designs bit for bit); with `hotspot=False` the routes are bit for bit 1.1.3's. Dependencies: numpy, scipy >= 1.10
+  (`scipy.optimize.milp` takes `node_limit`, which the deterministic default needs, from 1.9.3 and `mip_rel_gap` from
+  1.10; an older scipy raises ImportError). Deterministic by default: `work_limit=50` (each integer program stops
+  after 50 branch-and-bound nodes, LPs run to their end, no column generation: `cg_rounds='auto'` is 0 with
+  `work_limit`, 10 without; no decision reads the clock), the same routes under any load within one CPU architecture;
+  on cugr's seed-0 routes (GB10) pci_bridge32_b 122 -> 116 overflow in 4.5 s (with column generation, `cg_rounds=10`:
+  116 in 6.4 s), test4 245 / test5 207 (241 / 202 with it); `work_limit=None` is the opt-in wall-clock mode
+  (`time_limit`, `time_budget`; with the timing guard one budget for all its tries: none starts once it is spent).
+  Region workers: `max(1, torch.get_num_threads())` processes, each using about one core (torch at one thread; HiGHS's
+  and BLAS's own pools stay idle), spawned: a script that runs the repair keeps its top-level code under
+  `if __name__ == '__main__':` (the caller's `__main__` is not modified). `timing=1` / `np.bool_` are flags; per-net
+  weights must have shape (E,). A knob that would be ignored or misread raises ValueError: `time_budget` with
+  `work_limit` set, a `cg_rounds` / `wl_cap` string other than 'auto', `hotspot_params` without `hotspot=True`.
+  `hotspot_params` may set `verbose` (else the router's). With the timing guard, `stats['hotspot']['seconds']` covers
+  all its tries and timing runs.
+
 ## 1.1.3
 
 Changes

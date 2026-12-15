@@ -570,7 +570,21 @@ def global_route(d, *args, engine=None, timing=False, **kw):
             if k in kw:
                 raise TypeError('global_route() got multiple values for argument %r' % k)
             kw[k] = v
-        return tdgr_route(d, **kw)
+        hotspot, hp = kw.pop('hotspot', False), kw.pop('hotspot_params', None)
+        if hp:
+            from ..naive.hotspot import check_params
+            check_params(hp, 'global_route(timing=True)', hotspot)
+        rt, st = tdgr_route(d, **kw)
+        if hotspot and st['overflow_3d'] > 0:   # (after the timing-driven routing, as cugr's hotspot=True)
+            import time
+            from ..naive.hotspot import repair
+            t0 = time.time()
+            rt, hs = repair(d, rt, pos=kw.get('pos'), adjustment=kw.get('adjustment'), layers=kw.get('layers'),
+                            **dict({'verbose': kw.get('verbose', False)}, **(hp or {})))   # (verbose: hp's if given)
+            st.update(overflow_3d=hs['overflow_3d'], overflow_2d=hs['overflow_2d'], vias=hs['vias'],
+                      wirelength_um=hs['wirelength_um'], hotspot=hs, seconds_hotspot=hs['seconds'],
+                      seconds=st.get('seconds', 0.0) + time.time() - t0)
+        return rt, st
     if timing not in (False, None):     # the cugr engine's own timing= dict (attar.naive.tdgr.timing_inputs)
         if engine != 'cugr':
             raise ValueError("global_route: a timing= dict is the cugr engine's (engine='cugr')")
