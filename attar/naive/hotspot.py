@@ -692,7 +692,8 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     time_limit seconds and time_budget ends the rounds, so a loaded or slower machine can give other routes.
     work_budget: 'auto' (the default: 300000 with work_limit, None with work_limit=None) / N: no new round once the
     rounds so far re-solved that many pieces in all (deterministic; None: no limit; it bounds only the largest
-    designs: edit_dist_a stops after 12 rounds); with work_limit, it takes time_budget's place.
+    designs: edit_dist_a stops after 12 rounds; with the timing guard's tries, one budget for all of them: a try
+    gets what the tries before left, none starts once it is spent); with work_limit, it takes time_budget's place.
     region_time: None (the default: no per-region budget) or seconds per region in all, with work_limit=None only
     (wall clock; with work_limit it raises ValueError): its negotiation stops at 0.4 of it, the rest (at most
     time_limit) is shared by the column generation (half of it at most, its LPs and pricing included) and the two
@@ -759,13 +760,18 @@ def repair(d, routes, pos=None, adjustment=None, layers=None, timing='auto', fre
     tries, timed_other, ok = [], False, False
     pieces_first = None
     tb, t_start = kw.pop('time_budget', None), time.time()
+    wb, used = kw.pop('work_budget', 'auto'), 0
+    if isinstance(wb, str):                          # ('auto', as _repair reads it)
+        wb = 300000 if work_limit is not None else None
     for fw in (freeze_w,) + tuple(timing_steps):
         fz = nw >= fw
         left = None if tb is None else max(tb - (time.time() - t_start), 0.0)     # one budget for all the tries
-        if left is not None and left <= 0 and tries:
+        wleft = None if wb is None else wb - used                                 # (and one work budget)
+        if tries and ((left is not None and left <= 0) or (wleft is not None and wleft <= 0)):
             break                                    # (spent by the tries before: no further try, not even a round)
-        rt, st = _repair(d, routes, pos, adjustment, layers, frozen=fz, verbose=verbose, time_budget=left, state=state,
-                         **kw)
+        rt, st = _repair(d, routes, pos, adjustment, layers, frozen=fz, verbose=verbose, time_budget=left,
+                         work_budget=wleft, state=state, **kw)
+        used += sum(x['pieces'] for x in st['rounds'])
         if isinstance(kw.get('cg_rounds', 'auto'), str):    # (cg decided once per call: the first try's, kept)
             kw['cg_rounds'], pieces_first = st['cg_rounds'], st['pieces_first']
         else:
@@ -823,8 +829,9 @@ def _check_cg(kw):
 
 def _check_knobs(kw):
     """repair's knobs that would otherwise be ignored or read as 'auto': ValueError."""
-    if isinstance(kw.get('wl_cap'), str) and kw['wl_cap'] != 'auto':        # (cg_rounds: _check_cg)
-        raise ValueError("hotspot.repair: wl_cap is 'auto' or a number, not %r" % (kw['wl_cap'],))
+    for k in ('wl_cap', 'work_budget'):                                       # (cg_rounds: _check_cg)
+        if isinstance(kw.get(k), str) and kw[k] != 'auto':
+            raise ValueError("hotspot.repair: %s is 'auto' or a number, not %r" % (k, kw[k]))
     if kw.get('time_budget') is not None and kw.get('work_limit', 50) is not None:
         raise ValueError('hotspot.repair: time_budget is a wall-clock budget: it needs work_limit=None (with '
                          'work_limit no decision reads the clock and time_budget would be ignored)')

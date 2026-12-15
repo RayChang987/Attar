@@ -495,6 +495,26 @@ class HotspotTest(unittest.TestCase):
         self.assertIs(rt, self.rt)
         self.assertEqual(hs['nets_changed'], 0)
 
+    def test_work_budget_across_tries(self):
+        """work_budget is one budget for the timing guard's tries: each try gets what the tries before left (each
+        stand-in try re-solves 120 pieces), and none starts once it is spent."""
+        from unittest import mock
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        for wb, want in ((300, [300, 180, 60]), (200, [200, 80]), (None, [None, None, None])):
+            got = []
+
+            def fake(d, routes, *a, **k):
+                got.append(k.get('work_budget'))
+                return routes, {'overflow_3d': 1.0, 'overflow_3d_before': 1.0, 'overflow_2d': 1.0,
+                                'overflow_2d_before': 1.0, 'vias': 0, 'vias_before': 0, 'wirelength_um': 0.0,
+                                'wirelength_um_before': 0.0, 'nets_changed': 0, 'rounds': [{'pieces': 120}],
+                                'seconds': 0.0, 'cg_rounds': 0, 'pieces_first': None}
+            with mock.patch.object(hotspot, '_repair', fake):
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                               timing_steps=(0.05, 0.005), work_budget=wb)
+            self.assertEqual(got, want, wb)
+
     def test_scipy_version(self):
         """An older scipy than 1.10 raises ImportError (milp takes node_limit from 1.9.3, mip_rel_gap from 1.10)."""
         from unittest import mock
@@ -505,10 +525,10 @@ class HotspotTest(unittest.TestCase):
 
     def test_knobs_checked(self):
         """A knob that would be ignored or misread raises: time_budget with work_limit (the default 50 or given),
-        a cg_rounds / wl_cap string other than 'auto'. time_budget with work_limit=None is taken."""
+        a cg_rounds / wl_cap / work_budget string other than 'auto'. time_budget with work_limit=None is taken."""
         kw = dict(adjustment=ADJ, verbose=False, timing=None)
         for bad in (dict(time_budget=60.0), dict(time_budget=60.0, work_limit=20), dict(cg_rounds='none'),
-                    dict(wl_cap='none'), dict(wl_cap='Auto')):
+                    dict(wl_cap='none'), dict(wl_cap='Auto'), dict(work_budget='bogus'), dict(work_budget='Auto')):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 hotspot.repair(self.d, self.rt, **kw, **bad)
         _, hs = hotspot.repair(self.d, self.rt, work_limit=None, time_budget=600.0, rounds=1, **kw)

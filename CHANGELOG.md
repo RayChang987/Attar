@@ -71,7 +71,8 @@ Fixes
 
 Changes
 - naive.hotspot: `work_budget='auto'` (the default: 300000 with `work_limit`, None in the wall-clock mode
-  `work_limit=None`) bounds the rounds by re-solved pieces (deterministic). The deterministic default (`work_limit=50`,
+  `work_limit=None`) bounds the rounds by re-solved pieces (deterministic; one budget for all the timing guard's
+  tries; a string other than 'auto' raises ValueError). The deterministic default (`work_limit=50`,
   `work_budget` 300000) against the wall-clock mode `work_limit=None, region_time=20` (`work_budget` None), on cugr's
   seed-0 routes (GB10; overflow before -> after / seconds; [validation](docs/validation/global_routing.md)):
   pci_bridge32_b 122 -> 116 / 3.8 (116 / 5.7), des_perf_a 10295 -> 7637 / 68 (7483 / 181), matrix_mult_b 17058 ->
