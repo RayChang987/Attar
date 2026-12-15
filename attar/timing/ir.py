@@ -184,7 +184,17 @@ def chain(ir_dir, manifest):
     return out
 
 
-def arrays(d, c_master=None):
+def _used_masters(d):
+    """The masters whose arcs the timer's arrays hold: every master of the design (d.names['masters']: the ones its
+    cells use when it is loaded, plus any a resize or netlist edit added since: the list only grows), so a resize that
+    frees a master keeps every Liberty arc id and the timer updates in place (Timer.resized). The ids depend on the
+    master list, so on the masters a resize or edit ever added (a resize to a new master and back keeps its arcs), not
+    on what was timed before. The Late and the Early arrays (arrays, arrays_min) take the same set, so they keep lining
+    up arc for arc."""
+    return set(range(len(d.names['masters'])))
+
+
+def arrays(d):
     """The timer's per-design arrays, functions and arc `when` conditions: looked up along the design's library chain
     (attar.timing.library.design_arrays) when it references one, else timing.safetensors and timing.json."""
     if 'library' not in d.manifest:
@@ -193,10 +203,10 @@ def arrays(d, c_master=None):
         t, _ = st.load(os.path.join(d.path, 'timing.safetensors'))
         return t, info.get('functions') or {}, info.get('arc_when') or {}
     from .library import design_arrays
-    cm = np.asarray(d.raw['c_master'] if c_master is None else c_master)
-    used = set(np.flatnonzero(np.bincount(cm[cm >= 0], minlength=len(d.names['masters']))).tolist())
+    used = _used_masters(d)
     # kept on the design: a timer rebuilt after a netlist edit or a resize with the same masters needs the same arrays
-    key = (len(d.names['masters']), tuple(sorted(used)))
+    # (the whole master list, not only its length: a list rewritten at the same length does not hit)
+    key = tuple(d.names['masters'])
     hit = getattr(d, '_timing_arrays', None)
     if hit is not None and hit[0] == key:
         return hit[1]
@@ -231,9 +241,8 @@ def arrays_min(d):
     if ch is None:
         return None
     from .library import design_arrays
-    cm = d.raw['c_master']
-    used = set(np.unique(np.asarray(cm)[np.asarray(cm) >= 0]).tolist())
-    key = (len(d.names['masters']), tuple(sorted(used)))
+    used = _used_masters(d)
+    key = tuple(d.names['masters'])
     hit = getattr(d, '_timing_arrays_min', None)
     if hit is not None and hit[0] == key:
         return hit[1]
