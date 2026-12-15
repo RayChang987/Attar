@@ -1,4 +1,4 @@
-"""The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(engine='cugr', hotspot=True))."""
+"""The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(hotspot=True))."""
 import json
 import os
 import time
@@ -116,6 +116,31 @@ class HotspotTest(unittest.TestCase):
         self.assertTrue(all(1 <= r['cg_rounds_max'] <= 5 for r in hs3['rounds']))
         self.assertTrue(all(r['cg_rounds_max'] == 0 for r in self.hs['rounds']))
 
+    def test_region_time(self):
+        """region_time=5 on the mocked clock (0.05 s per reading; no real-clock budget): a valid repair, never more
+        overflow, its stats those of its routes."""
+        hs, _, _ = self._fake_clock(0.05, region_time=5.0)
+        self.assertLessEqual(hs['overflow_3d'], hs['overflow_3d_before'])
+        self.assertEqual(hs['vias'], self._fake_rt.vias())
+
+    def test_region_time_none(self):
+        """region_time=None in the wall-clock mode: no per-region budget; still less overflow, connected routes."""
+        rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, region_time=None, timing=None,
+                                work_limit=None)
+        self.assertLess(hs['overflow_3d'], hs['overflow_3d_before'])
+        self.assertEqual(hs['vias'], rt.vias())
+        self.assertTrue((pieces(rt, self.d.raw['n_ptr'])[rt.routed()] == 1).all())
+
+    def test_work_limit(self):
+        """work_limit=N: two runs (different worker counts) give the same routes; work_budget bounds the rounds."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None, work_limit=20)
+        rt1, hs1 = hotspot.repair(self.d, self.rt, workers=1, **kw)
+        rt2, hs2 = hotspot.repair(self.d, self.rt, workers=2, **kw)
+        self.assertLess(hs1['overflow_3d'], hs1['overflow_3d_before'])
+        self.assertTrue(np.array_equal(rt1.seg, rt2.seg) and np.array_equal(rt1.seg_net, rt2.seg_net))
+        rt3, hs3 = hotspot.repair(self.d, self.rt, work_budget=1, **kw)
+        self.assertEqual(len(hs3['rounds']), 1)
+
     def test_wl_cap(self):
         """wl_cap=0: no re-solved piece longer than it was; still less overflow."""
         rt3, hs3 = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, wl_cap=0, timing=None)
@@ -153,6 +178,64 @@ class HotspotTest(unittest.TestCase):
                 self.assertTrue(np.array_equal(rt3.seg, self.rt2.seg))
         with self.assertRaises(ValueError):
             hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=np.ones(3))
+
+    def _fake_clock(self, step, **kw):
+        """repair in this process (the regions' jobs not in workers) under a clock that advances step seconds per
+        reading: the region_time decisions become deterministic. Returns (stats, the time limits given to the column
+        generation's LPs, per region solve the time limits given to its integer programs); the routes in
+        self._fake_rt."""
+        from unittest import mock
+
+        class Clock:
+            t = 0.0
+
+            def time(self):
+                Clock.t += step
+                return Clock.t
+        lps, ips = [], []
+        real_lp = hotspot._lp
+        import scipy.optimize
+        real_milp = scipy.optimize.milp
+
+        def lp(*a):
+            lps.append(a[5])
+            return real_lp(*a)
+
+        def milp(*a, **k):
+            ips.append(k['options'].get('time_limit'))
+            return real_milp(*a, **k)
+        with mock.patch.object(hotspot, 'time', Clock()), mock.patch.object(hotspot, '_lp', lp), \
+                mock.patch.object(scipy.optimize, 'milp', milp), \
+                mock.patch.object(hotspot, '_map', lambda pool, fn, jobs: [fn(j) for j in jobs]):
+            self._fake_rt, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
+                                   rounds=1, cg_rounds=3, **kw)
+        return hs, lps, ips
+
+    def test_region_time_needs_wall_clock(self):
+        """region_time with work_limit (the default 50 or given) is refused, not ignored."""
+        for kw in ({}, {'work_limit': 10}):
+            with self.assertRaises(ValueError):
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, region_time=5, **kw)
+
+    def test_region_time_bound(self):
+        """region_time on a clock that advances one second per reading (deterministic): no region over the budget
+        (up to a few readings); the column generation's LPs get at most what is left of its half."""
+        for T in (100, 30):                                  # (30: the column generation's pricing cut short)
+            hs, lps, ips = self._fake_clock(1.0, region_time=T, time_limit=20)
+            self.assertLessEqual(hs['rounds'][0]['region_seconds_max'], T + 3)
+            self.assertTrue(lps)
+            self.assertTrue(all(x <= min(20, 0.6 * T) / 2 for x in lps))   # (half of what the negotiation left)
+            # the two integer programs share what the column generation left: each at most half of it (HiGHS's
+            # 0.5 s floor aside), never the whole remaining budget each
+            self.assertTrue(ips)
+            self.assertTrue(all(x <= max(min(20, 0.6 * T) / 2, 0.5) for x in ips))
+
+    def test_region_time_spent(self):
+        """A clock past the budget at every reading: the negotiation stops at its first net, the column generation
+        at once (no LP), and the region keeps a valid result (no more overflow)."""
+        hs, lps, _ = self._fake_clock(1000.0, region_time=10, time_limit=20)
+        self.assertEqual(lps, [])
+        self.assertLessEqual(hs['overflow_3d'], hs['overflow_3d_before'])
 
     def test_wl_cap_positive(self):
         """wl_cap a positive number: that cap in every round; less overflow, nets in one piece."""
@@ -298,6 +381,26 @@ class HotspotTest(unittest.TestCase):
         self.assertIs(rt, self.rt)
         self.assertEqual(hs['nets_changed'], 0)
 
+    def test_work_budget_across_tries(self):
+        """work_budget is one budget for the timing guard's tries: each try gets what the tries before left (each
+        stand-in try re-solves 120 pieces), and none starts once it is spent."""
+        from unittest import mock
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        for wb, want in ((300, [300, 180, 60]), (200, [200, 80]), (None, [None, None, None])):
+            got = []
+
+            def fake(d, routes, *a, **k):
+                got.append(k.get('work_budget'))
+                return routes, {'overflow_3d': 1.0, 'overflow_3d_before': 1.0, 'overflow_2d': 1.0,
+                                'overflow_2d_before': 1.0, 'vias': 0, 'vias_before': 0, 'wirelength_um': 0.0,
+                                'wirelength_um_before': 0.0, 'nets_changed': 0, 'rounds': [{'pieces': 120}],
+                                'seconds': 0.0}
+            with mock.patch.object(hotspot, '_repair', fake):
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                               timing_steps=(0.05, 0.005), work_budget=wb)
+            self.assertEqual(got, want, wb)
+
     def test_scipy_version(self):
         """An older scipy than 1.10 raises ImportError (milp takes node_limit from 1.9.3, mip_rel_gap from 1.10)."""
         from unittest import mock
@@ -308,10 +411,10 @@ class HotspotTest(unittest.TestCase):
 
     def test_knobs_checked(self):
         """A knob that would be ignored or misread raises: time_budget with work_limit (the default 50 or given),
-        a cg_rounds / wl_cap string other than 'auto'. time_budget with work_limit=None is taken."""
+        a cg_rounds / wl_cap / work_budget string other than 'auto'. time_budget with work_limit=None is taken."""
         kw = dict(adjustment=ADJ, verbose=False, timing=None)
         for bad in (dict(time_budget=60.0), dict(time_budget=60.0, work_limit=20), dict(cg_rounds='none'),
-                    dict(wl_cap='none'), dict(wl_cap='Auto')):
+                    dict(wl_cap='none'), dict(wl_cap='Auto'), dict(work_budget='bogus'), dict(work_budget='Auto')):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 hotspot.repair(self.d, self.rt, **kw, **bad)
         _, hs = hotspot.repair(self.d, self.rt, work_limit=None, time_budget=600.0, rounds=1, **kw)
@@ -338,6 +441,30 @@ class HotspotTest(unittest.TestCase):
             del self.d.require
         self.assertNotIn('wns_before', hs3)
         self.assertLess(hs3['overflow_3d'], hs3['overflow_3d_before'])
+
+
+class SteinerLimitTest(unittest.TestCase):
+    def test_bounded_search_same_trees(self):
+        """The Steiner steps' distance-limited Dijkstra (raised until a terminal is reached) gives the trees of the
+        unbounded search, edge for edge, on a region with uneven costs and a run of nets (the running ratio adapts)."""
+        W, H, L = 24, 20, 4
+        okh_l = np.array([False, True, False, True]); okv_l = np.array([False, False, True, False])
+        trees = []
+        for bounded in (True, False):
+            G = hotspot._Graph(W, H, L, okh_l, okv_l)
+            G.bounded = bounded
+            r = np.random.default_rng(7)
+            out = []
+            for _ in range(40):
+                costh = np.where(okh_l[:, None, None], 1 + 3 * r.random((L, H, W - 1)) ** 4, hotspot.INF)
+                costv = np.where(okv_l[:, None, None], 1 + 3 * r.random((L, H - 1, W)) ** 4, hotspot.INF)
+                czb = np.full((L - 1, H, W), 2.0)
+                k = int(r.integers(2, 9))
+                terms = (r.integers(1, L, k) * H + r.integers(0, H, k)) * W + r.integers(0, W, k)
+                out.append(np.sort(G.tree(costh, costv, czb, terms)))
+            trees.append(out)
+        for a, b in zip(*trees):
+            self.assertTrue(np.array_equal(a, b))
 
 
 class CugrHotspotTest(unittest.TestCase):
@@ -367,17 +494,24 @@ class CugrHotspotTest(unittest.TestCase):
         self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
 
     def test_params_owned_by_cugr(self):
-        """hotspot_params cannot set what the repair takes from the routing (pos, adjustment, layers, capacity): cugr and
-        global_route(timing=True), checked before routing."""
+        """hotspot_params cannot set what the repair takes from the routing (pos, adjustment, layers, capacity): cugr,
+        global_route(timing=True) and the pattern engine, checked before routing."""
         for k in ('pos', 'capacity', 'adjustment', 'layers'):
-            for kw in ({'engine': 'cugr'}, {'timing': True}):
+            for kw in ({'engine': 'cugr'}, {'timing': True}, {'engine': 'pattern'}):
                 with self.assertRaisesRegex(ValueError, k):
                     route.global_route(self.d, verbose=False, hotspot=True, hotspot_params={k: None}, **kw)
 
+    def test_after_routing_params(self):
+        """after_routing (the routers' shared step) refuses routing-owned params for any caller, also on routes
+        without overflow."""
+        rt, st = route.global_route(self.d, engine='cugr', verbose=False)
+        with self.assertRaisesRegex(ValueError, 'capacity'):
+            hotspot.after_routing(self.d, rt, dict(st), {'capacity': None})
+
     def test_params_need_hotspot(self):
-        """hotspot_params without hotspot=True would be ignored: ValueError, on cugr and global_route(timing=True),
-        before routing; an empty dict is fine."""
-        for kw in ({'engine': 'cugr'}, {'timing': True}):
+        """hotspot_params without hotspot=True would be ignored: ValueError, on cugr, global_route(timing=True) and
+        the pattern engine, before routing; an empty dict is fine."""
+        for kw in ({'engine': 'cugr'}, {'timing': True}, {}):
             with self.assertRaisesRegex(ValueError, 'hotspot=True'):
                 route.global_route(self.d, verbose=False, hotspot_params={'rounds': 1}, **kw)
         route.global_route(self.d, engine='cugr', verbose=False, hotspot_params={})
@@ -395,6 +529,11 @@ class CugrHotspotTest(unittest.TestCase):
                 _, st = route.global_route(self.d, hotspot_params=hp, **dict(kw, **extra))
             self.assertIn('hotspot', st)
             self.assertEqual('hotspot: round' in out.getvalue(), printed)
+        out = io.StringIO()                                    # (the pattern engine: verbose by default, the repair too)
+        with contextlib.redirect_stdout(out):
+            route.global_route(self.d, adjustment=ADJ, iterations=2, la_iterations=2, hotspot=True,
+                               hotspot_params={'rounds': 1, 'timing': None})
+        self.assertIn('hotspot: round', out.getvalue())
 
     def test_timing_true(self):
         """global_route(timing=True, hotspot=True): the repair after the timing-driven routing, its stats folded in;
@@ -442,6 +581,40 @@ class SegmentsTest(unittest.TestCase):
         self.assertEqual(seg.tolist(), [[0, 2, 2, 5, 2, 2]])
         seg = hotspot._segments(w, np.asarray([(0, 3, 2)], np.int64), [], 1, 0, 0)
         self.assertEqual(sorted(seg.tolist()), [[0, 2, 2, 3, 2, 2], [3, 2, 1, 3, 2, 2], [3, 2, 2, 5, 2, 2]])
+
+
+class PatternHotspotTest(unittest.TestCase):
+    """global_route(engine='pattern', hotspot=True): the repair on the evaluation router's routes."""
+    @classmethod
+    def setUpClass(cls):
+        cls.d = need(GCD)
+        cls.d.load_reference()
+
+    def test_off_and_clean(self):
+        rt0, st0 = route.global_route(self.d, verbose=False)
+        rt1, st1 = route.global_route(self.d, verbose=False, hotspot=True)
+        self.assertEqual(st0['overflow_3d'], 0)
+        self.assertTrue(np.array_equal(rt0.seg, rt1.seg) and np.array_equal(rt0.seg_net, rt1.seg_net))
+        self.assertNotIn('hotspot', st1)
+        self.assertTrue(hasattr(rt1, '_router_state'))           # (unrepaired: still incremental)
+
+    def test_option(self):
+        kw = dict(verbose=False, adjustment=ADJ, iterations=2, la_iterations=2)
+        rt0, st0 = route.global_route(self.d, **kw)
+        rt1, st1 = route.global_route(self.d, hotspot=True, hotspot_params={'rounds': 2}, **kw)
+        self.assertGreater(st0['overflow_3d'], 0)
+        hs = st1['hotspot']
+        self.assertEqual(hs['overflow_3d_before'], st0['overflow_3d'])
+        self.assertEqual(st1['overflow_3d'], hs['overflow_3d'])
+        self.assertLess(st1['overflow_3d'], st0['overflow_3d'])
+        self.assertLessEqual(len(hs['rounds']), 2)
+        self.assertEqual(st1['vias'], rt1.vias())
+        self.assertEqual(st1['engine'], 'pattern')
+        self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
+        # the same through the design's method, positional pos
+        rt2, st2 = self.d.global_route(None, verbose=False, adjustment=ADJ, iterations=2, la_iterations=2, hotspot=True,
+                                       hotspot_params={'rounds': 2})
+        self.assertEqual(st2['overflow_3d'], st1['overflow_3d'])
 
 
 if __name__ == '__main__':

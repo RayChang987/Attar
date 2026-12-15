@@ -172,7 +172,8 @@ differ from plain cugr at `via_cost=2.5` (the overflow guard holds as everywhere
 counts as met (the weights' normaliser is at least 1 ps: no pin reaches `warm_w=0.5`): the plain run is returned,
 `stats['timing_critical_nets'] = 0`.
 
-`hotspot=True` (`hotspot_params={...}`): when overflow remains, `attar.naive.hotspot.repair` runs on cugr's routes (also
+`hotspot=True` (`hotspot_params={...}`; not `pos`, `adjustment`, `layers` or `capacity`, which are the routing's own:
+ValueError before routing, for every engine): when overflow remains, `attar.naive.hotspot.repair` runs on cugr's routes (also
 callable on its own, `repair(d, routes, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
 edges grouped into disjoint regions; per region its nets on full edges re-solved inside it (pins and border crossings
 fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
@@ -182,13 +183,21 @@ in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each 
 script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
 slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0, pres_grow=1.5, workers=None, seed=0, wl_cap='auto',
-cap_nets=10000, cap_gain=0.02, work_limit=50`. **Deterministic by default**:
+cap_nets=10000, cap_gain=0.02, work_limit=50, work_budget='auto', region_time=None`. **Deterministic by default**:
 `work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, there is no
 column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran to its end and took most of the time on
 congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
-program, `time_budget` ends the rounds (a loaded machine can then give other routes; with `work_limit` set,
-`time_budget` raises ValueError). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
+program, `time_budget` ends the rounds (with `work_limit` set, `time_budget` raises ValueError), `region_time=T` (default None) gives each region T seconds in all, its
+negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation (its
+LPs and pricing, half at most) and the two programs share the rest (a bound up to HiGHS's 0.5 s floor per program;
+with `work_limit` set, `region_time` raises ValueError); a loaded machine can then give other routes, and no setting gives 1.1.4's routes bit for bit
+(`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget='auto'`: 300000 with `work_limit` (no new round once the rounds
+so far re-solved that many pieces; one budget for all the timing guard's tries), None (no limit) in the wall-clock
+mode; a number or None sets it in either mode (another string raises ValueError). Default (`work_budget` 300000) vs the wall-clock mode `work_limit=None, region_time=20` (`work_budget` None), GB10,
+cugr's seed-0 routes, overflow / seconds: pci_bridge32_b 116 / 3.8 (116 / 5.7), des_perf_a 7637 / 68 (7483 / 181),
+matrix_mult_b 4917 / 316 (5128 / 263), edit_dist_a 67687 / 404 (65766 / 476)
+([validation](validation/global_routing.md)). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
 net) pairs or more, the rounds from the first on let no re-solved piece get longer, until one of them lowers the
 overflow by less than `cap_gain=0.02` of it; then uncapped rounds; else no cap. `wl_cap='auto'` with
 `work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget` (from the first round when
@@ -205,7 +214,10 @@ wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `nets_changed`
 all its tries and timing runs; `rounds`: per round its regions, nets changed, overflow, pieces, LP bound, slowest
 region's seconds and `cg_rounds_max`, the most column generation rounds a region ran). `hotspot_params` are the
 repair's parameters (`verbose` too, else the router's); given without `hotspot=True`, or setting `pos`,
-`adjustment`, `layers` or `capacity` (the routing's), they raise ValueError.
+`adjustment`, `layers` or `capacity` (the routing's), they raise ValueError. The default
+engine takes it too: `d.global_route(hotspot=True)` repairs the pattern router's routes the same way (same
+`hotspot_params`; the router's own stats such as `incremental`, `nets_rerouted`, `overflow_initial`, `la_rounds`
+describe the routing before the repair); the repaired routes carry no incremental state (`previous=` with them routes in full).
 
 Each engine checks its facts first and writes its answer back into the design (`global_route`: returns its routes).
 
