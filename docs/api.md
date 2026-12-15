@@ -191,10 +191,25 @@ in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each 
 script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
 max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
 slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0, pres_grow=1.5, workers=None, seed=0, wl_cap='auto',
-cap_nets=10000, cap_gain=0.02, work_limit=50, work_budget='auto', region_time=None`. **Deterministic by default**:
-`work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, there is no
-column generation (`cg_rounds='auto'`: 0 with `work_limit`, 10 without; it ran to its end and took most of the time on
-congested designs) and no decision reads the clock, so the same input gives the same routes under any load (within one CPU
+cap_nets=10000, cap_gain=0.02, work_limit=50, work_budget='auto', region_time=None, cg_pieces=4000, cg_tol=0.02`.
+**Deterministic by default**:
+`work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, column
+generation runs only on small repairs (`cg_rounds='auto'` with `work_limit`: 10 rounds when the first round with
+regions re-solves fewer than `cg_pieces=4000` pieces (an int >= 0), counted before solving it and only up to
+`cg_pieces`, else none, since on many pieces it takes most of the time), each region's stopping early once a round's
+new columns lower its LP objective by less than `cg_tol=0.02` (>= 0) of it; the objective is the program's whole
+weighted one, overflow at weight 1000 plus vias and wire, not the overflow alone. `cg_rounds` is 10 without
+`work_limit`; an int >= 0 sets the rounds; `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs the column
+generation to its end. How the two defaults were chosen: both are budgets, like `work_limit`, set on validation
+designs. `cg_tol=0.02` is the only one of 0, 0.001, 0.005 and 0.02 that kept nangate45 bp_be_top / bp_multi_top /
+swerv_wrapper within 1.2x of the wall-clock mode's time. `cg_pieces=4000` lies in the gap between 2781 and 6802
+first-round pieces of the 28 designs in the 1.1.8 table of docs/validation/global_routing.md: any value from 2782 to
+6802 gives the same routes on all of them. A knob that would be ignored raises ValueError: `cg_tol` with `work_limit=None` or
+`cg_rounds=0`, `cg_pieces` unless `cg_rounds='auto'` with `work_limit`; so do invalid values. `stats['cg_rounds']`
+and `stats['pieces_first']` say what was chosen: pieces_first is the count (at least `cg_pieces` when it reached
+it), None unless `cg_rounds='auto'` with `work_limit` counted it; without overflow `cg_rounds` is 0; under the timing
+guard it is decided once, on the first try. No
+decision reads the clock, so the same input gives the same routes under any load (within one CPU
 architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
 program, `time_budget` ends the rounds (with `work_limit` set, `time_budget` raises ValueError), `region_time=T` (default None) gives each region T seconds in all, its
 negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation (its
@@ -211,8 +226,8 @@ overflow by less than `cap_gain=0.02` of it; then uncapped rounds; else no cap. 
 `work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget` (from the first round when
 it re-solves 10,000 pairs or more), rounds that let no
 re-solved piece get longer (much faster on large designs) until they slow down, then uncapped ones; without a
-`time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap (`cg_rounds` / `wl_cap`: 'auto' or a number; another string
-raises ValueError). Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
+`time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap (`wl_cap`: 'auto' or a number,
+`cg_rounds`: 'auto' or an int >= 0; another string raises ValueError). Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
 the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
 are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
 0.005)`), else keeps the routes; without static timing it repairs timing-blind, while `timing=True` raises

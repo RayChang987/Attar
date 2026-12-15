@@ -114,7 +114,121 @@ class HotspotTest(unittest.TestCase):
         self.assertLessEqual(hs3['overflow_3d'], self.hs['overflow_3d_before'])
         self.assertTrue((pieces(rt3, self.d.raw['n_ptr'])[rt3.routed()] == 1).all())
         self.assertTrue(all(1 <= r['cg_rounds_max'] <= 5 for r in hs3['rounds']))
-        self.assertTrue(all(r['cg_rounds_max'] == 0 for r in self.hs['rounds']))
+        n = self.hs['cg_rounds']                                   # (the default's choice: 10 on gcd, 0 on large repairs)
+        self.assertTrue(all(1 <= r['cg_rounds_max'] <= n if n else r['cg_rounds_max'] == 0 for r in self.hs['rounds']))
+
+    def test_cg_pieces(self):
+        """cg_rounds='auto' with work_limit: column generation (10 rounds) when the first round has fewer than
+        cg_pieces pieces, none otherwise; the same routes as those cg_rounds given explicitly."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None)
+        rt_on, hs_on = hotspot.repair(self.d, self.rt, cg_pieces=10 ** 9, **kw)
+        rt_off, hs_off = hotspot.repair(self.d, self.rt, cg_pieces=0, **kw)
+        self.assertEqual((hs_on['cg_rounds'], hs_off['cg_rounds']), (10, 0))
+        self.assertEqual(hs_on['pieces_first'], hs_on['rounds'][0]['pieces'])     # (counted in full below the bound)
+        self.assertEqual(hs_off['pieces_first'], 0)                               # (the count stops at cg_pieces)
+        _, hs_mid = hotspot.repair(self.d, self.rt, cg_pieces=5, rounds=1, **kw)
+        self.assertEqual(hs_mid['cg_rounds'], 0)
+        self.assertTrue(5 <= hs_mid['pieces_first'] < hs_on['pieces_first'])      # (stopped once it reached 5)
+        rt10, _ = hotspot.repair(self.d, self.rt, cg_rounds=10, **kw)
+        rt0, _ = hotspot.repair(self.d, self.rt, cg_rounds=0, **kw)
+        self.assertTrue(np.array_equal(rt_on.seg, rt10.seg) and np.array_equal(rt_on.seg_net, rt10.seg_net))
+        self.assertTrue(np.array_equal(rt_off.seg, rt0.seg) and np.array_equal(rt_off.seg_net, rt0.seg_net))
+
+    def test_cg_pieces_boundary(self):
+        """cg_pieces is a strict bound: the first round's own piece count turns column generation off, one more on."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None, rounds=1)
+        _, hs = hotspot.repair(self.d, self.rt, cg_pieces=10 ** 9, **kw)       # (counted in full)
+        n = hs['pieces_first']
+        self.assertGreater(n, 0)
+        self.assertEqual(hotspot.repair(self.d, self.rt, cg_pieces=n, **kw)[1]['cg_rounds'], 0)
+        self.assertEqual(hotspot.repair(self.d, self.rt, cg_pieces=n + 1, **kw)[1]['cg_rounds'], 10)
+
+    def test_cg_keys(self):
+        """cg_rounds / pieces_first are always in the stats: without overflow (nothing counted: 0, None; no column
+        generation is reported that did not run, in either mode) and with work_limit=None ('auto': 10, not counted)."""
+        rt, st = route.global_route(self.d, engine='pattern', verbose=False)
+        self.assertEqual(st['overflow_3d'], 0)
+        for kw in ({}, {'cg_pieces': 0}, {'work_limit': None}, {'cg_rounds': 10}):
+            _, hs = hotspot.repair(self.d, rt, verbose=False, **kw)
+            self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (0, None))
+        _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, work_limit=None,
+                               rounds=1)
+        self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (10, None))
+
+    def test_cg_knobs_checked(self):
+        """cg_rounds ('auto' or an int >= 0), cg_pieces (an int >= 0) and cg_tol (a number >= 0) are checked."""
+        for k, v in (('cg_rounds', 'Auto'), ('cg_rounds', -1), ('cg_rounds', 2.5), ('cg_rounds', None),
+                     ('cg_pieces', -1), ('cg_pieces', None), ('cg_pieces', 4000.0), ('cg_pieces', True),
+                     ('cg_tol', None), ('cg_tol', -0.1), ('cg_tol', float('nan')), ('cg_tol', '0.02')):
+            with self.assertRaises(ValueError, msg='%s=%r' % (k, v)):
+                hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, **{k: v})
+
+    def _cg_per_region(self, **kw):
+        """repair in this process; per region solved, its column generation rounds."""
+        from unittest import mock
+        out = []
+        real = hotspot._solve_region
+
+        def solve(job):
+            r = real(job)
+            out.append(r[2].get('cg_rounds', 0))
+            return r
+        with mock.patch.object(hotspot, '_map', lambda pool, fn, jobs: [solve(j) for j in jobs]):
+            hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing=None, rounds=1, **kw)
+        return out
+
+    def test_cg_tol_stops_early(self):
+        """cg_tol with work_limit: fewer column generation rounds at 0.5 than at 0 (to its end); with work_limit=None
+        it would have no effect, so passing it raises."""
+        a = self._cg_per_region(cg_rounds=10, cg_tol=0.0)
+        b = self._cg_per_region(cg_rounds=10, cg_tol=0.5)
+        self.assertEqual(len(a), len(b))
+        self.assertLess(sum(b), sum(a))
+        self.assertTrue(all(x <= y for x, y in zip(b, a)))
+        with self.assertRaises(ValueError):
+            self._cg_per_region(cg_rounds=10, cg_tol=0.5, work_limit=None, time_limit=60.0)
+
+    def test_cg_knobs_not_ignored(self):
+        """A knob that would be ignored raises: cg_tol with work_limit=None or cg_rounds=0, cg_pieces unless
+        cg_rounds='auto' with work_limit. cg_tol with an explicit cg_rounds and work_limit is used, and accepted."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None)
+        for bad in (dict(work_limit=None, cg_tol=0.3), dict(work_limit=None, cg_tol=0.02),
+                    dict(work_limit=None, cg_pieces=5), dict(cg_rounds=10, cg_pieces=5),
+                    dict(cg_rounds=0, cg_pieces=4000), dict(cg_rounds=0, cg_tol=0.02), dict(cg_rounds=0, cg_tol=0)):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                hotspot.repair(self.d, self.rt, **kw, **bad)
+        _, hs = hotspot.repair(self.d, self.rt, cg_rounds=10, cg_tol=0.5, rounds=1, **kw)
+        self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (10, None))
+
+    def test_timing_retry_keeps_cg(self):
+        """Under the timing guard, a later try keeps the first try's cg_rounds (an int) and pieces_first."""
+        from unittest import mock
+        if 'wns_before' not in self.hs:
+            self.skipTest('no static timing on this design')
+        calls = []
+
+        def fake(d, routes, *a, **k):
+            calls.append(k.get('cg_rounds', 'auto'))
+            st = {'overflow_3d': 1.0, 'overflow_3d_before': 1.0, 'overflow_2d': 1.0, 'overflow_2d_before': 1.0,
+                  'vias': 0, 'vias_before': 0, 'wirelength_um': 0.0, 'wirelength_um_before': 0.0,
+                  'nets_changed': 0, 'rounds': [], 'seconds': 0.0,
+                  'cg_rounds': 10 if len(calls) == 1 else k['cg_rounds'], 'pieces_first': 7 if len(calls) == 1 else None}
+            return routes, st
+        with mock.patch.object(hotspot, '_repair', fake):
+            _, hs = hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
+                                   timing_steps=(0.05, 0.005))
+        self.assertEqual(calls, ['auto', 10, 10])                  # (three tries: the first's choice kept)
+        self.assertEqual((hs['cg_rounds'], hs['pieces_first']), (10, 7))
+
+    def test_cg_tol(self):
+        """cg_tol: column generation stops early (deterministically: the same routes on 1 and 2 workers), still never
+        more overflow and connected routes."""
+        kw = dict(adjustment=ADJ, verbose=False, timing=None, cg_pieces=10 ** 9, cg_tol=0.5, rounds=2)
+        rt1, hs1 = hotspot.repair(self.d, self.rt, workers=1, **kw)
+        rt2, _ = hotspot.repair(self.d, self.rt, workers=2, **kw)
+        self.assertTrue(np.array_equal(rt1.seg, rt2.seg) and np.array_equal(rt1.seg_net, rt2.seg_net))
+        self.assertLessEqual(hs1['overflow_3d'], hs1['overflow_3d_before'])
+        self.assertTrue((pieces(rt1, self.d.raw['n_ptr'])[rt1.routed()] == 1).all())
 
     def test_region_time(self):
         """region_time=5 on the mocked clock (0.05 s per reading; no real-clock budget): a valid repair, never more
@@ -324,7 +438,7 @@ class HotspotTest(unittest.TestCase):
             time.sleep(sleep)
             return routes if out is None else out, {'overflow_3d': 1.0, 'overflow_3d_before': 1.0, 'overflow_2d': 1.0, 'overflow_2d_before': 1.0,
                             'vias': 0, 'vias_before': 0, 'wirelength_um': 0.0, 'wirelength_um_before': 0.0,
-                            'nets_changed': 0, 'rounds': [], 'seconds': 0.0}
+                            'nets_changed': 0, 'rounds': [], 'seconds': 0.0, 'cg_rounds': 0, 'pieces_first': None}
         real = self.d.timing
 
         def timing(*a, **k):
@@ -395,7 +509,7 @@ class HotspotTest(unittest.TestCase):
                 return routes, {'overflow_3d': 1.0, 'overflow_3d_before': 1.0, 'overflow_2d': 1.0,
                                 'overflow_2d_before': 1.0, 'vias': 0, 'vias_before': 0, 'wirelength_um': 0.0,
                                 'wirelength_um_before': 0.0, 'nets_changed': 0, 'rounds': [{'pieces': 120}],
-                                'seconds': 0.0}
+                                'seconds': 0.0, 'cg_rounds': 0, 'pieces_first': None}
             with mock.patch.object(hotspot, '_repair', fake):
                 hotspot.repair(self.d, self.rt, adjustment=ADJ, verbose=False, timing_tol=-1e9,
                                timing_steps=(0.05, 0.005), work_budget=wb)
