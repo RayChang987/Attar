@@ -530,6 +530,7 @@ class Edit:
             d._name_set('cells', added=[c[4] for c in self.cells])
             if getattr(d, '_cell_id', None) is not None:
                 d._cell_id.update({c[4]: self.N0 + i for i, c in enumerate(self.cells)})
+        d._pin_names = None     # pins renumbered (a move keeps the pin and cell counts: the names cache's key)
         # nets: appended (weight 1, no flags)
         if self.nets:
             a['n_weight'] = cat('n_weight', np.ones(len(self.nets))); a['n_flags'] = cat('n_flags', np.zeros(len(self.nets)))

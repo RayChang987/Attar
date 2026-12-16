@@ -146,6 +146,25 @@ class NetlistEditTest(unittest.TestCase):
         self.assertEqual(d.names['cells'][b], 'my_buf')
         self.assertEqual(int(d.n_ptr[n2 + 1] - d.n_ptr[n2]), 2)
 
+    def test_pin_names_follow_a_move(self):
+        """An edit that only moves a pin keeps the pin and cell counts but renumbers the pins: pin_names() and
+        pin_index() are the edited netlist's (they were cached by those counts)."""
+        d = need(MEDIUM).restore('reference')
+        d.pin_index(d.pin_names([0]))                                           # (both caches filled)
+        e = d.edit()
+        k, _, loads = _signal_net(d, e)
+        other = next(j for j in range(len(d.names['nets'])) if j != k and int(d.n_ptr[j + 1] - d.n_ptr[j]) >= 2)
+        name = '%s/%s' % _conn(d, loads[0])
+        with e:
+            e.move(name, other)
+        cells = [c.replace('\\', '') for c in d.names['cells']]
+        mp = [x for ps in d.names['master_pins'] for x in ps]
+        want = [cells[c] if m < 0 else '%s/%s' % (cells[c], mp[m]) for c, m in zip(d.raw['p_cell'].tolist(),
+                                                                                    d.raw['p_mpin'].tolist())]
+        self.assertEqual(d.pin_names(), want)
+        p = int(d.pin_index([name])[0])
+        self.assertEqual(int(d.p_net[p]), other)
+
     def test_a_moved_port_is_on_its_new_net_in_the_def(self):
         # a DEF reader connects a port by its PINS statement: export rewrites '+ NET' when an edit moved the port
         from attar.io.distill import TERMINAL
