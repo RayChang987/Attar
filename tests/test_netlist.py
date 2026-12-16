@@ -146,6 +146,29 @@ class NetlistEditTest(unittest.TestCase):
         self.assertEqual(d.names['cells'][b], 'my_buf')
         self.assertEqual(int(d.n_ptr[n2 + 1] - d.n_ptr[n2]), 2)
 
+    def test_lookups_across_edits(self):
+        """Names of cells added by successive edits (the maps grow with each edit, not rebuilt), with and without DEF
+        escapes; inside an edit its own cells by name, a pin by name, a pin connected twice refused."""
+        d = need(MEDIUM).restore('reference')
+        d.cell_index([d.names['cells'][0]])                                    # (the maps made before the edits)
+        added = []
+        for i in range(3):
+            e = d.edit()
+            k, _, loads = _signal_net(d, e)
+            with e:
+                b, n2 = e.insert_buffer(k, ['%s/%s' % _conn(d, p) for p in loads[:2]], name='nb\\[%d\\]' % i)
+                self.assertEqual(e.cell('nb\\[%d\\]' % i), b)
+                buf = e.default_buffer()
+                a_, y_, _ = netlist._single_input(d, buf)
+                with self.assertRaisesRegex(ValueError, 'connected already'):
+                    e.connect(b, a_, n2)
+            added.append(b)
+        self.assertEqual(d.cell_index(['nb\\[%d\\]' % i for i in range(3)]).tolist(), added)
+        self.assertEqual(d.cell_index(['nb[%d]' % i for i in range(3)]).tolist(), added)     # without the escapes
+        cells = d.names['cells']
+        self.assertEqual(d._cell_ids(), ({nm: i for i, nm in enumerate(cells)},
+                                         {nm.replace('\\', ''): i for i, nm in enumerate(cells)}))
+
     def test_pin_names_follow_a_move(self):
         """An edit that only moves a pin keeps the pin and cell counts but renumbers the pins: pin_names() and
         pin_index() are the edited netlist's (they were cached by those counts)."""
