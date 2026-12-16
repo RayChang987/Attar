@@ -973,14 +973,19 @@ class Design:
 
     def _timing_info(self, keys=None):
         """timing.json with this design's in-memory changes (set_timing, propagate_clocks, ideal_clocks): a copy
-        (keys: only these entries). The file is read once per design."""
+        (keys: only these entries), except the Liberty 'functions' and 'arc_when', which every reader only reads or
+        replaces whole: shared, not copied. The file is read once per design."""
         raw = self.__dict__.get('_timing_json')
         if raw is None:
             with open(os.path.join(self.path, 'timing.json')) as f:
                 raw = self._timing_json = json.load(f)
         over = getattr(self, '_timing_over', None) or {}
         ks = raw.keys() | over.keys() if keys is None else keys
-        info = {k: copy.deepcopy(over[k] if k in over else raw[k]) for k in ks if k in over or k in raw}
+        info = {}
+        for k in ks:
+            if k in over or k in raw:
+                v = over[k] if k in over else raw[k]
+                info[k] = v if k in ('functions', 'arc_when') else copy.deepcopy(v)
         return info
 
     def timing_settings(self):
