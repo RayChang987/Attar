@@ -185,7 +185,9 @@ ValueError before routing, for every engine): when overflow remains, `attar.naiv
 callable on its own, `repair(d, routes, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
 edges grouped into disjoint regions; per region its nets on full edges re-solved inside it (pins and border crossings
 fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
-overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow;
+overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow,
+and a region keeps its routes unless it gets better in that order (exact overflow, then via_weight x vias + wire of
+its changed nets; at a tie it keeps them);
 routes without overflow are returned as they are (bit for bit). numpy / scipy >= 1.10 only (`scipy.optimize.milp`), regions
 in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each using about one core; they are spawned, so a
 script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
@@ -218,9 +220,9 @@ with `work_limit` set, `region_time` raises ValueError); a loaded machine can th
 (`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget='auto'`: 300000 with `work_limit` (no new round once the rounds
 so far re-solved that many pieces; one budget for all the timing guard's tries), None (no limit) in the wall-clock
 mode; a number or None sets it in either mode (another string raises ValueError). Default (`work_budget` 300000) vs the wall-clock mode `work_limit=None, region_time=20` (`work_budget` None), GB10,
-cugr's seed-0 routes, overflow / seconds: pci_bridge32_b 116 / 3.8 (116 / 5.7), des_perf_a 7637 / 68 (7483 / 181),
-matrix_mult_b 4917 / 316 (5128 / 263), edit_dist_a 67687 / 404 (65766 / 476)
-([validation](validation/global_routing.md)). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
+cugr's seed-0 routes, overflow / seconds (measured on 1.1.5): pci_bridge32_b 116 / 3.8 (116 / 5.7), des_perf_a 7637 / 68 (7483 / 181),
+matrix_mult_b 4917 / 316 (5128 / 263), edit_dist_a 67687 / 404 (65766 / 476); the default's overflow on 1.1.9:
+116, 7638, 4911, 67640 ([validation](validation/global_routing.md), 1.1.9 table). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
 net) pairs or more, the rounds from the first on let no re-solved piece get longer, until one of them lowers the
 overflow by less than `cap_gain=0.02` of it; then uncapped rounds; else no cap. `wl_cap='auto'` with
 `work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget` (from the first round when
