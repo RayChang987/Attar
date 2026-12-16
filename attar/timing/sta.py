@@ -232,6 +232,8 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         d, args = self.d, self._init_args
         keep = {k: self.__dict__[k] for k in ('_gen', '_state_ver', '_inc_t', '_prefer_full') if k in self.__dict__}
         pos, timed = self.__dict__.get('_last_pos'), self.__dict__.get('_timed', False)
+        if pos is not None and len(pos) < len(d.pos):      # (a netlist edit since added cells: theirs from the design)
+            pos = torch.cat([pos, d.pos[len(pos):].to(pos)])
         self.__dict__.clear()
         self.__init__(d, **args)
         self.__dict__.update(keep)
