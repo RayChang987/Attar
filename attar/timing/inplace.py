@@ -493,14 +493,24 @@ def update_light(T, e, tn, t, functions, arc_when, lmap):
     # combinational); an edit that changes an old pin's would change trees elsewhere
     reach_old = T._reachable()
     reach = rows(reach_old, False)
-    cells_new = sorted({int(p_cell[p]) for p in newp})
-    for _ in range(len(cells_new) + 1):                     # (new cells feeding new cells: in order)
-        for c in cells_new:
-            ps = newp[p_cell[newp] == c]
+    # (new cells feeding new cells: repeated until nothing changes, at most once per new cell as before; the new
+    # pins grouped by cell once: linear per pass, where the scan per cell was quadratic in the new cells)
+    o = np.argsort(p_cell[newp], kind='stable')
+    ns = newp[o]
+    cs, starts = np.unique(p_cell[ns], return_index=True)
+    groups = np.split(ns, starts[1:]) if len(ns) else []
+    for _ in range(len(cs) + 1):
+        changed = False
+        for ps in groups:
             ins = ps[pdir[ps] != D_OUT]
             r = bool(np.any([reach[drv[p_net[p]]] if drv[p_net[p]] >= 0 else False for p in ins]))
             for p in ps:
-                reach[p] = r if pdir[p] == D_OUT else (reach[drv[p_net[p]]] if drv[p_net[p]] >= 0 else False)
+                v = r if pdir[p] == D_OUT else (reach[drv[p_net[p]]] if drv[p_net[p]] >= 0 else False)
+                if reach[p] != v:
+                    reach[p] = v
+                    changed = True
+        if not changed:
+            break
     for p, k in e.moves.items():                            # an old pin on another net: same reachability
         q = int(pm[p])
         if p < P0 and q >= 0 and pdir[q] != D_OUT and drv[k] >= 0 and reach[drv[k]] != reach_old[p]:
