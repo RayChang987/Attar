@@ -104,6 +104,35 @@ class ResizeArcIdsTest(unittest.TestCase):
         self._exact(d, [c], [n])
         self.assertTrue(np.isin(np.arange(len(d.names['masters'])), cm).sum() < len(d.names['masters']))   # freed
 
+    def test_drv_follows_an_in_place_resize(self):
+        """DRV after resizes the timer follows in place (to masters the design uses) equals a new timer's: the
+        per-pin limits (max capacitance, slew, fanout load) are the new master pins' (they were the timer's from
+        before the resize)."""
+        from common import MEDIUM, need
+        from attar.timing.drv import check
+        from attar.timing.sta import Timer
+        d = need(MEDIUM).restore('reference')
+        d.drv()
+        T = d._timer
+        names, cm = d.names['masters'], np.asarray(d.raw['c_master']).astype(np.int64)
+        used = {names[m] for m in np.unique(cm[cm >= 0])}
+        cells, to = [], []
+        for c in torch.nonzero(d.movable).flatten().tolist():
+            alt = [m for m in d.equivalents(c) if m != names[cm[c]] and m in used]
+            if alt:
+                cells.append(c); to.append(alt[-1])
+            if len(cells) == 200:
+                break
+        d.resize(cells, to)
+        self.assertIs(d._timer, T)
+        a = d.drv()
+        F = Timer(d)
+        b = check(F.run())
+        for x, y in zip([a.cap_limit, a.slew_limit, a.fanout_limit, a.cap_slack, a.slew_slack, a.fanout_slack],
+                        [b.cap_limit, b.slew_limit, b.fanout_limit, b.cap_slack, b.slew_slack, b.fanout_slack]):
+            self.assertTrue(bool(((x == y) | (torch.isnan(x) & torch.isnan(y))).all()))
+        F.release('compared')
+
     def test_arc_ids_follow_the_design_only(self):
         """Arc ids depend on the master list, not on what was timed: timed and then resized (freeing masters, in
         place), the arrays and the timer's Liberty arc ids equal those of the design loaded again, resized alike and
