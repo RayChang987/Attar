@@ -114,12 +114,7 @@ overflow: it stops after 4 rounds without a new lowest (`maze_stall`), after 3 t
 before the maze (`maze_patience`), or once a round brings no new lowest and the time since the last lowest exceeds
 `maze_slack` (2) x the time from the start up to it; `maze_time=` caps the maze in seconds (default: no cap). Each
 round widens the maze window 4x (`maze_grow`), so on designs the maze cannot repair a round costs 4x the last; the
-slack rule stops those. Since 1.1.2 the window's margin stops growing at 160 gcells (`maze_margin_max`; None: no
-cap): the slack rule is checked only between rounds, and on NS3K bp_quad (1.4M nets, ~200k still over an
-overflowing edge) a single round of 640-gcell windows took hours. On the zoo (172 designs, seed 0) 168 route bit for
-bit as before; ISPD 2015 mgc_fft_a (overflow 176 -> 177), mgc_fft_b (3,897 -> 3,888), mgc_matrix_mult_a (1,537 ->
-1,550) and mgc_superblue16_a (2,109 -> 1,987; 804 s -> 179 s) change; ns3k_pl_u60 bp_quad now finishes (overflow
-467,691) where it did not in 6 hours. On 76 zoo designs (ORFS, ISPD 2015 / 2018 / 2019 / 2024, ICCAD 2025, jpeg_x20) the routes
+slack rule stops those. On 76 zoo designs (ORFS, ISPD 2015 / 2018 / 2019 / 2024, ICCAD 2025, jpeg_x20) the routes
 are bit for bit those without it, three ISPD 2015 superblue placements aside (their cached placement loses the
 cell orientations, so they differ with or without the rule). cugr times, before and after the slack rule (GB10):
 
@@ -135,6 +130,38 @@ cell orientations, so they differ with or without the rule). cugr times, before 
 | ICCAD 2015 superblue18 (pattern: 1.71M) | 1,289,144 | over 2.5 h | 962 s |
 | NS3K bp_quad, Attar placement at 70% utilization (pattern: 1.86M) | 1,391,672 | over 1 h | 518 s |
 | ICCAD 2025 netcard_fast, Attar placement | 285,543 | 1,722 s | 945 s |
+
+Since 1.1.2 the window's margin stops growing at 160 gcells (`maze_margin_max`; None: no cap): the slack rule is
+checked only between rounds, and on NS3K bp_quad (1.4M nets, ~200k still over an overflowing edge) a single round of
+640-gcell windows took hours. On the zoo (172 designs, seed 0) 168 route bit for bit as before; ISPD 2015 mgc_fft_a
+(overflow 176 -> 177), mgc_fft_b (3,897 -> 3,888), mgc_matrix_mult_a (1,537 -> 1,550) and mgc_superblue16_a (2,109 ->
+1,987; 804 s -> 179 s) change; ns3k_pl_u60 bp_quad now finishes (overflow 467,691) where it did not in 6 hours.
+
+**Reselect** (`reselect=8`, 1.1.3; off by default). After the maze, while overflow remains: the nets over an
+overflowing edge are ripped up together, each gets candidate trees from the maze on several cost maps, a relaxed
+joint choice (softmax per net, expected 2D demand, Adam with Gumbel noise and an annealed temperature, as DGR, DAC
+2024) picks one per net, and the choices are accepted in hashed groups only where they lower the exact 2D overflow;
+then the layer DP and negotiation. A state counts only at lower overflow and no more wirelength and vias than
+before the stage, so it never trades them. On the 15 zoo designs with overflow after cugr, three seeds (GB10):
+
+| design | overflow 3D, cugr -> reselect (seeds 0 / 1 / 2) | vias | WL |
+|---|---|---|---|
+| ISPD 2015 mgc_des_perf_a | 10,295 / 10,363 / 10,504 -> 8,885 / 8,962 / 8,781 | -2.7 to -3.2% | -2.3 to -2.7% |
+| ISPD 2015 mgc_matrix_mult_b | 17,058 / 14,861 / 17,906 -> 7,320 / 7,232 / 7,462 | -3.0 to -5.0% | -5.9 to -7.5% |
+| ISPD 2015 mgc_matrix_mult_a | 1,550 / 1,543 / 1,524 -> 1,354 / 1,366 / 1,327 | -0.1% | -0.0 to -0.3% |
+| ISPD 2015 mgc_matrix_mult_c | 1,207 / 1,213 / 1,214 -> 1,055 / 1,060 / 1,055 | -0.0% | -0.1% |
+| ISPD 2015 mgc_pci_bridge32_a | 1,596 / 1,452 / 1,562 -> 1,492 / 1,443 / 1,528 | -0.0 to -0.1% | -0.4 to -1.6% |
+| ISPD 2015 mgc_pci_bridge32_b | 122 / 127 / 131 -> 116 / 118 / 124 | -0.0% | -0.0 to -0.1% |
+| ISPD 2015 mgc_fft_a | 177 / 177 / 176 -> 170 / 172 / 172 | -0.0% | -0.0% |
+| ISPD 2015 mgc_fft_b | 3,888 / 3,851 / 3,714 -> 3,786 / 3,746 / 3,714 | -0.0 to -2.9% | -0.0 to -0.9% |
+| ISPD 2019 test4 | 310 / 303 / 308 -> 271 / 267 / 288 | -0.0% | -0.0 to -0.1% |
+| ISPD 2019 test5 | 227 / 230 / 227 -> 206 / 205 / 205 | -0.0 to -0.1% | -0.0% |
+| ICCAD 2025 NV_NVDLA_partition_c | 10 / 13 / 29 -> 4 / 3 / 11 | -0.0% | -0.0% (WNS the same) |
+| ISPD 2019 test10, ICCAD 2025 mempool_tile_wrap, ISPD 2015 mgc_edit_dist_a, mgc_superblue16_a | unchanged | 0 | 0 |
+
+Unchanged: no candidate lowered the 2D overflow (superblue16_a, test10), the overflow left is 3D only (mempool),
+or every lower-overflow state cost wirelength (edit_dist_a). Designs routed without overflow: reselect does not
+run, the routes are bit for bit cugr's (171 designs).
 
 On Attar's own placements of the congested ICCAD 2025 designs, over hashing seeds (`seed` 0-2): mempool_tile_wrap
 877-1321 (pattern) -> 0 / 4 / 3 (50-55 s), NV_NVDLA_partition_c 4040 -> 53 / 8 / 78 (370-396 s), netcard_fast

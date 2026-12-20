@@ -79,6 +79,66 @@ class CugrTest(unittest.TestCase):
         rt._n_ptr = d.raw['n_ptr']
         self.assertTrue((components(rt)[rt.routed()] == 1).all())
 
+    def test_reselect(self):
+        """reselect (attar.naive.cugr_reselect) on a capacity-reduced gcd that one maze round leaves overflowing: less
+        overflow, routes in one piece reaching every pin; with no candidates (no maze window) it changes nothing:
+        the routes without it; max_nets caps a round's nets; its WL / via guard (the default) keeps both at most about those without it. On a design that routes clean it does not run (the same routes)."""
+        d = self.d
+        kw = dict(verbose=False, adjustment=0.8, batches=1, iterations=0, maze_rounds=1)
+        r0, s0 = naive.global_route(d, **kw)
+        self.assertGreater(s0['overflow_3d'], 0)
+        rt, st = naive.global_route(d, reselect=4, reselect_kw={'tol': None}, **kw)    # (no WL / via guard)
+        self.assertLess(st['overflow_3d'], s0['overflow_3d'])
+        self.assertGreater(st['reselect'][0]['changed'], 0)
+        rtb, stb = naive.global_route(d, reselect=4, reselect_kw={'tol': None}, **kw)    # bitwise reproducible
+        self.assertTrue(np.array_equal(rtb.seg, rt.seg) and np.array_equal(rtb.seg_net, rt.seg_net))
+        with open(os.path.join(d.path, 'timing.json')) as f:
+            self.assertEqual(grpar.build(d, rt, json.load(f)['rc'])['pins_missing'], 0)
+        rt._n_ptr = d.raw['n_ptr']
+        self.assertTrue((components(rt)[rt.routed()] == 1).all())
+        rg, sg = naive.global_route(d, reselect=4, **kw)         # the guard: no more wirelength or vias than before
+        self.assertLessEqual(sg['overflow_3d'], s0['overflow_3d'])
+        for k in ('wirelength_um', 'vias'):
+            self.assertLessEqual(sg[k], s0[k] * 1.002)
+        n0 = st['reselect'][0]['nets']                              # the cap: the round takes that many nets
+        rc, sc = naive.global_route(d, reselect=1, reselect_kw={'tol': None, 'max_nets': n0 // 2}, **kw)
+        self.assertEqual(sc['reselect'][0]['nets_capped'], n0 // 2)
+        self.assertLessEqual(sc['overflow_3d'], s0['overflow_3d'])
+        r1, s1 = naive.global_route(d, reselect=4, reselect_kw={'margins': ()}, **kw)
+        self.assertEqual(s1['overflow_3d'], s0['overflow_3d'])
+        self.assertTrue(np.array_equal(r1.seg, r0.seg) and np.array_equal(r1.seg_net, r0.seg_net))
+        r2, s2 = naive.global_route(d, verbose=False, reselect=4)
+        self.assertEqual(s2['reselect'], [])
+        self.assertTrue(np.array_equal(r2.seg, self.rt.seg))
+
+    def test_reselect_equal_best(self):
+        """reselect that finds nothing lower (no candidates) returns cugr's own routes also when the overflow before
+        it equals an earlier saved best (gcd at its loaded placement, one maze round, two settings: a different state of that overflow
+        was saved first; reselect starts from the state now, as cugr without it ends there)."""
+        d = need(GCD)                                   # (its own placement, not the reference one)
+        for adj, it, mi in ((0.7, 0, 1), (0.6, 2, 3)):
+            kw = dict(verbose=False, adjustment=adj, batches=1, iterations=it, maze_rounds=1, maze_iterations=mi,
+                      maze_patience=0, maze_stall=0)
+            r0, s0 = naive.global_route(d, **kw)
+            r1, s1 = naive.global_route(d, reselect=2, reselect_kw={'margins': ()}, **kw)
+            self.assertEqual(s1['overflow_3d'], s0['overflow_3d'])
+            self.assertTrue(np.array_equal(r1.seg, r0.seg) and np.array_equal(r1.seg_net, r0.seg_net))
+
+    def test_reselect_cuda_deterministic(self):
+        """On CUDA, a reselect round gives the same routes run to run (the joint choice under torch's deterministic
+        algorithms; index_add on CUDA otherwise accumulates in any order). CI has no GPU: skipped there."""
+        import torch
+        if not torch.cuda.is_available():
+            self.skipTest('no CUDA')
+        d = self.d                                      # (on CUDA: tests/common.DEV)
+        kw = dict(verbose=False, adjustment=0.8, batches=1, iterations=0, maze_rounds=1, reselect=1,
+                  reselect_kw={'tol': None})
+        runs = [naive.global_route(d, **kw) for _ in range(3)]
+        self.assertGreater(runs[0][1]['reselect'][0]['changed'], 0)
+        for rt, st in runs[1:]:
+            self.assertTrue(np.array_equal(rt.seg, runs[0][0].seg) and np.array_equal(rt.seg_net, runs[0][0].seg_net))
+            self.assertEqual(st['overflow_3d'], runs[0][1]['overflow_3d'])
+
     def test_gpu_maze(self):
         """On a GPU, the maze's sweeps: the CPU maze's result up to ties between equal-cost paths."""
         from attar.naive import cugr
