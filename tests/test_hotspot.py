@@ -587,6 +587,25 @@ class NeverWorseTest(unittest.TestCase):
                                   np.zeros_like(big[1]), big[0], big[1], W, H, L, 2.0, 1.0, {}, work_limit=50)
         self.assertTrue(np.array_equal(out[0], self.present))
 
+    def test_stage2_lower_overflow_kept(self):
+        """A stage-2 answer with less overflow than its start but a higher cost (stage 1 stopped short of the least
+        overflow: its node limit) is kept: overflow first, then cost."""
+        from unittest import mock
+        import scipy.optimize
+        W, H, L = self.W, self.H, self.L
+
+        def milp(c, **k):
+            K = k['integrality'].astype(bool).sum()
+            x = np.zeros(len(c))
+            x[1 if np.any(c[:K]) else 0] = 1         # (stage 1: the present route, overflow 1; stage 2: around, 0)
+            return mock.Mock(x=x)
+        ch, cv = np.full((L, H, W - 1), 9.0), np.full((L, H - 1, W), 9.0)
+        ch[0, 0, 0] = 0.0                            # (the present route's edge: no capacity)
+        with mock.patch.object(scipy.optimize, 'milp', milp):
+            out = hotspot._select([(0, np.array([0, 1]), self.present)], self._cands(), np.zeros_like(ch),
+                                  np.zeros_like(cv), ch, cv, W, H, L, 2.0, 1.0, {}, work_limit=50)
+        self.assertTrue(np.array_equal(out[0], self.around))
+
     def test_region_keeps_present(self):
         """A program answer with the region's exact overflow but costlier is not applied."""
         from unittest import mock
