@@ -49,7 +49,11 @@ Fixes
   des_perf_a, the same on the others; WL and vias move by at most 0.03% either way (later rounds start from other
   routes). des_perf_a takes 105 s instead of 67 s (one region of round 6 on other routes: 48 s instead of 12 s); the
   others the same time within noise (docs/validation/global_routing.md, 1.1.9 table). The wall-clock mode
-  (`work_limit=None`) has the same fix. Tests: `NeverWorseTest` (both checks; each fails on 1.1.8).
+  (`work_limit=None`) has the same fix. Stage 2 itself now falls back to its start only when its answer is worse in
+  that order, overflow then cost: before, a stage-2 answer with less overflow but a higher cost than its start (stage
+  1 stopped short of the least overflow by its node limit) was dropped. On the 28 designs this changes no route (route
+  hashes as in the 1.1.9 table). Tests: `NeverWorseTest` (each check fails on 1.1.8; the stage-2 one also on 1.1.9's
+  first version).
 
 ## 1.1.8
 
