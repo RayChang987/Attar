@@ -14,6 +14,8 @@ import difflib
 import gzip
 import json
 import os
+import sys
+import warnings
 
 import numpy as np
 import torch
@@ -48,6 +50,16 @@ def _similar_designs(name, names, n=3):
     return cand[:n]
 
 
+def _user_stacklevel():
+    """The warnings.warn stacklevel, for the function that calls this, of the first frame outside the attar package
+    (the user's line, however many attar frames lie between)."""
+    root = os.path.dirname(os.path.abspath(__file__)) + os.sep
+    f, n = sys._getframe(1), 1
+    while f is not None and os.path.abspath(f.f_code.co_filename).startswith(root):
+        f, n = f.f_back, n + 1
+    return n
+
+
 class Design:
     IO_DIRS = ('INPUT', 'OUTPUT', 'INOUT', 'FEEDTHRU')
 
@@ -62,6 +74,7 @@ class Design:
         self._gr_timer = None                 # (routes, Timer) of the last timing(routes=...)
         self._cell_id = None                  # instance name -> index, built by the first lookup by name
         self.dropped = {}                     # facts an engine made stale: {fact: why}
+        self.pin_latency_dropped = 0          # pin clock latencies dropped by netlist edits (their pins removed)
         self.dbu = self.manifest['dbu']; self.scale = 1.0 / self.dbu
         T = lambda x, dt=None: torch.as_tensor(x, device=self.device, dtype=dt)  # noqa: E731
         s = self.scale
@@ -753,6 +766,7 @@ class Design:
         """After Edit.apply: the timer follows the edit in place where it can (attar.timing.inplace; the next timing()
         re-times the edited nets' cone), else it is released as on any netlist change; a global-routing timer is
         released (route again). _timer_edit: '' when followed in place, else why not."""
+        dropped, shadowed = self._remap_pin_latency(e)
         T = self._timer
         self._timer_edit = why = 'no timer'
         if T is not None:
@@ -764,6 +778,47 @@ class Design:
                 raise
             self._timer_edit = why
         self._release_timers('the netlist was edited', main=bool(why))
+        lvl = _user_stacklevel()       # (d.edit()'s with-block, e.apply() or d.debuffer(): the caller's line)
+        if dropped:                    # (after the timers: under warnings-as-errors no stale timer is left behind)
+            warnings.warn('netlist edit: %d pin clock latenc%s dropped (%s pin%s removed)'
+                          % (dropped, 'y' if dropped == 1 else 'ies', 'its' if dropped == 1 else 'their',
+                             '' if dropped == 1 else 's'), stacklevel=lvl)
+        if shadowed:                   # (the file's copy, which set_timing's pin_latency overrides: not counted)
+            warnings.warn('netlist edit: %d pin clock latenc%s dropped from the timing.json copy, which set_timing '
+                          'overrides (pin%s removed)' % (shadowed, 'y' if shadowed == 1 else 'ies',
+                                                         '' if shadowed == 1 else 's'), stacklevel=lvl)
+
+    def _remap_pin_latency(self, e):
+        """Pin clock latencies (timing.json 'pin_latency', by pin index) follow the edit's renumbering (e.pin_map) in
+        the in-memory constraints (the files' copy and set_timing's); latencies on removed pins are dropped. Returns (how
+        many removed pins had a latency in the copy the timer reads: set_timing's when it set pin_latency, else the
+        file's; d.pin_latency_dropped adds them, how many had one only in the file's copy that set_timing overrides:
+        warned about separately, not counted); both copies are remapped."""
+        pm = e.pin_map
+        if pm is None or (len(pm) == e.P0 and np.array_equal(pm, np.arange(e.P0))):
+            return 0, 0
+        if self.__dict__.get('_timing_json') is None and not os.path.exists(os.path.join(self.path, 'timing.json')):
+            return 0, 0
+        self._timing_info(('pin_latency', ))                  # (reads timing.json once)
+        pm = np.asarray(pm, np.int64)
+        gone, shadow = set(), set()
+        over = getattr(self, '_timing_over', None) or {}
+        used = over if 'pin_latency' in over else self._timing_json     # (the copy _timing_info gives the timer)
+        for src in (self._timing_json, over):
+            pl = src.get('pin_latency')
+            if not pl:
+                continue
+            out = []
+            for x in pl:
+                p = int(x['pin'])
+                q = int(pm[p]) if 0 <= p < len(pm) else -1
+                if q < 0:
+                    (gone if src is used else shadow).add(p)
+                    continue
+                out.append(dict(x, pin=q))
+            src['pin_latency'] = out
+        self.pin_latency_dropped += len(gone)
+        return len(gone), len(shadow - gone)
 
     def _netlist_changed(self, why):
         """The netlist or a master changed: the timer is released (its GPU memory freed before the next one is built;

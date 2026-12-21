@@ -48,6 +48,14 @@ environment variables.
 | `macro_grid(mac)`, `tracks()` | positions that put macro pins on tracks; `{(axis, layer): (start, step)}` |
 | `set_io`, `fix_macros`, `release_macros`, `set_floorplan` | for engines: write an answer as a fact |
 
+Attribute `pin_latency_dropped` (int, 0 on a new design): how many pin clock latencies (timing.json `pin_latency`)
+netlist edits have dropped because their pins were removed (`remove_cell`); the other pins' latencies follow the
+edit's renumbering. It counts the latencies the timer reads (`set_timing`'s `pin_latency` when given, else
+timing.json's). An edit that drops any warns (`UserWarning`: `netlist edit: N pin clock latencies dropped`) once
+its timers are released, at the caller's line; latencies dropped only from timing.json's copy that `set_timing`
+overrides get a warning of their own (`... dropped from the timing.json copy, which set_timing overrides`) and are
+not counted.
+
 ### TimingResult
 
 Attributes: `wns`, `tns`, `whs`, `ths` (worst and total negative slack, setup and hold, ps; `wns` and `whs` are 0
@@ -143,7 +151,7 @@ iterations=30, rrr_batches=32, margin=10, zk=21, wl=1.0, via_cost=1.5, short_cos
 hist=0.3, pres=1.0, pres_grow=1.15, pres_max=1000, maze_rounds=16, maze_iterations=10, maze_margin=10, maze_grow=4,
 maze_margin_max=160, maze_states=1 << 23, maze_workers=16, maze_batches=64, stall=5, maze_from_best=True, maze_patience=3, maze_stall=4,
 maze_slack=2.0, maze_time=None, first_zk=0, alpha=None, chunk=1 << 24, rrr_batching='hash', seed=0, timing=None, keep_state=False, warm=None,
-reselect=0, reselect_kw=None` (in the order of the signature; see its docstring;
+reselect=0, reselect_kw=None, hotspot=False, hotspot_params=None` (in the order of the signature; see its docstring;
 `maze_slack` stops the maze once a round brings no new lowest overflow and the time since the last lowest exceeds
 `maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap; `reselect=8` adds up to 8 rounds of
 net-level concurrent rerouting after the maze where overflow remains, `attar.naive.cugr_reselect`: never more
@@ -172,6 +180,68 @@ differ from plain cugr at `via_cost=2.5` (the overflow guard holds as everywhere
 counts as met (the weights' normaliser is at least 1 ps: no pin reaches `warm_w=0.5`): the plain run is returned,
 `stats['timing_critical_nets'] = 0`.
 
+`hotspot=True` (`hotspot_params={...}`; not `pos`, `adjustment`, `layers` or `capacity`, which are the routing's own:
+ValueError before routing, for every engine): when overflow remains, `attar.naive.hotspot.repair` runs on cugr's routes (also
+callable on its own, `repair(d, routes, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
+edges grouped into disjoint regions; per region its nets on full edges re-solved inside it (pins and border crossings
+fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
+overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow;
+routes without overflow are returned as they are (bit for bit). numpy / scipy >= 1.10 only (`scipy.optimize.milp`), regions
+in worker processes (`workers`, default `max(1, torch.get_num_threads())`, each using about one core; they are spawned, so a
+script that runs it keeps its top-level code under `if __name__ == '__main__':`). Its params: `rounds=12, margin=3, max_side=24,
+max_nets=400, grow=1.6, grow_steps=2, min_gain=0.01, time_budget=None, cand_rounds=12, min_rounds=3, cg_rounds='auto',
+slack=1, via_weight=2, time_limit=20.0, hist=1.0, pres=1.0, pres_grow=1.5, workers=None, seed=0, wl_cap='auto',
+cap_nets=10000, cap_gain=0.02, work_limit=50, work_budget='auto', region_time=None, cg_pieces=4000, cg_tol=0.02`.
+**Deterministic by default**:
+`work_limit=50` stops each integer program after 50 branch-and-bound nodes, the LPs run to their end, column
+generation runs only on small repairs (`cg_rounds='auto'` with `work_limit`: 10 rounds when the first round with
+regions re-solves fewer than `cg_pieces=4000` pieces (an int >= 0), counted before solving it and only up to
+`cg_pieces`, else none, since on many pieces it takes most of the time), each region's stopping early once a round's
+new columns lower its LP objective by less than `cg_tol=0.02` (>= 0) of it; the objective is the program's whole
+weighted one, overflow at weight 1000 plus vias and wire, not the overflow alone. `cg_rounds` is 10 without
+`work_limit`; an int >= 0 sets the rounds; `cg_rounds=0` gives 1.1.5-1.1.7's routes, `cg_tol=0` runs the column
+generation to its end. How the two defaults were chosen: both are budgets, like `work_limit`, set on validation
+designs. `cg_tol=0.02` is the only one of 0, 0.001, 0.005 and 0.02 that kept nangate45 bp_be_top / bp_multi_top /
+swerv_wrapper within 1.2x of the wall-clock mode's time. `cg_pieces=4000` lies in the gap between 2781 and 6802
+first-round pieces of the 28 designs in the 1.1.8 table of docs/validation/global_routing.md: any value from 2782 to
+6802 gives the same routes on all of them. A knob that would be ignored raises ValueError: `cg_tol` with `work_limit=None` or
+`cg_rounds=0`, `cg_pieces` unless `cg_rounds='auto'` with `work_limit`; so do invalid values. `stats['cg_rounds']`
+and `stats['pieces_first']` say what was chosen: pieces_first is the count (at least `cg_pieces` when it reached
+it), None unless `cg_rounds='auto'` with `work_limit` counted it; without overflow `cg_rounds` is 0; under the timing
+guard it is decided once, on the first try. No
+decision reads the clock, so the same input gives the same routes under any load (within one CPU
+architecture; x86 and aarch64 can differ). `work_limit=None` is the opt-in wall-clock mode: `time_limit` seconds per
+program, `time_budget` ends the rounds (with `work_limit` set, `time_budget` raises ValueError), `region_time=T` (default None) gives each region T seconds in all, its
+negotiation at most 0.4 T (checked between nets: it overruns by one Steiner tree at most), the column generation (its
+LPs and pricing, half at most) and the two programs share the rest (a bound up to HiGHS's 0.5 s floor per program;
+with `work_limit` set, `region_time` raises ValueError); a loaded machine can then give other routes, and no setting gives 1.1.4's routes bit for bit
+(`region_time=None` is only the closest: the faster negotiation changes the programs' time). `work_budget='auto'`: 300000 with `work_limit` (no new round once the rounds
+so far re-solved that many pieces; one budget for all the timing guard's tries), None (no limit) in the wall-clock
+mode; a number or None sets it in either mode (another string raises ValueError). Default (`work_budget` 300000) vs the wall-clock mode `work_limit=None, region_time=20` (`work_budget` None), GB10,
+cugr's seed-0 routes, overflow / seconds: pci_bridge32_b 116 / 3.8 (116 / 5.7), des_perf_a 7637 / 68 (7483 / 181),
+matrix_mult_b 4917 / 316 (5128 / 263), edit_dist_a 67687 / 404 (65766 / 476)
+([validation](validation/global_routing.md)). `wl_cap='auto'` with `work_limit` set: when the first round re-solves 10,000 (region,
+net) pairs or more, the rounds from the first on let no re-solved piece get longer, until one of them lowers the
+overflow by less than `cap_gain=0.02` of it; then uncapped rounds; else no cap. `wl_cap='auto'` with
+`work_limit=None`: when 20 rounds at the first round's pace would exceed `time_budget` (from the first round when
+it re-solves 10,000 pairs or more), rounds that let no
+re-solved piece get longer (much faster on large designs) until they slow down, then uncapped ones; without a
+`time_budget`, no cap. `wl_cap` a number: that cap throughout; `None`: no cap (`wl_cap`: 'auto' or a number,
+`cg_rounds`: 'auto' or an int >= 0; another string raises ValueError). Timing (`timing='auto'`, the default): on a design with static timing the routes are timed first and
+the nets with a critical sink (`freeze_w=0.5`, tdgr's pin weights) keep their routes; if the repaired routes' WNS / TNS
+are still worse (beyond `timing_tol=1` ps, TNS + 1%), it repairs again with more nets frozen (`timing_steps=(0.05,
+0.005)`), else keeps the routes; without static timing it repairs timing-blind, while `timing=True` raises
+`MissingFacts`; `timing=None`: timing-blind. `global_route(timing=True, hotspot=True)` repairs after the
+timing-driven routing. stats then hold the repaired routes' overflow, vias and
+wirelength, and `stats['hotspot']` its own (`overflow_3d_before`, `nets_changed`, `seconds`: with the timing guard
+all its tries and timing runs; `rounds`: per round its regions, nets changed, overflow, pieces, LP bound, slowest
+region's seconds and `cg_rounds_max`, the most column generation rounds a region ran). `hotspot_params` are the
+repair's parameters (`verbose` too, else the router's); given without `hotspot=True`, or setting `pos`,
+`adjustment`, `layers` or `capacity` (the routing's), they raise ValueError. The default
+engine takes it too: `d.global_route(hotspot=True)` repairs the pattern router's routes the same way (same
+`hotspot_params`; the router's own stats such as `incremental`, `nets_rerouted`, `overflow_initial`, `la_rounds`
+describe the routing before the repair); the repaired routes carry no incremental state (`previous=` with them routes in full).
+
 Each engine checks its facts first and writes its answer back into the design (`global_route`: returns its routes).
 
 ## Errors
@@ -195,4 +265,4 @@ Each engine checks its facts first and writes its answer back into the design (`
 | `attar/timing/` | `sta.py` (the `Timer`: lifecycle and runs) with its parts `graph.py`, `wires.py`, `prepare.py`, `propagate.py`, `tables.py`, `clocks.py`, `result.py` (`TimingResult`); `incremental.py`, `cpu_inc.py` (cone re-timing), `inplace.py` (netlist edits), `crpr.py`, `drv.py`, `power.py`, `dmp*.py` (delay calculation), `steiner*.py`, `grpar.py` (parasitics), `sizing.py`, `ir.py`, `library.py` (the timing fact); `csrc/` C++ |
 | `attar/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/rules/` | routing capacity, rail parity, PDN blockages, pin access |
-| `attar/naive/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven) |
+| `attar/naive/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
