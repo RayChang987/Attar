@@ -185,6 +185,23 @@ class InPlaceEditTest(unittest.TestCase):
             self.skipTest('no GPU')
         self._edits('cuda')
 
+    def test_a_chain_of_new_cells(self):
+        """One edit inserting each buffer before the one it inserted last (a chain of new cells, each driven by a
+        later one): the timing is a new timer's (the reachability of new cells in their topological order)."""
+        if not torch.cuda.is_available():
+            self.skipTest('no GPU')
+        d = attar.load(MEDIUM, 'cuda', download=False).restore('reference')
+        d.timing(); d.timing()
+        rng = np.random.default_rng(11)
+        with d.edit() as e:
+            k = _data_net(d, e, rng)
+            loads = [p for p in sorted(e._net_pins(k)) if d.raw['p_dir'][p] != 1]
+            e.insert_buffer(k, loads[:max(1, len(loads) // 2)])
+            for _ in range(30):                         # (the last buffer's input: the new load on k)
+                new_in = [p for p in e._net_pins(k) if p >= e.P0 and e._pin_dir(p) != 1]
+                e.insert_buffer(k, new_in)
+        self._check(d)
+
     def test_levels_read_between_edits_keep_them(self):
         if not torch.cuda.is_available():
             self.skipTest('no GPU')

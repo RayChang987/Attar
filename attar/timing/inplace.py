@@ -499,6 +499,31 @@ def update_light(T, e, tn, t, functions, arc_when, lmap):
     ns = newp[o]
     cs, starts = np.unique(p_cell[ns], return_index=True)
     groups = np.split(ns, starts[1:]) if len(ns) else []
+    # (in topological order of the new cells (a new cell after the new cells driving it), so one pass reaches the
+    # fixed point and the loop below only confirms it: linear also for a chain of new cells; a cycle among them keeps
+    # the order found and the loop runs to its fixed point as before)
+    gi = {int(c): i for i, c in enumerate(cs)}
+    nxt = [[] for _ in groups]
+    indeg = np.zeros(len(groups), np.int64)
+    for i, ps in enumerate(groups):
+        src = set()
+        for p in ps[pdir[ps] != D_OUT]:
+            q = drv[p_net[p]]
+            if q >= 0 and not was[q]:
+                j = gi.get(int(p_cell[q]))
+                if j is not None and j != i:
+                    src.add(j)
+        for j in src:
+            nxt[j].append(i)
+        indeg[i] = len(src)
+    order = [i for i in range(len(groups)) if indeg[i] == 0]
+    for i in order:                                         # (Kahn: order grows while it is walked)
+        for j in nxt[i]:
+            indeg[j] -= 1
+            if indeg[j] == 0:
+                order.append(j)
+    if len(order) == len(groups):
+        groups = [groups[i] for i in order]
     for _ in range(len(cs) + 1):
         changed = False
         for ps in groups:

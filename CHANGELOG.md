@@ -21,8 +21,12 @@ Fixes
 
 Speed (outputs identical: netlist, positions, timing, DRV and name lookups hashed before and after)
 - timing.inplace: the reachability of an edit's new cells was quadratic (and more) in the cells one edit adds; now
-  one grouping and passes until nothing changes. NV_NVDLA_partition_c on the GPU (GB10-class hosts), one edit
+  one grouping, the new cells in topological order (a new cell after the new cells driving it), one pass and a
+  check. NV_NVDLA_partition_c on the GPU (GB10-class hosts), one edit
   inserting 2000 buffers: applying it 41 s -> 1.7-1.9 s (two runs); 5000 buffers: 360 s -> 2.6 s (one run).
+- timing.inplace: a chain of new cells each driven by a later one (a buffer inserted before the last one, again
+  and again, in one edit) took one pass per cell with the passes above: 800 such buffers 4.5 s -> 0.35 s to apply, 200 0.62 s -> 0.20 s.
+  Test: `test_a_chain_of_new_cells` (the timing a new timer's).
 - netlist.Edit: `pin('inst/PIN')` looks among the cell's pins, `cell(name)` and `connect` use a dict and a set
   instead of scanning the edit's lists: building the 2000-buffer edit 2.0-2.2 s -> 1.2 s, the 5000-buffer one
   9.9 s -> 4.7 s.
