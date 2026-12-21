@@ -262,9 +262,15 @@ class Edit:
 
     def _unique(self, base, taken):
         """base_<k>, the first k not taken (add_cell / add_net take it)."""
-        k = 0
+        # This edit's own name sets only grow, so the first free k for a base never moves back: the scan resumes where
+        # the last one for that base stopped (linear, not quadratic, in the names an edit adds). Other sets: from 0.
+        own = taken is self._names or taken is self._net_names
+        key = (id(taken), base)
+        k = self.__dict__.setdefault('_next_k', {}).get(key, 0) if own else 0
         while '%s_%d' % (base, k) in taken:
             k += 1
+        if own:
+            self._next_k[key] = k
         return '%s_%d' % (base, k)
 
     def _dir_counts(self, old, p_dir_old):

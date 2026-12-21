@@ -26,6 +26,10 @@ Speed (outputs identical: netlist, positions, timing, DRV and name lookups hashe
 - netlist.Edit: `pin('inst/PIN')` looks among the cell's pins, `cell(name)` and `connect` use a dict and a set
   instead of scanning the edit's lists: building the 2000-buffer edit 2.0-2.2 s -> 1.2 s, the 5000-buffer one
   9.9 s -> 4.7 s.
+- netlist.Edit: the default names of added cells and nets (`attar_buf_<k>`, `attar_cell_<k>`, `attar_net_<k>`, the
+  first free k) were found by scanning k from 0 for every name, quadratic in the names one edit adds; the scan now
+  resumes per base within an edit (whose names only grow), giving the same names: 10000 names 5.7 s -> 0.005 s,
+  5000 names 1.4 s -> 0.003 s. Test: `test_generated_names_are_the_first_free`.
 - Design: the cell-name maps grow with each edit instead of being rebuilt: 300 edits of one buffer each, each
   followed by a name lookup, 8.1-8.6 s -> 2.9 s (1000 edits: 30 s -> 11 s, with the other speedups).
 - Design: the Liberty functions and `when` conditions are no longer deep-copied on every read of the timing

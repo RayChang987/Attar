@@ -146,6 +146,26 @@ class NetlistEditTest(unittest.TestCase):
         self.assertEqual(d.names['cells'][b], 'my_buf')
         self.assertEqual(int(d.n_ptr[n2 + 1] - d.n_ptr[n2]), 2)
 
+    def test_generated_names_are_the_first_free(self):
+        """Default names in an edit: base_<k> with the first k not taken, as a scan from 0 gives (Edit._unique resumes
+        the scan per base: the names an edit takes only grow), also around a name taken explicitly in the edit, and
+        from 0 again for a set that is not the edit's own."""
+        d = need(MEDIUM).restore('reference')
+        e = d.edit()
+        k, _, loads = _signal_net(d, e, min_loads=12)
+        names = ['%s/%s' % _conn(d, p) for p in loads[:12]]
+        with e:
+            got = [e.insert_buffer(k, [names[0]], name='attar_buf_2')[0]]
+            for nm in names[1:]:
+                got.append(e.insert_buffer(k, [nm])[0])
+        self.assertEqual([d.names['cells'][c] for c in got],
+                         ['attar_buf_2'] + ['attar_buf_%d' % i for i in (0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11)])
+        e = d.edit()
+        taken = {'x_0', 'x_1'}
+        self.assertEqual(e._unique('x', taken), 'x_2')
+        taken.discard('x_0')
+        self.assertEqual(e._unique('x', taken), 'x_0')                          # not the edit's own: from 0
+
     def test_lookups_across_edits(self):
         """Names of cells added by successive edits (the maps grow with each edit, not rebuilt), with and without DEF
         escapes; inside an edit its own cells by name, a pin by name, a pin connected twice refused."""
