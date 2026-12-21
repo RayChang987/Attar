@@ -594,8 +594,8 @@ def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_roun
         x = (res.x[:K] > 0.5).astype(np.float64)
         o = np.clip(np.bincount(er, weights=x[ec], minlength=R) - rhs, 0, None)
         if np.bincount(cpiece, weights=x, minlength=C).min() < 1 or o.sum() > o_s.sum() or \
-                (stage == 2 and (x @ ccost > start @ ccost)):
-            x, o = start, o_s                       # (a time limit's worse answer: the start)
+                (stage == 2 and (o.sum(), x @ ccost) > (o_s.sum(), start @ ccost)):
+            x, o = start, o_s                       # (a time limit's worse answer, overflow then cost: the start)
         return x, o.sum(), o_s.sum()
     x1, ov1, ov0 = solve(1, None, x0)
     if x1 is None:                                   # (no solution within the time limit: the start)
