@@ -71,7 +71,7 @@ cva6 的 WNS 由 -195 ps 改善至 -75 ps，僅需 2.2 秒。</sub>
 
 ## 運作方式
 
-<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/flow.svg" alt="來源（LEF/DEF、Bookshelf、YAL、GSRC blocks）被濃縮成 Attar IR 並以 Design 載入 GPU；attar.naive 移動它並補上資訊，Evaluator 負責量測；export 輸出 DEF 給你自己的流程（OpenROAD、Innovus、ICC2 等）" width="100%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/flow.svg" alt="來源（LEF/DEF、Bookshelf、YAL、GSRC blocks）被濃縮成 Attar IR 並以 Design 載入 GPU；attar.algo 移動它並補上資訊，Evaluator 負責量測；export 輸出 DEF 給你自己的流程（OpenROAD、Innovus、ICC2 等）" width="100%"></p>
 
 Attar 如同量產流程，在電源網格（power grid）處將實體設計一分為二：
 
