@@ -20,7 +20,7 @@ What a design can do follows from what its source provides:
 | MCNC, GSRC, IBM-HB+ (YAL, blocks, Bookshelf; `before_fp`) | 50 | floorplan | no | no | no | no |
 
 Counted from the zoo's manifests: timing on 155 designs, routing and export on 200, a PDN on 162. Your own LEF/DEF
-design: `attar.distill`, then `attar.timing.ir.attach` for Liberty and SDC ([benchmarks.md](benchmarks.md#your-own-design)).
+design: `attar.distill`, then `attar.eval.timing.ir.attach` for Liberty and SDC ([benchmarks.md](benchmarks.md#your-own-design)).
 
 ## What it does, and how exact it is
 
@@ -42,7 +42,7 @@ against routed Innovus runs) on the same netlist and placement.
 | pin access | `Evaluator.pin_access` | 988 routed Innovus runs | blocked pins = pins with a signal-to-PG DRV: 156,665 of 156,665, no false positive ([pin_access](validation/pin_access.md)) |
 | floorplans | `d.floorplan()` | ORFS hand-off | 12 of 14 (ASAP7) and 15 of 16 (Nangate45 macro designs) pass ORFS detailed placement ([fp_handoff](validation/fp_handoff.md)) |
 
-The engines (`attar.naive`) are reference implementations to start from, not tuned P&R tools: die sizing, IO and
+The engines (`attar.algo`) are reference implementations to start from, not tuned P&R tools: die sizing, IO and
 macro placement, B*-tree packing, global placement (ePlace / DREAMPlace style), legalization (Abacus, rail and PDN
 aware), detailed placement (ports of OpenROAD dpo's passes), clock tree synthesis, global routing (cugr:
 `d.global_route(engine='cugr')`), gate sizing, buffering, cloning and debuffering ([features.md](features.md)).

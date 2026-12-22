@@ -72,7 +72,7 @@ def main():
         os.makedirs(tdir, exist_ok=True)
         ref, meta = VN.truth(design, tdir, lefs, libs, def_path, sdc, rc, libs_min=early)
         sync = torch.cuda.synchronize if dev.startswith('cuda') else (lambda: None)
-        from attar.timing.sta import Timer
+        from attar.eval.timing.sta import Timer
         T = Timer(d); res = T.run(); sync()
         sec = INF
         for _ in range(3):

@@ -91,7 +91,7 @@ def flow():
     s.append(box(810, 104, 410, 140, 'Design', ['GPU tensors: cells, pins, nets, rows', 'Facts → what it can do'],
                  fill=C['terra'], stroke=C['terra_d'], tcol=C['white'], lcol='#fde7d6', tsize=30, lsize=17.5))
     s.append(arrow([(700, 198), (806, 198)], label='Load', at=(744, 198)))
-    s.append(box(792, 360, 222, 206, 'attar.naive', ['make_die', 'place_io', 'place_macros', 'global_place', 'legalize'],
+    s.append(box(792, 360, 222, 206, 'attar.algo', ['make_die', 'place_io', 'place_macros', 'global_place', 'legalize'],
                  mono_title=True, mono_lines=True, stroke=C['terra'], tsize=22, lsize=16))
     s.append(box(1030, 360, 210, 206, 'Evaluator', ['HPWL', 'Steiner', 'RUDY', 'Overflow', 'Legality'],
                  stroke=C['terra'], lsize=16))
@@ -193,7 +193,7 @@ def roadmap():
 
     # engines and evaluators: one row per feature with its status
     for x, w, col, (title, sub, mono), groups in (
-            (xs[1], widths[1], C['terra'], ('Engines', 'attar.naive, d.edit()', True), naive),
+            (xs[1], widths[1], C['terra'], ('Engines', 'attar.algo, d.edit()', True), naive),
             (xs[2], widths[2], C['amber'], ('Evaluation', 'What Attar measures', False), ev)):
         card(x, w, title, sub, mono)
         y = TOP + HEAD

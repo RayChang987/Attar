@@ -20,7 +20,7 @@ class ResizeArcIdsTest(unittest.TestCase):
         used again, and the used masters' arc count stays (what the arrays held before 1.1.7: the ids of the masters
         between m1 and m2 shifted while the timer was updated in place). Incremental timing equals a fresh timer."""
         from common import SMALL, need
-        from attar.timing import ir as timing_mod
+        from attar.eval.timing import ir as timing_mod
         d = need(SMALL)
         d.timing()
         names = d.names['masters']
@@ -109,8 +109,8 @@ class ResizeArcIdsTest(unittest.TestCase):
         per-pin limits (max capacitance, slew, fanout load) are the new master pins' (they were the timer's from
         before the resize)."""
         from common import MEDIUM, need
-        from attar.timing.drv import check
-        from attar.timing.sta import Timer
+        from attar.eval.timing.drv import check
+        from attar.eval.timing.sta import Timer
         d = need(MEDIUM).restore('reference')
         d.drv()
         T = d._timer
@@ -138,7 +138,7 @@ class ResizeArcIdsTest(unittest.TestCase):
         place), the arrays and the timer's Liberty arc ids equal those of the design loaded again, resized alike and
         timed only then."""
         from common import SMALL, need
-        from attar.timing import ir as timing_mod
+        from attar.eval.timing import ir as timing_mod
         d = need(SMALL)
         d.timing()
         sole = self._sole_users(d)[:3]
@@ -187,7 +187,7 @@ class ResizeArcIdsTest(unittest.TestCase):
         resize back updates in place and stays exact, while the new master stays in the list: the arc ids then
         depend on that history (they differ from the design loaded again), the timing does not."""
         from common import SMALL, need
-        from attar.timing import ir as timing_mod
+        from attar.eval.timing import ir as timing_mod
         d = need(SMALL)
         d.timing()
         found = self._new_master(d)
@@ -212,7 +212,7 @@ class ResizeArcIdsTest(unittest.TestCase):
         """Timer.resized and the arrays' cache compare the whole master list: one rewritten at the same length (not
         a path Attar takes; the list only grows) is not taken for the old one."""
         from common import SMALL, need
-        from attar.timing import ir as timing_mod
+        from attar.eval.timing import ir as timing_mod
         d = need(SMALL)
         d.timing()
         a0 = timing_mod.arrays(d)

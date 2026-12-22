@@ -5,7 +5,7 @@ puts it on one page with the speed numbers.
 
 ## Engines
 
-The engines (`attar.naive`) are reference implementations: complete, legal results to start from and to compare
+The engines (`attar.algo`) are reference implementations: complete, legal results to start from and to compare
 against, not tuned P&R tools. Each checks the facts it needs and writes its answer back into the design.
 
 | Engine | Mode | Call | What it does |

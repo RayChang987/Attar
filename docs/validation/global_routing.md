@@ -7,9 +7,9 @@ the manifest, the platform's `fastroute.tcl`, `global_route -congestion_iteratio
 
 ## 1. Parasitics from global routes (`Timer(parasitics='global_routing')`, `d.timing(routes=...)`)
 
-`attar.timing.grpar` ports OpenROAD's `estimate_parasitics -global_routing` (`est::MakeWireParasitics`) and OpenSTA's
+`attar.eval.timing.grpar` ports OpenROAD's `estimate_parasitics -global_routing` (`est::MakeWireParasitics`) and OpenSTA's
 reduction (`reduceToPiElmore`). Input: OpenROAD's routes (`write_global_route_segments`) and grt's pin model
-(`attar.route.pins_from_shapes`, checked against `write_pin_locations`). Truth: OpenSTA after `estimate_parasitics
+(`attar.eval.route.pins_from_shapes`, checked against `write_pin_locations`). Truth: OpenSTA after `estimate_parasitics
 -global_routing` on the same routes, and its SPEF (`tools/validate_gr_parasitics.py`).
 
 | design | pins | pin gcell = grt | loop nets | wire C (per net / total) | wire R (per net / total) | setup Pearson | setup MAE ps | max ps | WNS ours / OpenSTA ps | TNS err | hold MAE ps | re-time |
@@ -34,7 +34,7 @@ The cva6 residual comes from its two nets whose route forms a resistor loop: Ope
 depth-first tree, Attar over a breadth-first one. Nangate45 cut resistances are the LEF's (`RESISTANCE`, zoo
 `routing.cut_res`); the table uses the zoo alone (no `via_res=`, no `adjustment=`).
 
-## 2. The global router (`d.global_route()`, `attar.route.global_route`)
+## 2. The global router (`d.global_route()`, `attar.eval.route.global_route`)
 
 Gcell grid and edge capacities are OpenROAD's (exact per layer; Nangate45 with its fastroute.tcl per-layer
 adjustments). So are the pins and the trees: each pin's on-grid position and connection layer from its shapes
@@ -72,12 +72,12 @@ swerv, and slower on gcd. Limits: Attar leaves overflow where OpenROAD has none 
 layer) and uses up to 10% more vias. Slacks differ by a few ps per endpoint: WNS within 2 ps on 13 of 14; asap7
 riscv32i-mock-sram 9.6 ps apart; nangate45 tinyRocket's endpoint MAE is 11.5 ps, as its paths take other layers.
 
-### `engine='cugr'`: the global routing engine (`attar.naive.global_route`)
+### `engine='cugr'`: the global routing engine (`attar.algo.global_route`)
 
-`d.global_route(engine='cugr')` (`attar.naive.cugr`) routes the same pins and trees on the same grid and capacities, but
+`d.global_route(engine='cugr')` (`attar.algo.cugr`) routes the same pins and trees on the same grid and capacities, but
 as CUGR / CUGR 2.0 (Liu et al., DAC 2020; Liu & Young, DAC 2023) do: a layer DP over L / Z candidates per tree edge for
 all nets of a batch at once, negotiated rip-up and reroute, then maze routing (new trees) for what still overflows; the
-result is the state of the lowest overflow seen. It is an engine (`attar.naive`), not the evaluation router:
+result is the state of the lowest overflow seen. It is an engine (`attar.algo`), not the evaluation router:
 `d.global_route()` stays the OpenROAD-aligned router above ("pattern", or "default" in the tables below), whose routes
 score a placement as OpenROAD's would. Same 14 designs and placements; both routers run on a GB10 with other jobs
 running (times are not comparable to the table above):
@@ -428,9 +428,9 @@ OpenROAD's on the large designs; the excess is in nets of 11 pins or more, and t
 layers by their line-to-via pitch (Metal6 / Metal8 2.5x less capacity than Attar's track count), which keeps its
 routes lower.
 
-### `timing=True`: timing-driven GR on the cugr engine (`attar.naive.tdgr`)
+### `timing=True`: timing-driven GR on the cugr engine (`attar.algo.tdgr`)
 
-`d.global_route(timing=True)` (`attar.naive.tdgr`; it implies `engine='cugr'`) is cugr with one more cost term. Each
+`d.global_route(timing=True)` (`attar.algo.tdgr`; it implies `engine='cugr'`) is cugr with one more cost term. Each
 sink pin gets a criticality weight from its setup slack in the timing of plain cugr's routes:
 `sigmoid(10 (-slack / |WNS| - 0.5))`, boosted by the number of violating worst paths through the pin. Every wire and
 via of a tree edge then also costs `lam` times its first-order change of the sinks' weighted Elmore delay. This uses
@@ -541,7 +541,7 @@ The gain depends on how much of the path delay is wire resistance. Scaling the r
 violating nets bounds it: riscv32i-mock-sram -63 to -23 ps, pci_bridge32 -820 to -228 ps, but nangate45 jpeg only
 -81 to -78 ps. There, cell delay dominates.
 
-**Hotspot repair** (`hotspot=True`, 1.1.4; off by default; `attar.naive.hotspot.repair`). After routing, while
+**Hotspot repair** (`hotspot=True`, 1.1.4; off by default; `attar.algo.hotspot.repair`). After routing, while
 overflow remains: the overflowing gcell edges grouped into disjoint regions; in each, its nets on full edges
 re-solved inside it, pins and border crossings fixed, by an integer program over candidate trees (least overflow,
 then vias and wire); a region never gets worse (since 1.1.9 in that order: it keeps its routes unless its exact overflow,

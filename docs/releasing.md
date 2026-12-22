@@ -10,8 +10,8 @@ For the maintainers. A release is a version on PyPI, a git tag, and (when the da
 2. **Check.** `ruff check attar tests tools examples experiments` and `python -m unittest discover -s tests` (with the
    local zoo) both pass.
 3. **Build.** `rm -rf dist && python -m build`, then `twine check dist/*`. The wheel must hold the C++
-   sources built on first use: `attar/timing/csrc/{pdtree,dmp,inc,activity}.cpp` with `dmp_core.h`, and
-   `attar/naive/csrc/abacus.cpp` (`unzip -l dist/*.whl | grep csrc`).
+   sources built on first use: `attar/eval/timing/csrc/{pdtree,dmp,inc,activity}.cpp` with `dmp_core.h`, and
+   `attar/algo/csrc/abacus.cpp` (`unzip -l dist/*.whl | grep csrc`).
 4. **Try it as a user.** Install the wheel into a clean environment (a fresh venv, or a `python:3.x` container) and
    run `attar.load` on a zoo design, `d.place()`, `d.hpwl()`, `d.timing_report()` and `d.export()`, without a
    Hugging Face token. Run the Colab notebooks from the wheel too (a GPU of 16 GB or less, as Colab's T4).

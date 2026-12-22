@@ -2,7 +2,7 @@
 
 ```python
 import attar
-from attar import naive
+from attar import algo
 ```
 
 One line per call; the docstrings have the details (`help(d.timing)`).
@@ -14,7 +14,7 @@ One line per call; the docstrings have the details (`help(d.timing)`).
 | `attar.zoo(suite=None, remote=False, root=None)` | names `<mode>/<suite>/<design>` in the local zoo, or on the Hugging Face Hub; `suite` is a prefix such as `'after_fp/ns3k'` |
 | `attar.load(name_or_path, device='cpu', download=True, root=None)` | a `Design`; a zoo name missing locally is downloaded first |
 | `attar.fetch(*names, root=None, repo='RayChang987/attar-zoo', revision=None, force=False)` | download designs or suites, with their shared libraries; `force=True` downloads again (after a zoo update) |
-| `attar.distill(def_path, lef_paths, out_dir, lib_paths=(), ...)` | distill a LEF/DEF design; returns the manifest. Timing: `attar.timing.ir.attach` (Liberty, SDC); routing: `attar.rules.routing.attach` (LEF shapes) |
+| `attar.distill(def_path, lef_paths, out_dir, lib_paths=(), ...)` | distill a LEF/DEF design; returns the manifest. Timing: `attar.eval.timing.ir.attach` (Liberty, SDC); routing: `attar.eval.rules.routing.attach` (LEF shapes) |
 
 The zoo is `zoo/` in a source checkout, else `~/.cache/attar/zoo`; `root=` picks another folder. Attar reads no
 environment variables.
@@ -36,7 +36,7 @@ environment variables.
 | `pin_names(pins=None)`, `pin_index(names)`, `cell_index(names)` | names as OpenSTA prints them, and back to indices |
 | `timing(pos=None, crpr=True, routes=None)`, `timing_report(pos=None, endpoints=10, path=True)` | static timing as OpenSTA, placement parasitics or (`routes=`) global-routing parasitics; a re-time redoes only the nets that changed, and on the GPU only the timing cone they reach (bit for bit a full run). Returns a `TimingResult` (below) |
 | `gr_overflow(pos=None, adjustment=None, maps=False)` | global-routing overflow: RUDY demand against OpenROAD's gcell capacities |
-| `global_route(pos=None, verbose=True, previous=None, engine=None, timing=False, **kw)` | `(routes, stats)`: OpenROAD's gcell grid, pins and Steiner trees; `previous=routes` reroutes only the nets that moved; `engine='cugr'`: the routing engine `attar.naive.global_route`; `timing=True`: timing-driven, on the cugr engine (it implies `engine='cugr'`) ([Global routing](#global-routing)) |
+| `global_route(pos=None, verbose=True, previous=None, engine=None, timing=False, **kw)` | `(routes, stats)`: OpenROAD's gcell grid, pins and Steiner trees; `previous=routes` reroutes only the nets that moved; `engine='cugr'`: the routing engine `attar.algo.global_route`; `timing=True`: timing-driven, on the cugr engine (it implies `engine='cugr'`) ([Global routing](#global-routing)) |
 | `drv(pos=None)` | max slew, capacitance and fanout per pin, as OpenSTA `report_check_types` |
 | `power(pos=None)` | internal, switching and leakage power per instance, as OpenROAD `report_power` |
 | `timing_settings()`, `set_timing(**settings)`, `reset_timing()`, `ideal_clocks(clocks=None)` | edit the timing constraints in memory (the files stay), e.g. `s = d.timing_settings(); s['clocks']['clk']['period'] = 300; d.set_timing(clocks=s['clocks'])` |
@@ -68,7 +68,7 @@ slack); `critical_paths(endpoints=None, violating=True, max_paths=None)` (the wo
 once); `clock_arrivals()`; `limitations` (known gaps that affect this timing; `summary()['exact']` is False when
 there is one).
 
-The timer's data, read only (copies with `version` = `attar.timing.sta.TIMING_DATA_VERSION`), for research code:
+The timer's data, read only (copies with `version` = `attar.eval.timing.sta.TIMING_DATA_VERSION`), for research code:
 
 | call | what |
 | --- | --- |
@@ -88,16 +88,16 @@ switching, leakage, total)}`), `report(file=None)` (as `report_power`).
 
 ## Global routing
 
-`d.global_route(**kw)` = `attar.route.global_route(d, pos=None, adjustment=None, layers=None, iterations=30,
+`d.global_route(**kw)` = `attar.eval.route.global_route(d, pos=None, adjustment=None, layers=None, iterations=30,
 batches=8, margin=10, via=2.0, pres=0.5, pres_grow=1.2, pres_max=100, hist=1.0, la_batches=64, la_step=0.5,
 la_iterations=10, la_chunk=10, device=None, verbose=True, previous=None, max_changed=0.3)`. `adjustment` and
 `layers` default to the design's (ORFS: its fastroute.tcl); `iterations` .. `hist` drive the negotiated rip-up;
 `la_*` the layer assignment (chunks of at most `la_chunk` gcells); `previous=` reroutes only the nets with a pin in
 another gcell or layer (a full route when more than `max_changed` of the nets changed). It is the evaluation
 router: aligned with OpenROAD's grt so that its overflow, wirelength and slacks score a placement as OpenROAD's would.
-`engine='cugr'` runs the global routing engine `attar.naive.global_route` instead (below), to change the routes
+`engine='cugr'` runs the global routing engine `attar.algo.global_route` instead (below), to change the routes
 rather than score them; `previous=` is the evaluation router's only (a ValueError with `engine='cugr'`).
-`timing=True` runs the timing-driven cugr engine (`attar.naive.tdgr.route`, below); it implies `engine='cugr'`, and
+`timing=True` runs the timing-driven cugr engine (`attar.algo.tdgr.route`, below); it implies `engine='cugr'`, and
 `engine='pattern'` with it is a ValueError.
 
 Returns `(routes, stats)`. stats: `wirelength_um` (as grt reports it), `vias`, `branches`, `nets_routed`,
@@ -105,7 +105,7 @@ Returns `(routes, stats)`. stats: `wirelength_um` (as grt reports it), `vias`, `
 OpenROAD would rebuild with FLUTE), `engine`, `incremental`, `nets_rerouted`, `tile`, `grid`, and `seconds`,
 `seconds_capacity`, `seconds_tree`, `seconds_2d`, `seconds_layers`.
 
-`GlobalRoutes` (`attar.route`): `seg` (S, 6: x0, y0, l0, x1, y1, l1, dbu and routing level), `seg_net`, per pin
+`GlobalRoutes` (`attar.eval.route`): `seg` (S, 6: x0, y0, l0, x1, y1, l1, dbu and routing level), `seg_net`, per pin
 `pin_pt`, `pin_grid`, `pin_layer`; `routed()`, `wirelength(tile, per_net=False)`, `vias()`. Time them with
 `d.timing(routes=routes)`. OpenROAD's own routes: `route.read_segments(d, path)` (its `write_global_route_segments`)
 with `route.read_shapes` + `route.pins_from_shapes` or `route.read_pin_locations` for its pins.
@@ -125,7 +125,7 @@ with `route.read_shapes` + `route.pins_from_shapes` or `route.read_pin_locations
 | `evaluate(pos, metrics=(...))` | a report dict |
 | `status(show=False)`, `available()`, `missing(metric)` | which metrics the design's facts allow |
 
-## attar.naive
+## attar.algo
 
 | function | key arguments |
 | --- | --- |
@@ -154,7 +154,7 @@ maze_slack=2.0, maze_time=None, first_zk=0, alpha=None, chunk=1 << 24, rrr_batch
 reselect=0, reselect_kw=None, hotspot=False, hotspot_params=None` (in the order of the signature; see its docstring;
 `maze_slack` stops the maze once a round brings no new lowest overflow and the time since the last lowest exceeds
 `maze_slack` times the time to reach it, `maze_time` caps the maze in seconds, `maze_margin_max` caps its window's margin in gcells; None: no cap; `reselect=8` adds up to 8 rounds of
-net-level concurrent rerouting after the maze where overflow remains, `attar.naive.cugr_reselect`: never more
+net-level concurrent rerouting after the maze where overflow remains, `attar.algo.cugr_reselect`: never more
 overflow than without it, nor more wirelength or vias unless `reselect_kw={'tol': None}` drops that guard; at most `reselect_kw={'max_nets': 50000}` nets per round, those with the most overflow). On a GPU its DP, costs, commits and maze
 run as Triton kernels; without Triton, or on the CPU, the same algorithm runs in torch (the maze in CPU processes). No
 incremental mode. stats add `nets_ripped`, `nets_mazed`, `maze_best`, `maze_seconds`, `tree_nodes`, `seconds_rrr`,
@@ -181,7 +181,7 @@ counts as met (the weights' normaliser is at least 1 ps: no pin reaches `warm_w=
 `stats['timing_critical_nets'] = 0`.
 
 `hotspot=True` (`hotspot_params={...}`; not `pos`, `adjustment`, `layers` or `capacity`, which are the routing's own:
-ValueError before routing, for every engine): when overflow remains, `attar.naive.hotspot.repair` runs on cugr's routes (also
+ValueError before routing, for every engine): when overflow remains, `attar.algo.hotspot.repair` runs on cugr's routes (also
 callable on its own, `repair(d, routes, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
 edges grouped into disjoint regions; per region its nets on full edges re-solved inside it (pins and border crossings
 fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
@@ -264,7 +264,7 @@ Each engine checks its facts first and writes its answer back into the design (`
 | `attar/evaluator.py`, `metrics.py`, `kernels.py` | metrics and shared tensor kernels |
 | `attar/hub.py`, `paths.py`, `gpu.py`, `viz.py` | the zoo and downloads; GPU out-of-memory messages; `plot` |
 | `attar/io/` | LEF, DEF, Bookshelf, floorplan formats, Liberty, SDC readers; `distill.py`, `export.py` |
-| `attar/timing/` | `sta.py` (the `Timer`: lifecycle and runs) with its parts `graph.py`, `wires.py`, `prepare.py`, `propagate.py`, `tables.py`, `clocks.py`, `result.py` (`TimingResult`); `incremental.py`, `cpu_inc.py` (cone re-timing), `inplace.py` (netlist edits), `crpr.py`, `drv.py`, `power.py`, `dmp*.py` (delay calculation), `steiner*.py`, `grpar.py` (parasitics), `sizing.py`, `ir.py`, `library.py` (the timing fact); `csrc/` C++ |
-| `attar/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
-| `attar/rules/` | routing capacity, rail parity, PDN blockages, pin access |
-| `attar/naive/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
+| `attar/eval/timing/` | `sta.py` (the `Timer`: lifecycle and runs) with its parts `graph.py`, `wires.py`, `prepare.py`, `propagate.py`, `tables.py`, `clocks.py`, `result.py` (`TimingResult`); `incremental.py`, `cpu_inc.py` (cone re-timing), `inplace.py` (netlist edits), `crpr.py`, `drv.py`, `power.py`, `dmp*.py` (delay calculation), `steiner*.py`, `grpar.py` (parasitics), `sizing.py`, `ir.py`, `library.py` (the timing fact); `csrc/` C++ |
+| `attar/eval/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
+| `attar/eval/rules/` | routing capacity, rail parity, PDN blockages, pin access |
+| `attar/algo/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
