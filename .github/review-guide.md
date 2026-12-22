@@ -6,7 +6,7 @@ formatting or naming unless it causes a bug.
 
 Attar is a public Python package (PyPI `attar`, zoo on the Hugging Face Hub). It loads placement and floorplanning
 benchmarks as PyTorch tensors, measures them exactly as OpenROAD / OpenSTA do, and ships reference engines
-(`attar.naive`) that users start from. `docs/concepts.md` (included below) describes the objects.
+(`attar.algo`) that users start from. `docs/concepts.md` (included below) describes the objects.
 
 A PR is judged on three rules. A clear breach of any of them is HIGH and means DO_NOT_MERGE.
 
@@ -36,7 +36,7 @@ Principle: **1M cells in minutes**, on CPU as well as GPU, for every step (load,
 
 ## 3. Attar's design philosophy
 
-- **Three core objects.** A `Design` holds the state, an `Evaluator` measures it, `attar.naive` holds reference
+- **Three core objects.** A `Design` holds the state, an `Evaluator` measures it, `attar.algo` holds reference
   engines. Research methods (surrogate or differentiable models, learned predictors, tuned heuristics) belong to users,
   not to the platform.
 - **Facts and capabilities.** An engine or metric declares the facts it needs (`attar/facts.py`) and raises

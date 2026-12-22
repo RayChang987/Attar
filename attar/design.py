@@ -6,9 +6,9 @@ from the facts it has: capabilities(), missing(capability), require(capability).
 Coordinates in microns (float32); `scale` = 1 / dbu.
 
 The Design holds the state and answers questions about it; the larger jobs live in their own modules and are reached
-through its methods: status.py (status, summary), io/export.py (DEF write-back), timing/ (sta.py timing, sizing.py
-resize, drv.py, power.py), netlist.py (edit: buffers, clones, nets), rules/routing.py (GROV), route/ (global
-routing), viz.py (plot), naive/ (engines)."""
+through its methods: status.py (status, summary), io/export.py (DEF write-back), eval/timing/ (sta.py timing, sizing.py
+resize, drv.py, power.py), netlist.py (edit: buffers, clones, nets), eval/rules/routing.py (GROV), eval/route/ (global
+routing), viz.py (plot), algo/ (engines)."""
 import copy
 import difflib
 import gzip

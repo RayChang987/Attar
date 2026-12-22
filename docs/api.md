@@ -261,7 +261,7 @@ Each engine checks its facts first and writes its answer back into the design (`
 | `attar/design.py`, `status.py`, `facts.py` | `Design`, `load`, `zoo`; status; facts and capabilities |
 | `attar/orient.py`, `cbuild.py` | cell orientations and OpenROAD's transforms; the C++ helpers' build on first use |
 | `attar/netlist.py` | netlist edits and `debuffer` |
-| `attar/evaluator.py`, `metrics.py`, `kernels.py` | metrics and shared tensor kernels |
+| `attar/eval/evaluator.py`, `eval/metrics.py`, `kernels.py` | metrics and shared tensor kernels |
 | `attar/hub.py`, `paths.py`, `gpu.py`, `viz.py` | the zoo and downloads; GPU out-of-memory messages; `plot` |
 | `attar/io/` | LEF, DEF, Bookshelf, floorplan formats, Liberty, SDC readers; `distill.py`, `export.py` |
 | `attar/eval/timing/` | `sta.py` (the `Timer`: lifecycle and runs) with its parts `graph.py`, `wires.py`, `prepare.py`, `propagate.py`, `tables.py`, `clocks.py`, `result.py` (`TimingResult`); `incremental.py`, `cpu_inc.py` (cone re-timing), `inplace.py` (netlist edits), `crpr.py`, `drv.py`, `power.py`, `dmp*.py` (delay calculation), `steiner*.py`, `grpar.py` (parasitics), `sizing.py`, `ir.py`, `library.py` (the timing fact); `csrc/` C++ |
