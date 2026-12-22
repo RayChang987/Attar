@@ -1,7 +1,7 @@
 """Facts, capabilities and provenance.
 
 A Design holds a set of facts; each capability (an algorithm or evaluator) requires a set of facts. What a design can
-do follows from what it has. Missing facts are never filled in silently: an engine that makes one (e.g. naive.place_io
+do follows from what it has. Missing facts are never filled in silently: an engine that makes one (e.g. algo.place_io
 makes floorplan.io) records its provenance ('naive:<engine>').
 """
 

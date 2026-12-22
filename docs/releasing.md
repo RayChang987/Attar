@@ -4,7 +4,7 @@ For the maintainers. A release is a version on PyPI, a git tag, and (when the da
 
 1. **Version.** Set `__version__` in `attar/__init__.py` (the only place it lives) and add a section to
    `CHANGELOG.md`. The Colab notebooks install a pinned version (`!pip install -q attar==<version>` in
-   `examples/colab/*.ipynb`): pin the new one, and the README's tests badge to the count of step 2 (in the three
+   `examples/colab/*.ipynb`): pin the new one once it is on PyPI (with the import paths of that version), and the README's tests badge to the count of step 2 (in the three
    READMEs). Numbers quoted in README*.md, docs/overview.md and docs/features.md come from docs/validation/: when a
    validation page is regenerated, update them there too.
 2. **Check.** `ruff check attar tests tools examples experiments` and `python -m unittest discover -s tests` (with the

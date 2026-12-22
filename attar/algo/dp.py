@@ -628,7 +628,7 @@ def _flip_pass(S, stats, max_batches=50):
     return gained
 
 
-@explain_oom('naive.detailed_place')
+@explain_oom('algo.detailed_place')
 def detailed_place(d, ops=('gs', 'vs', 'ro', 'flip'), passes=10, tol=0.01, window=3, seed=1, verbose=True,
                    snapshot='naive_dp', pin_access=True):
     """Improve the wirelength of d's legal placement, keeping it legal (module docstring). ops: the dpo passes to run,
@@ -644,10 +644,10 @@ def detailed_place(d, ops=('gs', 'vs', 'ro', 'flip'), passes=10, tol=0.01, windo
     ev = Evaluator(d)
     L = ev.legality()
     if not L['legal_checked']:
-        raise RuntimeError('detailed_place needs a legal placement (%s): run naive.legalize first'
+        raise RuntimeError('detailed_place needs a legal placement (%s): run algo.legalize first'
                            % {k: v for k, v in L.items() if v and k not in ('cells', 'legal', 'legal_checked', 'unchecked')})
     from ..eval.rules.scope import warn_unchecked
-    warn_unchecked(d, 'naive.detailed_place')
+    warn_unchecked(d, 'algo.detailed_place')
     t0 = time.time()
     W = min(4, max(2, int(window)))
     tol = max(float(tol), 0.01)

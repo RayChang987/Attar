@@ -169,7 +169,7 @@ def _solve_class(gx, gy, w, NB, band_y, band_h, roff, seg_row, s0, s1, sw, col_c
     return band, xo, out
 
 
-@explain_oom('naive.legalize')
+@explain_oom('algo.legalize')
 def legalize(d, max_rounds=5, window=8, col_cells=8.0, improve=True, passes=3, verbose=True, snapshot='naive_lg',
              macro_halo=0.0, cells=None, incremental=None, method=None, pin_access=True):
     """Legalize the movable standard cells of d in place (d.pos, d.orient). Returns statistics.
@@ -199,13 +199,13 @@ def legalize(d, max_rounds=5, window=8, col_cells=8.0, improve=True, passes=3, v
     to 1.0.7. Legality is dpl's either way."""
     d.require('legalize')
     from ..eval.rules.scope import warn_unchecked
-    warn_unchecked(d, 'naive.legalize')
+    warn_unchecked(d, 'algo.legalize')
     if method is None:
         from .abacus import available, error
         method = 'abacus' if available() else 'columns'
         if method == 'columns':
             import warnings
-            warnings.warn("naive.legalize: Abacus needs g++ (%s); using method='columns'" % error(), stacklevel=2)
+            warnings.warn("algo.legalize: Abacus needs g++ (%s); using method='columns'" % error(), stacklevel=2)
     if method not in ('columns', 'abacus'):
         raise ValueError("method: 'columns' or 'abacus', not %r" % (method,))
     t0 = time.time()

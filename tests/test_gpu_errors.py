@@ -36,7 +36,7 @@ class OutOfMemoryTest(unittest.TestCase):
                 d.place(verbose=False)                                  # d.place -> algo.global_place
         msg = str(cm.exception)
         self.assertEqual(msg.count('the GPU ran out of memory'), 1)
-        self.assertIn('naive.global_place', msg)
+        self.assertIn('algo.global_place', msg)
 
 
 if __name__ == '__main__':

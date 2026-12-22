@@ -246,7 +246,7 @@ if __name__ == '__main__':
 
 
 class TestAbacus(unittest.TestCase):
-    """naive.legalize(method='abacus'): the C++ Abacus on synthetic segments, and legal results on real designs."""
+    """algo.legalize(method='abacus'): the C++ Abacus on synthetic segments, and legal results on real designs."""
 
     def setUp(self):
         from attar.algo import abacus

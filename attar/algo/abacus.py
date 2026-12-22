@@ -1,4 +1,4 @@
-"""Abacus legalization of one height class (attar/algo/csrc/abacus.cpp; naive.legalize(method='abacus')). The C++ is
+"""Abacus legalization of one height class (attar/algo/csrc/abacus.cpp; algo.legalize(method='abacus')). The C++ is
 built with g++ on first use (attar.cbuild)."""
 import ctypes
 import os
@@ -28,7 +28,7 @@ def solve_class(gx, gy, w, band_y, roff, seg_row, s0, s1, sw):
     [s0, s1) band sites). Returns (band, x in band sites, unfit) on gx's device."""
     lib = _HELPER.lib()
     if lib is None:
-        raise RuntimeError("naive.legalize(method='abacus') needs g++: %s" % error())
+        raise RuntimeError("algo.legalize(method='abacus') needs g++: %s" % error())
     dev = gx.device
     c = lambda t, dt: np.ascontiguousarray(t.detach().cpu().numpy().astype(dt))  # noqa: E731
     gx_, gy_, w_ = c(gx, np.float64), c(gy, np.float64), c(w, np.float64)

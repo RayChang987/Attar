@@ -2,12 +2,16 @@
 
 ## 1.2.0
 
-The package is split in two; behavior is unchanged.
+The package is split in two; results are unchanged.
 - `attar.eval`: the measurements. `attar.timing`, `attar.route`, `attar.rules`, `attar.evaluator` and `attar.metrics`
   move under it.
 - `attar.algo`: the engines, formerly `attar.naive`.
 - The old paths (`attar.naive`, `attar.timing.sta`, ...) still give the same modules, with a `DeprecationWarning`; they
-  are removed in 1.3. Fact provenance keeps its names (`naive:...`).
+  are removed in 1.3.
+- Messages name the new paths (`algo.legalize`, `attar.eval.timing`): adjust filters that match their text. Recorded
+  names stay: fact provenance (`naive:...`), snapshots (`naive_gp`) and `GlobalRoutes.source`.
+- The C++ helpers and changed Triton kernels are compiled once more on first use.
+- The Colab notebooks still install 1.1.1 from PyPI and use its import paths.
 
 ## 1.1.10
 

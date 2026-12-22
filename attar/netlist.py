@@ -5,7 +5,7 @@ Design.debuffer() runs debuffer; Design.buffers() / Design.inverters() list the 
     with d.edit() as e:
         b, n = e.insert_buffer('net5476', loads, 'BUFx2_ASAP7_75t_R')
         c, n2 = e.clone('_1234_', loads2)
-    naive.legalize(d)                      # the new cells sit where they were put, not yet on the rows
+    algo.legalize(d)                       # the new cells sit where they were put, not yet on the rows
 
 Edits are collected and applied together when the `with` block ends (or by e.apply()):
   - new cells and nets are appended (cell indices N.., net indices E..): no existing cell or net index moves, so what

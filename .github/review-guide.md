@@ -26,8 +26,9 @@ A PR is judged on three rules. A clear breach of any of them is HIGH and means D
 Principle: **1M cells in minutes**, on CPU as well as GPU, for loading, export and everything in `attar.eval`.
 
 The list below is a rule for `attar.eval` and the shared core (`Design`, netlist edits, `attar.io`). An engine in
-`attar.algo` may be slower: it only has to say so. Its docstring or `docs/api.md` gives how its time grows with the
-design, and a measured time on a named design. A missing statement is a finding; a stated cost is not.
+`attar.algo` may be slower: it only has to say so. For a new engine, or a change that makes one slower, its docstring or
+`docs/api.md` gives how its time grows with the design and a measured time on a named design. There, a missing statement
+is a finding; a stated cost is not.
 
 - Python loops over cells, pins, nets, rows or gcells in a path that scales with the design; per-element `.item()`,
   `.tolist()`, `.cpu()` or other host syncs inside loops.
@@ -42,15 +43,17 @@ design, and a measured time on a named design. A missing statement is a finding;
 
 - **Three parts.** A `Design` holds the state; `attar.eval` measures it (the `Evaluator` and the OpenSTA / OpenROAD
   ports); `attar.algo` holds the engines that change it. Research methods (surrogate or differentiable models, learned
-  predictors, tuned heuristics) are welcome in `attar.algo`, never in `attar.eval`.
+  predictors, tuned heuristics) are welcome in `attar.algo`, never in `attar.eval`. Two things in `attar.eval` are fine: a
+  metric's smooth form with its gradient (`wa_value_grad`), and the timer's side of design edits (`timing/sizing.py`,
+  `timing/inplace.py`: `d.resize`, `d.edit()`).
 - **Facts and capabilities.** An engine or metric declares the facts it needs (`attar/facts.py`) and raises
   `MissingFacts` without them. Missing facts are never filled in silently or with a guessed default; a fact an engine
   adds carries that engine's provenance.
-- **Exact, not fitted (`attar.eval`).** Evaluators (timing, DRV, power, routing parasitics, legality, HPWL) port the algorithms of
-  OpenSTA / OpenROAD from their source. Constants fitted to the validation designs, or hand-tuned caps and fudge
+- **Exact, not fitted (`attar.eval`).** Evaluators (timing, DRV, power, routing parasitics, legality, HPWL) port the
+  algorithms of OpenSTA / OpenROAD from their source. Constants fitted to the validation designs, or hand-tuned caps and fudge
   factors that hide a failure instead of fixing its cause, are not accepted. A changed claim of agreement needs its
   validation page updated.
-- **Tuned defaults (`attar.algo`).** An engine's defaults may be tuned; the docstring or `docs/api.md` says how they were
+- **Tuned defaults (`attar.algo`).** An engine's defaults may be tuned; for a new or changed one, the docstring or `docs/api.md` says how they were
   chosen (on which designs, for what). Parameters are function arguments with those defaults: no parameter files,
   presets or per-design tables to load. Do not ask for other values unless one is shown to be wrong.
 - **Determinism.** Legalization, STA, Evaluator metrics, RUDY, routing capacity, global routing and export are bitwise
