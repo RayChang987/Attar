@@ -115,7 +115,11 @@ class DeprecatedPaths(unittest.TestCase):
             "    for f in fns:\n"
             "        if f.endswith('.py'):\n"
             "            parts = ['attar'] + ([] if rel == '.' else rel.split(os.sep)) + ([] if f == '__init__.py' else [f[:-3]])\n"
-            "            importlib.import_module('.'.join(parts))\n"
+            "            try:\n"
+            "                importlib.import_module('.'.join(parts))\n"
+            "            except ModuleNotFoundError as e:\n"
+            "                if e.name.split('.')[0] != 'triton':                     # (optional: the GPU kernels)\n"
+            "                    raise\n"
             "print('ok')\n")
         r = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(r.stdout.strip(), 'ok', r.stdout + r.stderr)
