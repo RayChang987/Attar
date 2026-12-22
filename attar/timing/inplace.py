@@ -493,14 +493,49 @@ def update_light(T, e, tn, t, functions, arc_when, lmap):
     # combinational); an edit that changes an old pin's would change trees elsewhere
     reach_old = T._reachable()
     reach = rows(reach_old, False)
-    cells_new = sorted({int(p_cell[p]) for p in newp})
-    for _ in range(len(cells_new) + 1):                     # (new cells feeding new cells: in order)
-        for c in cells_new:
-            ps = newp[p_cell[newp] == c]
+    # (new cells feeding new cells: repeated until nothing changes, at most once per new cell as before; the new
+    # pins grouped by cell once: linear per pass, where the scan per cell was quadratic in the new cells)
+    o = np.argsort(p_cell[newp], kind='stable')
+    ns = newp[o]
+    cs, starts = np.unique(p_cell[ns], return_index=True)
+    groups = np.split(ns, starts[1:]) if len(ns) else []
+    # (in topological order of the new cells (a new cell after the new cells driving it), so one pass reaches the
+    # fixed point and the loop below only confirms it: linear also for a chain of new cells; a cycle among them keeps
+    # the order found and the loop runs to its fixed point as before)
+    gi = {int(c): i for i, c in enumerate(cs)}
+    nxt = [[] for _ in groups]
+    indeg = np.zeros(len(groups), np.int64)
+    for i, ps in enumerate(groups):
+        src = set()
+        for p in ps[pdir[ps] != D_OUT]:
+            q = drv[p_net[p]]
+            if q >= 0 and not was[q]:
+                j = gi.get(int(p_cell[q]))
+                if j is not None and j != i:
+                    src.add(j)
+        for j in src:
+            nxt[j].append(i)
+        indeg[i] = len(src)
+    order = [i for i in range(len(groups)) if indeg[i] == 0]
+    for i in order:                                         # (Kahn: order grows while it is walked)
+        for j in nxt[i]:
+            indeg[j] -= 1
+            if indeg[j] == 0:
+                order.append(j)
+    if len(order) == len(groups):
+        groups = [groups[i] for i in order]
+    for _ in range(len(cs) + 1):
+        changed = False
+        for ps in groups:
             ins = ps[pdir[ps] != D_OUT]
             r = bool(np.any([reach[drv[p_net[p]]] if drv[p_net[p]] >= 0 else False for p in ins]))
             for p in ps:
-                reach[p] = r if pdir[p] == D_OUT else (reach[drv[p_net[p]]] if drv[p_net[p]] >= 0 else False)
+                v = r if pdir[p] == D_OUT else (reach[drv[p_net[p]]] if drv[p_net[p]] >= 0 else False)
+                if reach[p] != v:
+                    reach[p] = v
+                    changed = True
+        if not changed:
+            break
     for p, k in e.moves.items():                            # an old pin on another net: same reachability
         q = int(pm[p])
         if p < P0 and q >= 0 and pdir[q] != D_OUT and drv[k] >= 0 and reach[drv[k]] != reach_old[p]:

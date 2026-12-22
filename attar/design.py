@@ -888,13 +888,21 @@ class Design:
         return self._lookup(idx, names, 'cell', lambda s: s, plain)
 
     def _cell_ids(self):
-        """({name: cell}, {name without escapes: cell}), kept up to date as netlist edits append cells."""
+        """({name: cell}, {name without escapes: cell}), kept up to date as netlist edits append cells: only the
+        appended ones are added (a rebuild per edit made one edit per inserted cell quadratic)."""
         cells = self.names['cells']
-        if getattr(self, '_cell_id', None) is None or len(self._cell_id) < len(cells):
+        n = len(cells)
+        hit = getattr(self, '_cell_id_n', None)       # (count, the list, its last name) when the maps were made
+        if hit is not None and self._cell_id is not None and hit[1] is cells and hit[0] < n and \
+                cells[max(hit[0] - 1, 0):hit[0]] == hit[2]:
+            for i in range(hit[0], n):
+                self._cell_id[cells[i]] = i
+                self._cell_id_plain[cells[i].replace('\\', '')] = i
+        elif hit is None or self._cell_id is None or hit[1] is not cells or hit[0] != n:
             self._cell_id = {nm: i for i, nm in enumerate(cells)}
-        if getattr(self, '_cell_id_plain', None) is None or self._cell_id_plain[0] != len(cells):
-            self._cell_id_plain = (len(cells), {nm.replace('\\', ''): i for i, nm in enumerate(cells)})
-        return self._cell_id, self._cell_id_plain[1]
+            self._cell_id_plain = {nm.replace('\\', ''): i for i, nm in enumerate(cells)}
+        self._cell_id_n = (n, cells, cells[max(n - 1, 0):n])
+        return self._cell_id, self._cell_id_plain
 
     def _lookup(self, idx, names, what, alt, plain=None):
         out = []
@@ -965,14 +973,19 @@ class Design:
 
     def _timing_info(self, keys=None):
         """timing.json with this design's in-memory changes (set_timing, propagate_clocks, ideal_clocks): a copy
-        (keys: only these entries). The file is read once per design."""
+        (keys: only these entries), except the Liberty 'functions' and 'arc_when', which every reader only reads or
+        replaces whole: shared, not copied. The file is read once per design."""
         raw = self.__dict__.get('_timing_json')
         if raw is None:
             with open(os.path.join(self.path, 'timing.json')) as f:
                 raw = self._timing_json = json.load(f)
         over = getattr(self, '_timing_over', None) or {}
         ks = raw.keys() | over.keys() if keys is None else keys
-        info = {k: copy.deepcopy(over[k] if k in over else raw[k]) for k in ks if k in over or k in raw}
+        info = {}
+        for k in ks:
+            if k in over or k in raw:
+                v = over[k] if k in over else raw[k]
+                info[k] = v if k in ('functions', 'arc_when') else copy.deepcopy(v)
         return info
 
     def timing_settings(self):

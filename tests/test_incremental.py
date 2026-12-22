@@ -185,6 +185,23 @@ class InPlaceEditTest(unittest.TestCase):
             self.skipTest('no GPU')
         self._edits('cuda')
 
+    def test_a_chain_of_new_cells(self):
+        """One edit inserting each buffer before the one it inserted last (a chain of new cells, each driven by a
+        later one): the timing is a new timer's (the reachability of new cells in their topological order)."""
+        if not torch.cuda.is_available():
+            self.skipTest('no GPU')
+        d = attar.load(MEDIUM, 'cuda', download=False).restore('reference')
+        d.timing(); d.timing()
+        rng = np.random.default_rng(11)
+        with d.edit() as e:
+            k = _data_net(d, e, rng)
+            loads = [p for p in sorted(e._net_pins(k)) if d.raw['p_dir'][p] != 1]
+            e.insert_buffer(k, loads[:max(1, len(loads) // 2)])
+            for _ in range(30):                         # (the last buffer's input: the new load on k)
+                new_in = [p for p in e._net_pins(k) if p >= e.P0 and e._pin_dir(p) != 1]
+                e.insert_buffer(k, new_in)
+        self._check(d)
+
     def test_levels_read_between_edits_keep_them(self):
         if not torch.cuda.is_available():
             self.skipTest('no GPU')
@@ -200,6 +217,45 @@ class InPlaceEditTest(unittest.TestCase):
 
     def test_cpu(self):                                 # (the device changes nothing else: one edit)
         self._edits('cpu', n=1)
+
+    def test_drv_after_an_edit(self):
+        """DRV after an in-place edit (pins renumbered, the timer kept) is a new timer's (its per-pin limits were
+        the timer's from before the edit: a pin-count mismatch)."""
+        from attar.timing.drv import check
+        for dev in ['cpu'] + (['cuda'] if torch.cuda.is_available() else []):
+            try:
+                d = attar.load(MEDIUM, dev, download=False).restore('reference')
+            except FileNotFoundError as e:
+                raise unittest.SkipTest(str(e)) from None
+            d.drv()
+            with d.edit() as e:
+                k = _data_net(d, e, np.random.default_rng(3))
+                e.insert_buffer(k)
+            self.assertEqual(d._timer_edit, '')
+            a = d.drv()
+            F = Timer(d)
+            b = check(F.run())
+            _same(self, [a.slew_slack, a.cap_slack, a.fanout_slack, a.cap_limit],
+                  [b.slew_slack, b.cap_slack, b.fanout_slack, b.cap_limit])
+            F.release('compared')
+
+    def test_levels_after_an_edit_added_cells(self):
+        """Levels read after an edit that added cells, before any run: the timer is rebuilt and run at the last run's
+        placement, the new cells at the design's (the last run's positions had a row too few)."""
+        if not torch.cuda.is_available():
+            self.skipTest('no GPU')
+        d = attar.load(MEDIUM, 'cuda', download=False).restore('reference')
+        d.timing(); d.timing()
+        with d.edit() as e:
+            e.insert_buffer(_data_net(d, e, np.random.default_rng(3)))
+        T = d._timer
+        self.assertTrue(T.__dict__.get('_heavy_stale'))
+        self.assertEqual(len(T.level), T.P)
+        self.assertEqual(len(T._last_pos), len(d.pos))
+        F = Timer(d)
+        st = lambda r, T: [r.setup, r.hold, T.amax, T.amin, T.smax, T.smin]  # noqa: E731
+        _same(self, [x.clone() for x in st(d.timing(), T)], st(F.run(), F))
+        F.release('compared')
 
     def test_a_clock_net_rebuilds(self):
         try:

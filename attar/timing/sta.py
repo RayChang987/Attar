@@ -207,6 +207,7 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
             self._iclk_pi.copy_(torch.stack([tot, torch.zeros_like(tot), torch.zeros_like(tot)], -1))
         self._pin_setup()                               # locations (the master's pin rectangles), into ev.off in place
         self._mp_names = None; self._sink_drv = None
+        self._drv = None                                # (the DRV limits and fanout loads: the old master pins')
         self._power = None                              # its functions and tables are the old masters' (OpenSTA:
         self._inc_full = True                           # replaceEquivCellAfter -> Power::powerInvalid); the arcs'
         self._inc = None                                # tables changed: the next run is a full one, and the
@@ -232,6 +233,8 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         d, args = self.d, self._init_args
         keep = {k: self.__dict__[k] for k in ('_gen', '_state_ver', '_inc_t', '_prefer_full') if k in self.__dict__}
         pos, timed = self.__dict__.get('_last_pos'), self.__dict__.get('_timed', False)
+        if pos is not None and len(pos) < len(d.pos):      # (a netlist edit since added cells: theirs from the design)
+            pos = torch.cat([pos, d.pos[len(pos):].to(pos)])
         self.__dict__.clear()
         self.__init__(d, **args)
         self.__dict__.update(keep)

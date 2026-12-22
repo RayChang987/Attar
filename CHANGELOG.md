@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.1.10
+
+Fixes
+- timing: `drv()` after an in-place netlist edit (`d.edit()`, the timer followed in place) failed with a pin-count
+  mismatch: the per-timer DRV limits were the ones from before the edit renumbered the pins. They are built again
+  when the design's nets or pin count changed.
+- timing: after an in-place resize (`d.resize` to masters the design uses), `drv()` checked the old master pins'
+  limits (max capacitance, slew, fanout load), silently: ORFS asap7 aes with 200 cells resized, the capacitance
+  slacks differed from a new timer's. `Timer.resized` now drops them.
+- timing: reading the timer's levels after an edit that added cells, before the next run (GPU timers, whose levels
+  the edit drops), rebuilt the timer and ran it at the last run's positions, which had a row too few: a device-side
+  assert on CUDA. The new cells now take the design's positions, the others the last run's.
+- netlist: `d.pin_names()` / `d.pin_index()` after an edit that only moves pins returned the old netlist's names:
+  the cache was keyed by the pin and cell counts, which such an edit keeps, while the pins are renumbered. An edit
+  now drops it.
+- Tests: `test_drv_after_an_edit`, `test_levels_after_an_edit_added_cells` (GPU), `test_drv_follows_an_in_place_resize`,
+  `test_pin_names_follow_a_move` (each fails on 1.1.9, the GPU one on a GPU), `test_lookups_across_edits` (a guard
+  for the lookups below).
+
+Speed (outputs identical: netlist, positions, timing, DRV and name lookups hashed before and after)
+- timing.inplace: the reachability of an edit's new cells was quadratic (and more) in the cells one edit adds; now
+  one grouping, the new cells in topological order (a new cell after the new cells driving it), one pass and a
+  check. NV_NVDLA_partition_c on the GPU (GB10-class hosts), one edit
+  inserting 2000 buffers: applying it 41 s -> 1.7-1.9 s (two runs); 5000 buffers: 360 s -> 2.6 s (one run).
+- timing.inplace: a chain of new cells each driven by a later one (a buffer inserted before the last one, again
+  and again, in one edit) took one pass per cell with the passes above: 800 such buffers 4.5 s -> 0.35 s to apply, 200 0.62 s -> 0.20 s.
+  Test: `test_a_chain_of_new_cells` (the timing a new timer's).
+- netlist.Edit: `pin('inst/PIN')` looks among the cell's pins, `cell(name)` and `connect` use a dict and a set
+  instead of scanning the edit's lists: building the 2000-buffer edit 2.0-2.2 s -> 1.2 s, the 5000-buffer one
+  9.9 s -> 4.7 s.
+- netlist.Edit: the default names of added cells and nets (`attar_buf_<k>`, `attar_cell_<k>`, `attar_net_<k>`, the
+  first free k) were found by scanning k from 0 for every name, quadratic in the names one edit adds; the scan now
+  resumes per base within an edit (whose names only grow), giving the same names: 10000 names 5.7 s -> 0.005 s,
+  5000 names 1.4 s -> 0.003 s. Test: `test_generated_names_are_the_first_free`.
+- Design: the cell-name maps grow with each edit instead of being rebuilt: 300 edits of one buffer each, each
+  followed by a name lookup, 8.1-8.6 s -> 2.9 s (1000 edits: 30 s -> 11 s, with the other speedups).
+- Design: the Liberty functions and `when` conditions are no longer deep-copied on every read of the timing
+  settings (each Timer build): 200 reads 0.94-0.95 s -> 0.80-0.81 s on NV_NVDLA_partition_c.
+
 ## 1.1.9
 
 Fixes

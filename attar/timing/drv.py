@@ -47,8 +47,9 @@ class SegSum:
 
 def _static(T):
     """The placement-independent part, once per timer: per pin its limits and check masks, per driver its fanout."""
-    if getattr(T, '_drv', None) is not None:
-        return T._drv
+    S = getattr(T, '_drv', None)
+    if S is not None and S['p_net'] is T.d.p_net and len(S['cap_lim']) == T.P:
+        return S                        # (an in-place netlist edit of the timer's design renumbers pins: built anew)
     d, dev = T.d, T.dev
     from . import ir
     t, _, _ = ir.arrays(d)
