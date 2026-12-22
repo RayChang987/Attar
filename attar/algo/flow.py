@@ -1,4 +1,4 @@
-"""Naive flows: the engines in the order a design needs them, each step's answer becoming a fact.
+"""Flows: the engines in the order a design needs them, each step's answer becoming a fact.
 
 floorplan  make_die (if a utilization is given), then whatever is missing: IO pins in name order, macros, a quick
            placement, IO pins again next to the cells they connect to; the cells end unplaced (floorplan.py).

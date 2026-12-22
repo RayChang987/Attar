@@ -1,4 +1,4 @@
-"""Naive detailed placement: wirelength improvement of a legal placement that keeps it legal, after OpenROAD's
+"""Detailed placement: wirelength improvement of a legal placement that keeps it legal, after OpenROAD's
 improve_placement (dpl Optdp.cpp: the dpo script "mis; gs; vs; ro; default", then cell flipping). Four of its
 passes are ported, batched:
 

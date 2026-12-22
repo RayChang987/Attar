@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Naive incremental legalization and detailed placement against OpenROAD, on the same placements.
+"""Incremental legalization and detailed placement against OpenROAD, on the same placements.
 
 Per design (a LEF/DEF design of the zoo; LEFs found under --lef-dir as validate_openroad.py does):
-  A  Attar places it (naive GP + LG) and exports it: OpenROAD check_placement and HPWL on A.
+  A  Attar places it (GP + LG) and exports it: OpenROAD check_placement and HPWL on A.
   B  OpenROAD's own wirelength improvement of A (improve_placement, OpenROAD dpo): HPWL change, check_placement,
      seconds.
   C  Attar's algo.detailed_place of A: HPWL change, Attar legality, then check_placement and HPWL in OpenROAD on its

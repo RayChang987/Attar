@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Naive GP + LG over zoo designs: legality (incl. rail parity), HPWL, displacement, time, against the kept reference.
+"""GP + LG over zoo designs: legality (incl. rail parity), HPWL, displacement, time, against the kept reference.
 usage: bench_naive.py [out.json] [zoo name ...]   (default: every design in the zoo)"""
 import json
 import os

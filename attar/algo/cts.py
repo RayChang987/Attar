@@ -1,4 +1,4 @@
-"""Naive clock tree synthesis: buffered clock trees for a placed design, balanced on Attar's propagated-clock timer.
+"""Clock tree synthesis: buffered clock trees for a placed design, balanced on Attar's propagated-clock timer.
 
 For every net of an ideal clock's network (attar.eval.timing.sta: from the clock source through nets and buffers or gates
 up to the register clock pins) whose loads are many or far apart:

@@ -268,3 +268,4 @@ Each engine checks its facts first and writes its answer back into the design (`
 | `attar/eval/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/eval/rules/` | routing capacity, rail parity, PDN blockages, pin access |
 | `attar/algo/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
+| `attar/naive/`, `timing/`, `route/`, `rules/`, `evaluator.py`, `metrics.py` | the 1.1 import paths (`_alias.py`): deprecated, removed in 1.3 |

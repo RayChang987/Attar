@@ -98,7 +98,7 @@ That leaves 8.5 um, where no repair strap fits (`set_debug_level PDN Channel 2`)
 stripe is repaired. Whether a channel is repairable depends on where the stripes fall, which Attar's macro legalizer
 does not know.
 
-**In the zoo:** all eight. ariane133 stays despite its tight failure (a limit of the naive macro legalizer): it is
+**In the zoo:** all eight. ariane133 stays despite its tight failure (a limit of the macro legalizer): it is
 the most used macro-placement benchmark.
 
 Reproduce: `tools/fp_handoff_sweep.py nangate45/<design> ... --lanes 3 --cores 4`; floorplans and DEFs in

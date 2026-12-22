@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""From an ORFS floorplan (IO pins and macros unplaced) to a legal placement with the Naive engines only.
+"""From an ORFS floorplan (IO pins and macros unplaced) to a legal placement with attar.algo only.
 Each step's answer becomes a fact that unlocks the next step.
 
 usage: python3 examples/floorplan_flow.py [zoo name, default before_fp/orfs_asap7/tinyRocket]"""

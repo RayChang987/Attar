@@ -1,4 +1,4 @@
-"""Naive global placement: ePlace-style electrostatic placement (after ePlace, DREAMPlace and Xplace), pure PyTorch.
+"""Global placement: ePlace-style electrostatic placement (after ePlace, DREAMPlace and Xplace), pure PyTorch.
 
   objective   WA wirelength + lambda * electrostatic energy of the cell density
   density     cell area spread exactly over bins (attar.kernels.Grid.accumulate); cells smaller than sqrt(2) bins

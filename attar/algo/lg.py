@@ -1,4 +1,4 @@
-"""Naive legalization, multi-row-height and rail aware. Every cell is k = height / row height rows tall, and every
+"""Legalization, multi-row-height and rail aware. Every cell is k = height / row height rows tall, and every
 height class goes through the same path (k = 1 is the special case), tallest first.
 
   global mode       every movable cell is placed again from its current (e.g. global placement) position, onto bands:
@@ -215,7 +215,7 @@ def legalize(d, max_rounds=5, window=8, col_cells=8.0, improve=True, passes=3, v
     nsites = ((rx1 - rx0) / sw).round()
     flags = d.flags
     if bool((d.movable & ((flags & MACRO) != 0)).any()):
-        raise NotImplementedError('movable macros: Naive legalization handles standard cells only')
+        raise NotImplementedError('movable macros: algo.legalize handles standard cells only')
     mv = torch.nonzero(d.movable).flatten()
     pos0 = d.pos.clone()
     size = d.size

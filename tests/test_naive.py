@@ -1,4 +1,4 @@
-"""Naive engines: global placement, legalization, rail parity."""
+"""The engines (attar.algo): global placement, legalization, rail parity."""
 import tempfile  # noqa: F401
 import unittest
 

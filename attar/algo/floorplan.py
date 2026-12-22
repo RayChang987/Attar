@@ -1,4 +1,4 @@
-"""Naive floorplanning engines: die sizing, IO pin placement and macro placement, tensorized.
+"""Floorplanning engines: die sizing, IO pin placement and macro placement, tensorized.
 
 make_die      A die for a target utilization and aspect ratio: core = std-cell area / utilization + macro area, on
               the site / row grid of the design's rows (same site, row height, row-orientation pattern and

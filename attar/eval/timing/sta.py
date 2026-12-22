@@ -544,7 +544,7 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
             self._pos_buf.copy_(pos)
             self._graph.replay()
             self._timed = True                          # (the incremental re-timing starts from here)
-            self._state_ver = self.__dict__.get('_state_ver', 0) + 1    # (attar.eval.timing.incremental.CpuSweep)
+            self._state_ver = self.__dict__.get('_state_ver', 0) + 1    # (attar.eval.timing.inplace checks it)
             self._loads(self._cw)                       # eager (a fixed-order sum, not capturable)
             r = self._result(self._g_out[0].clone(), self._g_out[1].clone(), crpr=crpr)
             if replay:

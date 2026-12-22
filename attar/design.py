@@ -426,7 +426,7 @@ class Design:
         self._floorplan_changed('die and rows made by %s' % provenance)
         return released
 
-    # -- shortcuts to the Naive engines ---------------------------------------------------------------------------
+    # -- shortcuts to the engines ---------------------------------------------------------------------------------
     def floorplan(self, utilization=None, aspect_ratio=1.0, verbose=True, **kw):
         """Make the floorplan: a new die for the given utilization (std-cell area / (core - macro area)) and aspect
         ratio (height / width), if given; then place whatever is missing: IO pins, macros. Shortcut to
@@ -529,7 +529,7 @@ class Design:
         ORFS's own macro placement moved 24 dbu off the M4 tracks gave 12 unroutable nets). The residue most of a
         macro's pins agree on wins (ties: the smallest). Without it (and on an axis no pin constrains) the site /
         row grid from the core origin, or the database grid without rows. Everything comes from the IR. Orientation
-        N only (as Naive places macros). Sets self.macro_grid_source ('tracks' or 'rows').
+        N only (as algo.place_macros places macros). Sets self.macro_grid_source ('tracks' or 'rows').
         Returns (step (2,), offsets (len(mac), 2)) as tensors."""
         dev = self.device
         n = len(mac)
