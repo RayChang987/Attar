@@ -59,7 +59,7 @@ aware), detailed placement (ports of OpenROAD dpo's passes), clock tree synthesi
 | global routing | cva6, 421k pins | 1.7 s | 18.6 s (4 threads) | [global_routing](validation/global_routing.md) (RTX 3080 Ti) |
 | power | 20 designs | 0.03-1.1 s | 0.03-35 s | [drv_power_cts](validation/drv_power_cts.md) |
 | pin access | bp_quad, 1.18M cells | 2.6 s | | [CHANGELOG 1.0.8](../CHANGELOG.md) |
-| clock tree synthesis | swerv, cva6, coralnpu, jpeg_x20 (0.1-1.05M cells) | 13-118 s | | [drv_power_cts](validation/drv_power_cts.md#clock-tree-synthesis-attarnaivects) |
+| clock tree synthesis | swerv, cva6, coralnpu, jpeg_x20 (0.1-1.05M cells) | 13-118 s | | [drv_power_cts](validation/drv_power_cts.md#clock-tree-synthesis-attaralgocts) |
 | re-placement to a legal placement | superblue, 0.77-1.93M cells | 16-45 s | | [benchmarks.md](benchmarks.md#the-zoo-today) |
 
 On the CPU everything gives the same results; timing is about 2-4x faster than OpenROAD per placement-loop update

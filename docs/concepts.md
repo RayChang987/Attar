@@ -1,7 +1,7 @@
 # Concepts
 
-Attar has three core objects: a **Design** holds the state, an **Evaluator** measures it, and **attar.algo**
-holds basic tensorized engines that change it.
+Attar has three parts: a **Design** holds the state; **attar.eval** measures it (the Evaluator and the OpenSTA / OpenROAD
+ports: timing, DRV, power, routing, rules, metrics); **attar.algo** holds the engines that change it.
 
 ## Facts, capabilities, provenance
 
@@ -77,7 +77,7 @@ LEF / DEF name these at distillation (`d.manifest['rules_not_checked']`; `attar.
 pass every check and still be illegal, so `legality()` says so: `legal_checked` is the verdict of the rules it
 checks, `unchecked` lists the others, and `legal` is `True` only when nothing is left unchecked (`False` when a
 checked rule fails, `None`, unknown, otherwise). `d.status()` shows a `rules` and a `legality` line, the plot's
-badge reads "legality unknown", and `naive.legalize` / `detailed_place` warn once that their result keeps only the
+badge reads "legality unknown", and `algo.legalize` / `detailed_place` warn once that their result keeps only the
 rules Attar checks. In the zoo: the fence regions and hard blockages of 11 ISPD 2015 designs and ispd19_test5, and
 the soft blocks of IBM-HB+ (heights off the row grid); soft placement blockages (cva6, coralnpu) bind nothing.
 

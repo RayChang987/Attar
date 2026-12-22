@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+Changes: the package is split into `attar.eval` (measurements) and `attar.algo` (engines, formerly `attar.naive`); `attar.timing`, `attar.route`, `attar.rules`, `attar.evaluator` and `attar.metrics` move under `attar.eval`.
+
+The old import paths still work and warn (`DeprecationWarning`); they are removed in 1.3. Behavior is unchanged.
+
 ## 1.1.10
 
 Fixes
