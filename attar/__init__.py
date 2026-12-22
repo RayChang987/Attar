@@ -9,3 +9,8 @@ from .eval.evaluator import Evaluator
 from .hub import fetch
 
 __all__ = ['Design', 'load', 'zoo', 'fetch', 'distill', 'Evaluator', '__version__']
+
+
+def __getattr__(name):                      # the 1.1 names (attar.timing, ...): deprecated, removed in 1.3
+    from ._alias import attribute
+    return attribute(name)

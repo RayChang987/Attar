@@ -13,10 +13,12 @@ class _Loader(importlib.abc.Loader):
         self.target = target
 
     def create_module(self, spec):
-        return importlib.import_module(self.target)
+        m = importlib.import_module(self.target)
+        self.spec = m.__spec__
+        return m
 
     def exec_module(self, module):
-        pass
+        module.__spec__ = self.spec         # (the import system put the old name's there)
 
 
 class _Finder(importlib.abc.MetaPathFinder):
@@ -34,6 +36,16 @@ class _Finder(importlib.abc.MetaPathFinder):
 
 
 _FINDER = _Finder()
+_NEW = {'naive': 'attar.algo', 'timing': 'attar.eval.timing', 'route': 'attar.eval.route', 'rules': 'attar.eval.rules',
+        'evaluator': 'attar.eval.evaluator', 'metrics': 'attar.eval.metrics'}
+
+
+def attribute(name):
+    """attar.<name> without an import of it (attar.timing after `import attar`): warn, and the new module."""
+    if name not in _NEW:
+        raise AttributeError('module %r has no attribute %r' % ('attar', name))
+    warnings.warn('attar.%s is deprecated; use %s (removed in 1.3)' % (name, _NEW[name]), DeprecationWarning, stacklevel=3)
+    return importlib.import_module(_NEW[name])
 
 
 def package(old, new):
