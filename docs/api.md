@@ -12,7 +12,7 @@ One line per call; the docstrings have the details (`help(d.timing)`).
 | call | returns |
 | --- | --- |
 | `attar.zoo(suite=None, remote=False, root=None)` | names `<mode>/<suite>/<design>` in the local zoo, or on the Hugging Face Hub; `suite` is a prefix such as `'after_fp/ns3k'` |
-| `attar.load(name_or_path, device='cpu', download=True, root=None)` | a `Design`; a zoo name missing locally is downloaded first |
+| `attar.load(name, device='cpu', download=True, root=None)` | a `Design`, from a zoo name or a design folder's path; a zoo name missing locally is downloaded first |
 | `attar.fetch(*names, root=None, repo='RayChang987/attar-zoo', revision=None, force=False)` | download designs or suites, with their shared libraries; `force=True` downloads again (after a zoo update) |
 | `attar.distill(def_path, lef_paths, out_dir, lib_paths=(), ...)` | distill a LEF/DEF design; returns the manifest. Timing: `attar.eval.timing.ir.attach` (Liberty, SDC); routing: `attar.eval.rules.routing.attach` (LEF shapes) |
 
@@ -60,9 +60,10 @@ not counted.
 
 Attributes: `wns`, `tns`, `whs`, `ths` (worst and total negative slack, setup and hold, ps; `wns` and `whs` are 0
 when nothing violates), `worst_slack` (the signed worst setup slack), `violations`, `hold_violations`, `endpoints`
-(pin indices). `summary()` returns them as a dict with `exact`.
+(pin indices). `summary()` returns a dict: `wns`, `tns`, `worst_slack`, `setup_violations`, `endpoints` (their number),
+`whs`, `ths`, `hold_violations`, `exact`.
 
-`summary()`, `report(endpoints=10, path=True, file=None)`, `path(endpoint=None)`, `endpoint_slacks(names=None)`,
+`summary()`, `report(endpoints=10, path=True, file=None)`, `path(endpoint=None)`, `endpoint_slacks()`,
 `pin_names(pins)`; `pin_slack()`, `net_slack()` (every pin's and net's setup
 slack); `critical_paths(endpoints=None, violating=True, max_paths=None)` (the worst path into many endpoints at
 once); `clock_arrivals()`; `limitations` (known gaps that affect this timing; `summary()['exact']` is False when
@@ -112,7 +113,8 @@ with `route.read_shapes` + `route.pins_from_shapes` or `route.read_pin_locations
 
 ## Evaluator
 
-`attar.Evaluator(design, fast=False, compile=False)`. Every metric takes optional positions `pos`.
+`attar.Evaluator(design, fast=False, compile=False)`. Every metric takes optional positions `pos` (`displacement` and
+`hpwl_batch` require them).
 
 | method | returns |
 | --- | --- |
@@ -157,7 +159,7 @@ reselect=0, reselect_kw=None, hotspot=False, hotspot_params=None` (in the order 
 net-level concurrent rerouting after the maze where overflow remains, `attar.algo.cugr_reselect`: never more
 overflow than without it, nor more wirelength or vias unless `reselect_kw={'tol': None}` drops that guard; at most `reselect_kw={'max_nets': 50000}` nets per round, those with the most overflow). On a GPU its DP, costs, commits and maze
 run as Triton kernels; without Triton, or on the CPU, the same algorithm runs in torch (the maze in CPU processes). No
-incremental mode. stats add `nets_ripped`, `nets_mazed`, `maze_best`, `maze_seconds`, `tree_nodes`, `seconds_rrr`,
+incremental mode. stats add `nets_ripped`, `nets_mazed`, `maze_best`, `maze_seconds`, `restores`, `tree_nodes`, `seconds_rrr`,
 `seconds_maze`, `seconds_maze_layers`, `seconds_routes`; with `reselect`, `reselect` (per round) and `seconds_reselect`.
 
 `tdgr.route` (`d.global_route(timing=True)`): timing-driven global routing on the cugr engine. Plain cugr runs first
@@ -182,7 +184,7 @@ counts as met (the weights' normaliser is at least 1 ps: no pin reaches `warm_w=
 
 `hotspot=True` (`hotspot_params={...}`; not `pos`, `adjustment`, `layers` or `capacity`, which are the routing's own:
 ValueError before routing, for every engine): when overflow remains, `attar.algo.hotspot.repair` runs on cugr's routes (also
-callable on its own, `repair(d, routes, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
+callable on its own, `repair(d, routes, pos=None, adjustment=None, layers=None)`, on any router's routes): the overflowing gcell
 edges grouped into disjoint regions; per region its nets on full edges re-solved inside it (pins and border crossings
 fixed, layers kept) by an integer program over candidate trees (negotiated rerouting and column generation): least
 overflow first, then vias and wire; rounds while the overflow goes down, the regions growing. Never more overflow,
@@ -251,7 +253,7 @@ Each engine checks its facts first and writes its answer back into the design (`
 | error | when |
 | --- | --- |
 | `attar.facts.MissingFacts` | an engine or metric lacks facts; the message lists them and how to get them |
-| `attar.gpu.GPUOutOfMemory` | CUDA ran out of memory; the message says where, how much was free, and the ways out (a `torch.cuda.OutOfMemoryError`) |
+| `attar.gpu.GPUOutOfMemory` | CUDA ran out of memory in `d.place`, `d.timing`, `d.global_route`, `d.drv`, `d.power`, `algo.global_place`, `algo.legalize` or `algo.detailed_place`; the message says where, how much was free, and the ways out (a `torch.cuda.OutOfMemoryError`) |
 | `KeyError`, `FileNotFoundError` | an unknown fact, capability, metric, snapshot or design; the message lists the closest names |
 
 ## Where the code is

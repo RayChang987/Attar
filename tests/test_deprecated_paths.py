@@ -62,6 +62,19 @@ class DeprecatedPaths(unittest.TestCase):
         r = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(r.stdout.strip(), 'ok', r.stdout + r.stderr)
 
+    def test_new_names_after_import_attar(self):
+        """`import attar; attar.algo.place_io`, attar.eval.route, ...: loaded on first use, without a warning."""
+        code = (
+            "import warnings\n"
+            "warnings.simplefilter('error', DeprecationWarning)\n"
+            "import attar\n"
+            "attar.algo.place_io, attar.algo.tdgr.route, attar.algo.hotspot.repair, attar.algo.cugr_reselect\n"
+            "attar.eval.route.global_route, attar.eval.rules, attar.eval.timing, attar.eval.metrics, attar.eval.evaluator\n"
+            "assert not hasattr(attar.algo, 'no_such_name') and not hasattr(attar.eval, 'no_such_name')\n"
+            "print('ok')\n")
+        r = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(r.stdout.strip(), 'ok', r.stdout + r.stderr)
+
     def test_new_modules_keep_their_spec(self):
         """An import by the old path leaves the module's __spec__ (relative imports and reload read it)."""
         with warnings.catch_warnings():

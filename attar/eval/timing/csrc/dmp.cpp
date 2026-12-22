@@ -6,7 +6,7 @@ using namespace attar_dmp;
 
 extern "C" {
 
-// dmp_triton.dmp_gate_kernel (MODE 2) for N arcs: tables (A, 4, K) ix1, ix2, (A, 4, K, K) val, (A, 4, 2) nn the
+// dmp_triton.stage_gate_kernel's math (MODE 2) for N arcs: tables (A, 4, K) ix1, ix2, (A, 4, K, K) val, (A, 4, 2) nn the
 // sizes; thr (N, 4): output threshold, slew lower, slew upper, slew derate. Outputs: delay (N,), driver slew (N,),
 // state (N, 17) float64 as attar.eval.timing.sta.STATE.
 int attar_dmp_gate(int64_t N, const float* ix1, const float* ix2, const float* val, const int64_t* nn, int64_t K,
@@ -21,7 +21,7 @@ int attar_dmp_gate(int64_t N, const float* ix1, const float* ix2, const float* v
   return 0;
 }
 
-// dmp_triton.dmp_load_kernel (MODE 2: _load_core + thresholdAdjust) for N loads: state (N, 17) float64 rows of their
+// dmp_triton.stage_load_kernel's math (MODE 2: _load_core + thresholdAdjust) for N loads: state (N, 17) float64 rows of their
 // arcs, elmore (N,), rise (N,) uint8, lthr (N, 4) the loads' thresholds. Outputs wire delay (N,), load slew (N,).
 int attar_dmp_load(int64_t N, const double* state, const float* elm_p, const uint8_t* rise_p, const float* lthr_p,
                    float* wire_o, float* slew_o, int rit, int threads) {

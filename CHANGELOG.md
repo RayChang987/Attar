@@ -11,6 +11,8 @@ The package is split in two; results are unchanged.
 - Messages name the new paths (`algo.legalize`, `attar.eval.timing`): adjust filters that match their text. Recorded
   names stay: fact provenance (`naive:...`), snapshots (`naive_gp`) and `GlobalRoutes.source`.
 - The C++ helpers and changed Triton kernels are compiled once more on first use.
+- `algo.global_route` on a design without the routing facts raises `MissingFacts` (it was an `IndexError`), as
+  `d.global_route` does.
 - The Colab notebooks still install 1.1.1 from PyPI and use its import paths.
 
 ## 1.1.10

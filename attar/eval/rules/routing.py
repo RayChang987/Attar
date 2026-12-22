@@ -597,7 +597,7 @@ def _obstructions(d, t, lo, hi, horiz, pos=None, dev=None, std=True):
     extension. Every other shape (pins, standard-cell OBS, special nets) blocks as it is. Standard cells are placed in
     one batch; macros one by one (few). On dev, a CUDA device, the standard cells' shapes are placed there and the
     arrays returned are tensors on it. std=False: without the standard cells' shapes (on the host), and the rectangles'
-    owners too (index into the placed instances (_std_cells' cells); -1: a special net): ((L, R, MAC, OWN), macro_obs)."""
+    owners too (index into the placed instances; -1: a special net): ((L, R, MAC, OWN), macro_obs)."""
     from ...io.distill import M_BLOCK
     macro_obs = {}
     parts = []                                       # (instance rank, sequence, layer, rect, is_macro)

@@ -99,7 +99,7 @@ running (times are not comparable to the table above):
 | nangate45 tinyRocket | 640,454 / 645,601 (-0.80%) | 0 (100) | 143,828 / 156,345 / 142,837 (+0.7%) | -117.5 / -118.6 |
 | nangate45 picorv32 | 323,192 / 323,942 (-0.23%) | 0 (48) | 83,288 / 88,531 / 83,961 (-0.8%) | -305.4 / -309.8 |
 
-No overflow on any of the 14 (OpenROAD: none either); vias 0-9% below the default router's and within -2.2 / +2.2%
+No overflow on any of the 14 (OpenROAD: none either); vias 0-10% below the default router's and within -2.2 / +2.2%
 of OpenROAD's; wirelength within -1.4 / +0.3% of OpenROAD's. Its DP, rip-up and reroute and maze run on the GPU
 (Triton kernels). On a GB10 with this run's other jobs paused (another user's jobs still on the GPU), it takes
 0.1-3.8 s on these designs (the default router: 0.2-1.6 s); on the ISPD contest placements below, 0.4-5 s on ISPD
@@ -387,9 +387,9 @@ mgc_pci_bridge32_a). Time: about the same in geomean (0.98x), faster on most NS3
 **Timing.** WNS is better on 85, the same on 18 and worse on 31 of the 134 timed designs; on half of them within 4% of
 pattern's WNS, but not always. On asap7 jpeg_x20, WNS -13.1 ns against -5.9 ns: its 20-way `ena` input net runs on the
 low layers under cugr (9.0 ns of wire delay against 2.8 ns); on ICCAD 2025 ariane -44 ps against -28 ps; on the
-overfilled NS3K ariane133 placements it swings both ways (80% utilization about 2x worse, 70% about 3x better). cugr is
-not timing-driven: for timing-critical designs keep the default `engine='pattern'` (a timing-driven cugr, `timing=True`,
-is planned for 1.2).
+overfilled NS3K ariane133 placements it swings both ways (80% utilization about 2x worse, 70% about 3x better). cugr
+alone is not timing-driven: for timing-critical designs keep the default `engine='pattern'`, or add its timing term with
+`timing=True` (below).
 
 ISPD 2018 / 2019 contest placements against OpenROAD's `global_route` (`-congestion_iterations 30
 -allow_congestion`, adjustment 0) run by an older OpenROAD build (aarch64 docker image; not the image above). Its
@@ -480,7 +480,7 @@ Overflow is 0 on all of them. The dearer via only in the timed run (the plain ru
 slightly worse timing. Re-weighting after the timed run (time it, rip up the nets that became critical, from the
 timed run's state) gained nothing.
 
-The table compares it with cugr on 30 designs (at cugr's via cost). ORFS designs use the reference placements; the ICCAD 2025 designs use
+It was compared with cugr on 30 designs (at cugr's via cost); the table shows 15 of them. ORFS designs use the reference placements; the ICCAD 2025 designs use
 a `d.place()` placement. WNS and TNS come from `d.timing(routes=...)`, in ps:
 
 | design | WNS cugr / tdgr | TNS cugr / tdgr | vias tdgr vs cugr | WL | overflow cugr / tdgr |

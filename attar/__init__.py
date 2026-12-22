@@ -11,6 +11,9 @@ from .hub import fetch
 __all__ = ['Design', 'load', 'zoo', 'fetch', 'distill', 'Evaluator', '__version__']
 
 
-def __getattr__(name):                      # the 1.1 names (attar.timing, ...): deprecated, removed in 1.3
-    from ._alias import attribute
+def __getattr__(name):
+    if name == 'algo':                      # loaded on first use (it imports every engine)
+        import importlib
+        return importlib.import_module('attar.algo')
+    from ._alias import attribute           # the 1.1 names (attar.timing, ...): deprecated, removed in 1.3
     return attribute(name)

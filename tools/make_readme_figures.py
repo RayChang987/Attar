@@ -138,7 +138,7 @@ def attar_vs_tools(mode):
     # tools/bench_loop_vs_openroad.py); the larger designs (57k-121k cells and up), as the README says
     cards = [('Global routing', ('0.9%', 'wirelength error'), ('7–22×', 'faster than OpenROAD')),
              ('Timing, placement', ('0.33%', 'max WNS error'), ('21–54×', 'faster in a placement loop')),
-             ('Timing, global routes', ('exact', "on OpenROAD's routes"), ('7–16×', 'faster in a routing loop')),
+             ('Timing, global routes', ('exact', "on OpenROAD's routes"), ('6.5–16×', 'faster in a routing loop')),
              ('Power', ('0.06%', 'max power error'), ('1.4–2.8×', 'faster in a placement loop'))]
     fig = plt.figure(figsize=(9.6, 5.0), dpi=200)
     fig.patch.set_facecolor(t['surface'])

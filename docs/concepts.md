@@ -135,6 +135,6 @@ Every metric also takes explicit positions, so it works inside an optimizer loop
 Tensorized engines: they change the design. Each works as it is and can be replaced by your own; defaults may be tuned,
 and every parameter is a function argument. `global_place` (ePlace / DREAMPlace electrostatics),
 `legalize` (Abacus by row class, then the PDN steps above), `place` (both), `detailed_place` (OpenROAD dpo's moves,
-batched on any device), `cts`; for `before_fp`: `make_die`, `place_io`, `place_macros` (mixed-size GP, then macros on the
+batched on any device), `cts`, `global_route` (cugr, with `tdgr` and `hotspot`); for `before_fp`: `make_die`, `place_io`, `place_macros` (mixed-size GP, then macros on the
 grid that puts their pins on tracks; `packing=True` for block-level designs) and `floorplan` (all three).
-[features.md](features.md) has a line on each; timing, routing and edits are design methods ([api.md](api.md)).
+[features.md](features.md) has a line on each; timing, the OpenROAD-aligned routing and edits are design methods ([api.md](api.md)).

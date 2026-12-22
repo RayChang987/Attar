@@ -9,13 +9,14 @@ Inputs as attar.eval.route.router (the evaluation router, d.global_route()): Ope
 capacities, grt's pins (on-grid position and connection layer) and grt's Steiner trees (Prim-Dijkstra, alpha 0.3).
 Its routes are a GlobalRoutes as the evaluation router's: d.timing(routes=routes) times them.
 
-1. Cost model (CUGR 2.0's): per routing layer and gcell edge, a wire costs wl + short_l x logistic(slope x (capacity
-   - demand)) (short_l when the capacity is below one track) + history + present overflow (step 3); units: one gcell
-   of wire = 1 (CUGR's 0.5 per M2 pitch scaled by the gcell size), a via via_cost (CUGR's 4 in those units: 8 M2
-   pitches / gcell), short_l 500 x layer pitch / M2 pitch (CUGR's 500 per pitch^2 of short area, the wire width taken
-   as half the pitch). A via also pays via_area x the congestion part of the adjacent edges' cost on both its layers
-   (CUGR's min-area wire estimate; the IR has no min-area rule, so the fraction is a parameter, and vias add no
-   demand). Prefix sums along every track row make a straight wire's cost on any layer O(1).
+1. Cost model (CUGR 2.0's): per routing layer and gcell edge, a wire costs wl + short_l x logistic(slope x (capacity -
+   demand)) (short_l when the capacity is below one track) + history + present overflow (step 3); units: one gcell of
+   wire = 1 (CUGR's 0.5 per M2 pitch scaled by the gcell size), a via via_cost (default 1.5; CUGR's is 4 in those
+   units: 8 M2 pitches / gcell), short_l = short_cost (default 5; None: CUGR's 500 per pitch^2 of short area, the wire
+   width taken as half the pitch: 500 x layer pitch / M2 pitch). A via also pays via_area x the congestion part of the
+   adjacent edges' cost on both its layers (CUGR's min-area wire estimate; the IR has no min-area rule, so the fraction
+   is a parameter, and vias add no demand). Prefix sums along every track row make a straight wire's cost on any layer
+   O(1).
 2. 3D pattern routing: each net's tree rooted at its driver; each tree edge child -> parent takes one of K candidate
    paths of up to three legs (HVH with a middle column, VHV with a middle row; the two L-shapes, or a straight wire,
    first; Z-shapes and shifted straight runs within `margin` gcells in the rip-up stage). Dynamic programming over the
@@ -28,11 +29,12 @@ Its routes are a GlobalRoutes as the evaluation router's: d.timing(routes=routes
    negotiated as PathFinder: per round, in hashed batches, the batch's nets with a wire over an overflowing edge are
    ripped up and routed again with the augmented candidates against all the others, with history cost on overflowing
    edges and a present-overflow cost pres x (demand + 1 - capacity) whose weight grows per round.
-4. Maze (CUGR's third stage, on the full grid window instead of its sparsified one, on the CPU in worker processes),
-   when negotiation stalls: in hashed batches, nets still over an overflowing edge get a new tree: on the 2D view of
-   the present costs (per edge its cheapest layer's), within the pins' box widened by maze_margin, grown from the
-   root pin by shortest paths with a via's cost per bend (scipy Dijkstra over (gcell, direction) states); its pins,
-   branch points and bends are the nodes of the layer DP; then more negotiation.
+4. Maze (CUGR's third stage, on the full grid window instead of its sparsified one; on a GPU attar.algo.cugr_maze's
+   Triton sweeps, on the CPU in worker processes), when negotiation stalls: in hashed batches, nets still over an
+   overflowing edge get a new tree: on the 2D view of the present costs (per edge its cheapest layer's), within the
+   pins' box widened by maze_margin, grown from the root pin by shortest paths with a via's cost per bend (over (gcell,
+   direction) states; scipy's Dijkstra on the CPU); its pins, branch points and bends are the nodes of the layer DP;
+   then more negotiation.
 5. The result is the routing state of the lowest overflow seen (a maze round can make things worse: the next one
    starts from that state too).
 6. Routes: per leg a planar segment between gcell centers, per node / bend its via stack (unit vias, duplicates
@@ -41,7 +43,7 @@ Its routes are a GlobalRoutes as the evaluation router's: d.timing(routes=routes
    lam x its first-order change of the sinks' criticality-weighted Elmore delays (per layer r, c; per node the
    downstream weights and capacitance, the upstream resistance from the driver's), so critical nets take low-R
    layers and short paths; the weight decays over the rip-up rounds (decay) so they still yield to overflow.
-Not done (future work): a GPU maze (sweep / coarse-to-fine), CUGR's Steiner point movement and edge shifting, via
+Not done (future work): CUGR's Steiner point movement and edge shifting, via
 demand on the edges, incremental routing (previous=).
 """
 import time
@@ -766,6 +768,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         check_params(hotspot_params, 'cugr', hotspot)
     if rrr_batching not in ('hash', 'boxes'):
         raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
+    d.require('global_route', ignore=('placement',))           # (d.global_route also asks for a placement)
     t0 = time.time()
     dev = torch.device(device) if device is not None else d.device
     if warm is not None and warm.get('setup') is not None:     # (the same design and placement: its inputs)

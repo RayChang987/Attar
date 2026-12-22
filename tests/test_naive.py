@@ -8,7 +8,7 @@ from common import DEV, SMALL, MEDIUM, MACRO_DESIGNS, BOOKSHELF, need, attar, so
 from attar import _slow_loop  # noqa: E402
 
 
-class NaiveTest(unittest.TestCase):
+class EnginesTest(unittest.TestCase):
     def test_pava_pack_matches_sequential_abacus(self):
         from attar.algo.lg import _pack
         import random
@@ -229,7 +229,7 @@ class FloorplanTest(unittest.TestCase):
         edge = torch.stack([p[:, 0] - b[0], b[2] - p[:, 0], p[:, 1] - b[1], b[3] - p[:, 1]], 1).min(1).values
         self.assertLess(float(edge.abs().max()), 1e-3)
 
-    def test_naive_floorplan_writes_back_and_redistills(self):
+    def test_floorplan_writes_back_and_redistills(self):
         try:
             d = attar.load('before_fp/orfs_asap7/riscv32i', DEV, download=False)
         except FileNotFoundError:

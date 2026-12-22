@@ -1,6 +1,6 @@
 # Attar at a glance
 
-Attar loads placement and floorplanning benchmarks as PyTorch tensors, moves them with reference engines (or your
+Attar loads placement and floorplanning benchmarks as PyTorch tensors, moves them with its engines (or your
 code), and measures them the way OpenROAD and OpenSTA do, on a GPU or a CPU. This page says what that covers, how
 exact it is, how fast it is, and what it does not do. Every number links to the page that measured it.
 
@@ -44,8 +44,9 @@ against routed Innovus runs) on the same netlist and placement.
 
 The engines (`attar.algo`) give results to start from and to compare against: die sizing, IO and
 macro placement, B*-tree packing, global placement (ePlace / DREAMPlace style), legalization (Abacus, rail and PDN
-aware), detailed placement (ports of OpenROAD dpo's passes), clock tree synthesis, global routing (cugr:
-`d.global_route(engine='cugr')`), gate sizing, buffering, cloning and debuffering ([features.md](features.md)).
+aware), detailed placement (ports of OpenROAD dpo's passes), clock tree synthesis and global routing (cugr:
+`d.global_route(engine='cugr')`). Gate sizing, buffering, cloning and debuffering are design methods
+([features.md](features.md)).
 
 ## How fast
 

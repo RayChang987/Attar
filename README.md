@@ -57,7 +57,7 @@ cva6 WNS -195 → -75 ps, in 2.2 s.</sub>
 An idea, from your code or an AI agent's, is tested in seconds instead of an overnight P&R run, and the numbers can be trusted:
 each measure is checked against the tool it stands in for, on the same placement.
 
-<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/attar_vs_tools.png" alt="Four cards, accuracy in dark and speed in orange. Global routing: 0.9% wirelength error, 7-22x faster than OpenROAD. Timing with placement parasitics: 0.33% max WNS error, 21-54x faster in a placement loop. Timing on global routes: exact on OpenROAD's routes, 7-16x faster in a routing loop. Power: 0.06% max error, 1.4-2.8x faster in a placement loop" width="860"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/RayChang987/Attar/main/docs/images/attar_vs_tools.png" alt="Four cards, accuracy in dark and speed in orange. Global routing: 0.9% wirelength error, 7-22x faster than OpenROAD. Timing with placement parasitics: 0.33% max WNS error, 21-54x faster in a placement loop. Timing on global routes: exact on OpenROAD's routes, 6.5-16x faster in a routing loop. Power: 0.06% max error, 1.4-2.8x faster in a placement loop" width="860"></p>
 
 <p align="center"><sub>Accuracy in dark, speed in orange, against OpenROAD and OpenSTA on the larger designs; HPWL, legality, pin access and design rules are checked too. <a href="https://github.com/RayChang987/Attar/blob/main/docs/overview.md">How each was measured</a>.</sub></p>
 
@@ -93,8 +93,8 @@ Every design states the facts it has and where each came from, and every engine 
   ✅ cell_geometry     lef             12420 cells (12009 movable, 0 macros), 56 masters
   ✅ pdn               def             1815 wire and 4785 via shapes on M1, M2, M3
   ...
-  ❌ placement         12009 movable cells unplaced
-  -> only a placement is missing: place the design, then d.export("out.def")
+  ❌ placement         12009 movable cells unplaced  (snapshots: reference)
+  -> only a placement is missing: place the design (or restore a snapshot), then d.export("out.def")
 ```
 
 Docs: [at a glance](https://github.com/RayChang987/Attar/blob/main/docs/overview.md) ·

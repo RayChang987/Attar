@@ -4,8 +4,8 @@ For the maintainers. A release is a version on PyPI, a git tag, and (when the da
 
 1. **Version.** Set `__version__` in `attar/__init__.py` (the only place it lives) and add a section to
    `CHANGELOG.md`. The Colab notebooks install a pinned version (`!pip install -q attar==<version>` in
-   `examples/colab/*.ipynb`): pin the new one once it is on PyPI (with the import paths of that version), and the README's tests badge to the count of step 2 (in the three
-   READMEs). Numbers quoted in README*.md, docs/overview.md and docs/features.md come from docs/validation/: when a
+   `examples/colab/*.ipynb`): once the new version is on PyPI, pin it there and
+   move the notebooks to its import paths. Set the README's tests badge to the count of step 2 (in the three READMEs). Numbers quoted in README*.md, docs/overview.md and docs/features.md come from docs/validation/: when a
    validation page is regenerated, update them there too.
 2. **Check.** `ruff check attar tests tools examples experiments` and `python -m unittest discover -s tests` (with the
    local zoo) both pass.
@@ -21,7 +21,7 @@ For the maintainers. A release is a version on PyPI, a git tag, and (when the da
 6. **PyPI.** `twine upload dist/*`, then `git tag v<version> && git push origin v<version>`.
    On the first release, also refresh the zoo's card (it says `pip install attar`): `python tools/zoo_release.py`,
    then `hf upload RayChang987/attar-zoo zoo_hub/README.md README.md --repo-type dataset`.
-7. **Zoo** (only when it changed, e.g. after `tools/distill_routing.py --force` added `rm_pin`): `python tools/zoo_release.py`, then
+7. **Zoo** (only when it changed, e.g. after the routing facts were distilled again): `python tools/zoo_release.py`, then
    `hf upload-large-folder RayChang987/attar-zoo zoo_hub/ --repo-type dataset`. On the Hub arrays and large JSON
    are zstd-compressed (`<file>.zst`; `attar.fetch` decompresses); the upload does not delete stale files there
    (`hf repo-files delete`).
