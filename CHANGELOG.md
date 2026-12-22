@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Fixes
+- global routing after `d.resize` or a buffer insertion with a master the source did not use: the routing facts have no
+  shapes for it, so its pins were routed from their centers and it blocked no tracks, and the routes were not those of
+  the written design read again. `d.add_master_shapes(lefs)` gives the shapes from the cell LEFs; routing without them
+  now warns once. Designs without such masters route as before.
+
 ## 1.2.0
 
 The package is split in two; results are unchanged.
