@@ -557,6 +557,73 @@ class HotspotTest(unittest.TestCase):
         self.assertLess(hs3['overflow_3d'], hs3['overflow_3d_before'])
 
 
+class NeverWorseTest(unittest.TestCase):
+    """A region never comes back worse than its present routes: overflow first, then via_weight x vias + wire.
+    One piece on a 2 x 2 gcell, one layer region, joining (0, 0) and (1, 0): its present route the edge between them
+    (cost 2), the other candidate around the square (cost 6); no edge can overflow."""
+    W, H, L = 2, 2, 1
+    present = np.array([0])                          # (local edge ids: 0 / 1 horizontal at y 0 / 1, 2 / 3 vertical)
+    around = np.array([1, 2, 3])
+
+    def _cands(self):
+        return [{self.present.tobytes(): self.present, self.around.tobytes(): self.around}]
+
+    def test_program_keeps_present(self):
+        """The stage-1 answer at the present routes' overflow but costlier, and no stage-2 answer (its node limit):
+        the present routes, not the stage-1 answer."""
+        from unittest import mock
+        import scipy.optimize
+        W, H, L = self.W, self.H, self.L
+
+        def milp(c, **k):
+            K = k['integrality'].astype(bool).sum()
+            if np.any(c[:K]):                        # (stage 2: no solution within its node limit)
+                return mock.Mock(x=None)
+            x = np.zeros(len(c)); x[1] = 1           # (stage 1: overflow 0, the costlier candidate)
+            return mock.Mock(x=x)
+        big = np.full((L, H, W - 1), 9.0), np.full((L, H - 1, W), 9.0)
+        with mock.patch.object(scipy.optimize, 'milp', milp):
+            out = hotspot._select([(0, np.array([0, 1]), self.present)], self._cands(), np.zeros_like(big[0]),
+                                  np.zeros_like(big[1]), big[0], big[1], W, H, L, 2.0, 1.0, {}, work_limit=50)
+        self.assertTrue(np.array_equal(out[0], self.present))
+
+    def test_stage2_lower_overflow_kept(self):
+        """A stage-2 answer with less overflow than its start but a higher cost (stage 1 stopped short of the least
+        overflow: its node limit) is kept: overflow first, then cost."""
+        from unittest import mock
+        import scipy.optimize
+        W, H, L = self.W, self.H, self.L
+
+        def milp(c, **k):
+            K = k['integrality'].astype(bool).sum()
+            x = np.zeros(len(c))
+            x[1 if np.any(c[:K]) else 0] = 1         # (stage 1: the present route, overflow 1; stage 2: around, 0)
+            return mock.Mock(x=x)
+        ch, cv = np.full((L, H, W - 1), 9.0), np.full((L, H - 1, W), 9.0)
+        ch[0, 0, 0] = 0.0                            # (the present route's edge: no capacity)
+        with mock.patch.object(scipy.optimize, 'milp', milp):
+            out = hotspot._select([(0, np.array([0, 1]), self.present)], self._cands(), np.zeros_like(ch),
+                                  np.zeros_like(cv), ch, cv, W, H, L, 2.0, 1.0, {}, work_limit=50)
+        self.assertTrue(np.array_equal(out[0], self.around))
+
+    def test_region_keeps_present(self):
+        """A program answer with the region's exact overflow but costlier is not applied."""
+        from unittest import mock
+        W, H, L = self.W, self.H, self.L
+        dh = np.zeros((L, H, W - 1), np.int64); dh[0, 0, 0] = 1
+        job = dict(rid=0, W=W, H=H, L=L, nets=[(7, self.present, np.array([0, 1]))], seed=0, capped=False,
+                   ch=np.full((L, H, W - 1), 9.0), cv=np.full((L, H - 1, W), 9.0), dh=dh,
+                   dv=np.zeros((L, H - 1, W), np.int64), okh=np.ones((L, H, W - 1), bool),
+                   okv=np.ones((L, H - 1, W), bool), okh_l=np.ones(L, bool), okv_l=np.ones(L, bool), via_weight=2.0,
+                   cand_rounds=0, min_rounds=0, cg_rounds=0, slack=1, time_limit=1.0, hist=1.0, pres=1.0,
+                   pres_grow=1.5, wl_cap=None, work_limit=50, region_time=None, cg_tol=0.0)
+        with mock.patch.object(hotspot, '_select', lambda *a, **k: [self.around]):
+            _, out, _ = hotspot._solve_region(job)
+        self.assertEqual(out, {})
+        with mock.patch.object(hotspot, '_select', lambda *a, **k: [self.present]):
+            self.assertEqual(hotspot._solve_region(job)[1], {})
+
+
 class SteinerLimitTest(unittest.TestCase):
     def test_bounded_search_same_trees(self):
         """The Steiner steps' distance-limited Dijkstra (raised until a terminal is reached) gives the trees of the

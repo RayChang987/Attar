@@ -19,8 +19,9 @@
 5. Selection: an integer program (HiGHS, scipy.optimize.milp) picks one candidate per piece: first the least
    overflow on the region's edges (ceil(demand - capacity) is demand - floor(capacity) for integer demand: linear),
    then, with that overflow, the least via_weight x vias + wire (gcells, plus one per straight run as the routes'
-   wirelength counts a segment). The present routes are always a candidate, and a region whose exact overflow would
-   rise keeps them: a region never gets worse.
+   wirelength counts a segment). The present routes are always a candidate, and the answer is never worse than them
+   in that order (at a tie, the present routes); a region that would not get better, exact overflow first, then
+   via_weight x vias + wire of its changed nets, keeps them: a region never gets worse.
 Dependencies: numpy and scipy (>= 1.10: milp's node_limit and mip_rel_gap) only. Regions are solved in worker processes (spawned:
 a script calling it needs the `if __name__ == '__main__':` guard).
 6. Rounds while the overflow goes down. The repaired nets' routes are rebuilt from their unit wires and vias (straight
@@ -404,20 +405,24 @@ def _solve_region(job):
             if len(raw[net]) == len(inc_all):
                 continue
         out[net] = [sel[ci] for ci, _ in lst]
-    # the region's overflow, exact, before and after (the changed nets' wires once per edge, the others' as they
-    # were): a region that would get worse (the program's limits) keeps its routes
+    # the region before and after, exact, in the program's order: overflow (the changed nets' wires once per edge,
+    # the others' as they were), then the changed nets' cost (via_weight x vias + wire, their wires as they were
+    # before, once per edge after); a region that would not get better (the program's limits) keeps its routes
     ah, av = dh.copy(), dv.copy()
-    for net, edges, _ in job['nets']:
+    c_before = c_after = 0.0
+    for net, edges, terms in job['nets']:
         if net not in out:
             continue
         e_pl = edges[edges < NH + NV]
         np.subtract.at(ah.reshape(-1), e_pl[e_pl < NH], 1)
         np.subtract.at(av.reshape(-1), e_pl[e_pl >= NH] - NH, 1)
         u = np.unique(np.concatenate(out[net]))
+        c_before += _cost(edges, W, H, L, terms.tolist(), vw)[3]
+        c_after += _cost(u, W, H, L, terms.tolist(), vw)[3]
         u = u[u < NH + NV]
         np.add.at(ah.reshape(-1), u[u < NH], 1)
         np.add.at(av.reshape(-1), u[u >= NH] - NH, 1)
-    if ov_of(ah, av) > ov_of(dh, dv):
+    if out and (ov_of(ah, av), c_after) >= (ov_of(dh, dv), c_before):
         out = {}
     info['t'] = time.time() - t0
     return job['rid'], out, info
@@ -585,18 +590,23 @@ def _select(comms, cands, bh, bv, ch, cv, W, H, L, vw, time_limit, info, cg_roun
                    options={'node_limit': int(work_limit), 'mip_rel_gap': 0.0, 'disp': False} if work_limit is not None
                    else {'time_limit': float(max(tl / 2, 0.5)), 'mip_rel_gap': 0.0, 'disp': False})
         if res.x is None:
-            return None, o_s.sum()
+            return None, o_s.sum(), o_s.sum()
         x = (res.x[:K] > 0.5).astype(np.float64)
         o = np.clip(np.bincount(er, weights=x[ec], minlength=R) - rhs, 0, None)
         if np.bincount(cpiece, weights=x, minlength=C).min() < 1 or o.sum() > o_s.sum() or \
-                (stage == 2 and (x @ ccost > start @ ccost)):
-            x, o = start, o_s                       # (a time limit's worse answer: the start)
-        return x, o.sum()
-    x1, ov1 = solve(1, None, x0)
+                (stage == 2 and (o.sum(), x @ ccost) > (o_s.sum(), start @ ccost)):
+            x, o = start, o_s                       # (a time limit's worse answer, overflow then cost: the start)
+        return x, o.sum(), o_s.sum()
+    x1, ov1, ov0 = solve(1, None, x0)
     if x1 is None:                                   # (no solution within the time limit: the start)
         x1 = x0                                      # (ov1: the start's)
-    x2, ov2 = solve(2, ov1, x1)
-    x = x2 if x2 is not None and ov2 <= ov1 else x1
+    # the answers in the program's order, overflow then cost; at a tie the earlier one (the present routes first):
+    # stage 1 only bounds the overflow, so at the present routes' overflow its answer can cost more than they do
+    best = min([(ov0, x0 @ ccost, 0, x0), (ov1, x1 @ ccost, 1, x1)], key=lambda t: t[:3])
+    x2, ov2, _ = solve(2, ov1, best[3])
+    if x2 is not None:
+        best = min([best, (ov2, x2 @ ccost, 2, x2)], key=lambda t: t[:3])
+    x = best[3]
     out = [None] * C
     for k in np.nonzero(x > 0.5)[0]:
         out[cpiece[k]] = cols[k]

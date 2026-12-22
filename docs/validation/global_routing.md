@@ -544,7 +544,8 @@ violating nets bounds it: riscv32i-mock-sram -63 to -23 ps, pci_bridge32 -820 to
 **Hotspot repair** (`hotspot=True`, 1.1.4; off by default; `attar.naive.hotspot.repair`). After routing, while
 overflow remains: the overflowing gcell edges grouped into disjoint regions; in each, its nets on full edges
 re-solved inside it, pins and border crossings fixed, by an integer program over candidate trees (least overflow,
-then vias and wire); a region never gets worse. On designs with static timing the critical nets keep their routes
+then vias and wire); a region never gets worse (since 1.1.9 in that order: it keeps its routes unless its exact overflow,
+or at the same overflow its changed nets' via_weight x vias + wire, goes down). On designs with static timing the critical nets keep their routes
 and a WNS / TNS guard checks the result. Zoo designs with overflow after cugr, in the wall-clock mode: `hotspot_params={'work_limit':
 None, 'time_budget': 1800}` (so `cg_rounds` 10, `time_limit=20` s per program, `work_budget` None (its default in
 this mode since 1.1.5), `region_time=None`, the other parameters their defaults; from 1.1.5 on the closest setting, not bit for bit), GB10 (1.1.1 base; spot checks on 1.1.4 match; the default `work_limit=50` gives other numbers):
@@ -642,6 +643,50 @@ are 1.8-3.3x the sweep's above). 1.1.8 counts the first round's pieces only up t
 | ispd2015_mgc_matrix_mult_b | f99f8546076c | 842.6 s | 847.3 s |
 | ispd2015_mgc_edit_dist_a | 182cd40d141d | 1292.1 s | 1310.5 s |
 | iccad2025_netcard_fast (posdir) | 4217b3e335fd | 3722.2 s | 3715.6 s |
+
+1.1.9 default against 1.1.8 default (`release-1.1.8`), the same 28 designs and settings as the 1.1.8 table (cugr's
+seed-0 routes, `work_limit=50`, `cg_pieces=4000`, `cg_tol=0.02`). 1.1.9 fixes the region program's fallback: before,
+stage 2 started from the stage-1 answer and fell back to it, and the region was kept at equal overflow; so a region
+could come back with the same overflow and more vias or wire. Each pair ran one after the other on one host (netcard_fast, test5,
+pci_bridge32_b, mempool_tile_wrap and the asap7 aes / ibex / jpeg on GB10, the others on a second GB10-class host, one
+job at a time); WL in um; Δ against 1.1.8; route hashes as in the table above (1.1.8's equal those measured for its
+table). 14 of 28 keep their routes bit for bit; overflow is lower on edit_dist_a (-47) and matrix_mult_b (-6), one
+higher on des_perf_a, the same on the other 25; WL and vias move by at most 0.03%, either way (a region is never worse when it is solved,
+but the later rounds then start from other routes). Times are the same within noise
+except des_perf_a: 105 s instead of 67 s, in three runs of each (104-105 s against 67 s); its rounds 0-5 take the
+same time, and its slowest region in round 6, on other routes than 1.1.8's there, takes 48 s instead of 12 s. The
+wall-clock mode (`work_limit=None`) has the same fix; its rows above were measured before it, and were not run again:
+
+| design | first-round pieces | 1.1.8: overflow / WL / vias / s | 1.1.9: overflow (Δ) / WL Δ / vias Δ / s | route hash 1.1.8 -> 1.1.9 |
+|---|---|---|---|---|
+| ns3k_pl_u80_bp_quad | 318712 | 1216342 / 34303295 / 10166853 / 171 s | 1216342 (+0) / +0 / +0 / 171 s | same (ca19e9c1eef2) |
+| ispd2015_mgc_superblue12 (posdir) | 147391 | 78611 / 40881783 / 9215808 / 164 s | 78611 (+0) / -8 / +0 / 173 s | 8cf248556553 -> d65517181abe |
+| iccad2025_netcard_fast (posdir) | 102822 | 105815 / 4014122 / 2864249 / 1618 s | 105815 (+0) / +10 / -30 / 1637 s | 4217b3e335fd -> 58680088494e |
+| ispd2015_mgc_edit_dist_a | 31751 | 67687 / 5565540 / 593433 / 392 s | 67640 (-47) / -27 / -27 / 382 s | 182cd40d141d -> a3698a5fb19b |
+| ispd2015_mgc_matrix_mult_b | 14626 | 4917 / 4281873 / 552731 / 296 s | 4911 (-6) / -75 / +25 / 305 s | f99f8546076c -> ad19857c4d9a |
+| ispd2015_mgc_fft_b | 7369 | 2907 / 1186077 / 137377 / 27 s | 2907 (+0) / -273 / +20 / 27 s | fa0341b11996 -> cd1b3d1a6f65 |
+| ispd2015_mgc_des_perf_a | 6802 | 7637 / 2814975 / 429064 / 67 s | 7638 (+1) / +231 / +52 / 105 s | 954633471626 -> 1c90c5fc7479 |
+| ispd2015_mgc_matrix_mult_c (posdir) | 2781 | 1031 / 3809643 / 552042 / 14 s | 1031 (+0) / -51 / -16 / 14 s | 81f8b14f1601 -> 29b13cba7b6a |
+| ispd2015_mgc_matrix_mult_a (posdir) | 2468 | 1311 / 4218354 / 558241 / 17 s | 1311 (+0) / -99 / -5 / 17 s | ca927931acca -> 7f02f36d5293 |
+| ispd2015_mgc_pci_bridge32_a | 2385 | 1132 / 738993 / 111774 / 51 s | 1132 (+0) / +0 / +0 / 50 s | same (b1d2784203c2) |
+| iccad2025_NV_NVDLA_partition_c (posdir) | 1791 | 3 / 2784910 / 1345960 / 18 s | 3 (+0) / -88 / -28 / 18 s | 06e8f9e17448 -> 6a94e59d018b |
+| ispd2019_test4 | 1033 | 242 / 6319857 / 243640 / 13 s | 242 (+0) / -117 / -51 / 13 s | 1c9edb200731 -> b3b39f9d83e3 |
+| before_fp orfs_nangate45_swerv_wrapper | 942 | 32478 / 179874 / 215986 / 176 s | 32478 (+0) / +29 / +8 / 177 s | 7bdc66e0b5ce -> 0795cd6ffda2 |
+| before_fp orfs_nangate45_bp_multi_top | 800 | 79753 / 303245 / 255747 / 47 s | 79753 (+0) / +0 / +0 / 48 s | same (3682dc624501) |
+| before_fp orfs_nangate45_bp_be_top | 722 | 30100 / 127169 / 145459 / 34 s | 30100 (+0) / +0 / +0 / 34 s | same (f9525407525c) |
+| ispd2015_mgc_fft_a (posdir) | 585 | 166 / 1051077 / 132764 / 7 s | 166 (+0) / -3 / -1 / 7 s | acfd78d974a7 -> b3285fcf1e65 |
+| ispd2015_mgc_pci_bridge32_b (posdir) | 563 | 116 / 1010931 / 119966 / 4 s | 116 (+0) / -3 / +0 / 4 s | 6da59fa1432a -> 661580e910dc |
+| iccad2025_NV_NVDLA_partition_c | 522 | 0 / 2538265 / 1306794 / 6 s | 0 (+0) / +0 / +0 / 6 s | same (a6548922438d) |
+| ispd2019_test5 | 464 | 202 / 1105773 / 55260 / 4 s | 202 (+0) / +9 / +0 / 4 s | 36af5ed583f6 -> 3bc207569dc8 |
+| before_fp orfs_asap7_riscv32i | 415 | 2724 / 7093 / 14004 / 19 s | 2724 (+0) / +0 / +0 / 19 s | same (817c6bd5a1d4) |
+| before_fp orfs_asap7_aes | 400 | 869 / 1125 / 13422 / 6 s | 869 (+0) / +0 / +0 / 6 s | same (850de79728de) |
+| before_fp orfs_asap7_ibex | 400 | 5335 / 5470 / 33733 / 7 s | 5335 (+0) / +0 / +0 / 7 s | same (3ee70cf8b981) |
+| before_fp orfs_asap7_jpeg | 400 | 5966 / 6915 / 77586 / 6 s | 5966 (+0) / +0 / +0 / 6 s | same (f7e897b03c10) |
+| before_fp orfs_asap7_tinyRocket | 400 | 5295 / 5784 / 51357 / 9 s | 5295 (+0) / +0 / +0 / 10 s | same (5d334b274514) |
+| before_fp orfs_nangate45_ariane136 | 400 | 44675 / 213849 / 433459 / 10 s | 44675 (+0) / +0 / +0 / 10 s | same (4c31717daa49) |
+| ispd2015_mgc_superblue11_a | 138 | 0 / 42945430 / 5648792 / 11 s | 0 (+0) / +0 / +0 / 11 s | same (1341f4382f12) |
+| iccad2025_mempool_tile_wrap | 18 | 0 / 1467411 / 1159573 / 2 s | 0 (+0) / +0 / +0 / 2 s | same (fa3c0d9374dc) |
+| ispd2019_test10 | 2 | 16 / 34495978 / 7477029 / 55 s | 16 (+0) / +0 / +0 / 53 s | same (dce3cfd2fa7e) |
 
 With `timing=True, hotspot=True`: netcard_fast overflow -58 to -60% (vias -4.0 to -5.8%, WL +0.03 to +0.26%, WNS
 the same), bp_quad -25% (TNS -10%), NV_NVDLA_partition_c 1 / 4 / 4 -> 0 / 0 / 4. Routes without overflow are not

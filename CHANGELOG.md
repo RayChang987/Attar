@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.9
+
+Fixes
+- naive.hotspot: a region's integer program could return routes with the present routes' overflow but more vias or
+  wire, and the region kept them. Stage 2 (least via_weight x vias + wire at the stage-1 overflow) started from the
+  stage-1 answer, which only bounds the overflow, and fell back to it when it found no better answer within its
+  limits; the region check then compared the exact overflow only. Now the program's answers (the present routes,
+  stage 1's, stage 2's) are compared in the program's order, overflow then cost, at a tie the present routes; and a
+  region keeps its routes unless its exact overflow, or at the same overflow its changed nets' via_weight x vias +
+  wire, goes down. The default routes change: on the 28 designs of the 1.1.8 table, 14 keep their routes bit for
+  bit, overflow is lower on edit_dist_a (67687 -> 67640) and matrix_mult_b (4917 -> 4911), 7637 -> 7638 on
+  des_perf_a, the same on the others; WL and vias move by at most 0.03% either way (later rounds start from other
+  routes). des_perf_a takes 105 s instead of 67 s (one region of round 6 on other routes: 48 s instead of 12 s); the
+  others the same time within noise (docs/validation/global_routing.md, 1.1.9 table). The wall-clock mode
+  (`work_limit=None`) has the same fix. Stage 2 itself now falls back to its start only when its answer is worse in
+  that order, overflow then cost: before, a stage-2 answer with less overflow but a higher cost than its start (stage
+  1 stopped short of the least overflow by its node limit) was dropped. On the 28 designs this changes no route (route
+  hashes as in the 1.1.9 table). Tests: `NeverWorseTest` (each check fails on 1.1.8; the stage-2 one also on 1.1.9's
+  first version).
+
 ## 1.1.8
 
 Changes
