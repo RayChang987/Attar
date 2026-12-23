@@ -768,7 +768,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
         check_params(hotspot_params, 'cugr', hotspot)
     if rrr_batching not in ('hash', 'boxes'):
         raise ValueError("cugr: rrr_batching must be 'hash' or 'boxes', not %r" % (rrr_batching,))
-    d.require('global_route', ignore=('placement',))           # (d.global_route also asks for a placement)
+    d.require('global_route', ignore=('placement',) if pos is not None else ())
     t0 = time.time()
     dev = torch.device(device) if device is not None else d.device
     if warm is not None and warm.get('setup') is not None:     # (the same design and placement: its inputs)

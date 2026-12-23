@@ -42,6 +42,16 @@ def components(rt):
     return np.bincount(pairs[:, 0], minlength=n)
 
 
+class NeedsPlacementTest(unittest.TestCase):
+    def test_unplaced_design_raises_as_the_method_does(self):
+        from attar.facts import MissingFacts
+        d = need('before_fp/orfs_asap7/aes')             # not placed yet
+        self.assertFalse(d.has('placement'))
+        for f in (lambda: algo.global_route(d, verbose=False), lambda: d.global_route(engine='cugr', verbose=False)):
+            with self.assertRaises(MissingFacts):
+                f()
+
+
 class CugrTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -117,11 +127,12 @@ class CugrTest(unittest.TestCase):
         it equals an earlier saved best (gcd at its loaded placement, one maze round, two settings: a different state of that overflow
         was saved first; reselect starts from the state now, as cugr without it ends there)."""
         d = need(GCD)                                   # (its own placement, not the reference one)
+        pos = d.pos.clone()                             # (given: gcd as loaded counts as not placed)
         for adj, it, mi in ((0.7, 0, 1), (0.6, 2, 3)):
             kw = dict(verbose=False, adjustment=adj, batches=1, iterations=it, maze_rounds=1, maze_iterations=mi,
                       maze_patience=0, maze_stall=0)
-            r0, s0 = algo.global_route(d, **kw)
-            r1, s1 = algo.global_route(d, reselect=2, reselect_kw={'margins': ()}, **kw)
+            r0, s0 = algo.global_route(d, pos=pos, **kw)
+            r1, s1 = algo.global_route(d, pos=pos, reselect=2, reselect_kw={'margins': ()}, **kw)
             self.assertEqual(s1['overflow_3d'], s0['overflow_3d'])
             self.assertTrue(np.array_equal(r1.seg, r0.seg) and np.array_equal(r1.seg_net, r0.seg_net))
 

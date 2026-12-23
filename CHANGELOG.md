@@ -12,7 +12,7 @@ The package is split in two; results are unchanged.
   names stay: fact provenance (`naive:...`), snapshots (`naive_gp`) and `GlobalRoutes.source`.
 - The C++ helpers and changed Triton kernels are compiled once more on first use.
 - `algo.global_route` on a design without the routing facts raises `MissingFacts` (it was an `IndexError`), as
-  `d.global_route` does.
+  `d.global_route` does; also on an unplaced design when `pos` is not given (it routed the positions as loaded).
 - The Colab notebooks still install 1.1.1 from PyPI and use its import paths.
 
 ## 1.1.10
