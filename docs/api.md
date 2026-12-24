@@ -36,7 +36,7 @@ environment variables.
 | `pin_names(pins=None)`, `pin_index(names)`, `cell_index(names)` | names as OpenSTA prints them, and back to indices |
 | `timing(pos=None, crpr=True, routes=None)`, `timing_report(pos=None, endpoints=10, path=True)` | static timing as OpenSTA, placement parasitics or (`routes=`) global-routing parasitics; a re-time redoes only the nets that changed, and on the GPU only the timing cone they reach (bit for bit a full run). Returns a `TimingResult` (below) |
 | `gr_overflow(pos=None, adjustment=None, maps=False)` | global-routing overflow: RUDY demand against OpenROAD's gcell capacities |
-| `global_route(pos=None, verbose=True, previous=None, engine=None, timing=False, **kw)` | `(routes, stats)`: OpenROAD's gcell grid, pins and Steiner trees; `previous=routes` reroutes only the nets that moved; `engine='cugr'`: the routing engine `attar.algo.global_route`; `timing=True`: timing-driven, on the cugr engine (it implies `engine='cugr'`) ([Global routing](#global-routing)) |
+| `global_route(pos=None, verbose=True, previous=None, engine=None, timing=False, **kw)` | `(routes, stats)`: OpenROAD's gcell grid, pins and Steiner trees; `previous=routes` reroutes only the nets that moved; `engine='cugr'`: the routing engine `attar.algo.global_route`; `timing=True`: timing-driven, on the cugr engine (it implies `engine='cugr'`) ([Global routing](#global-routing)); `engine='instantgr'`: InstantGR 2.0's flow ([instantgr](instantgr.md)) |
 | `add_master_shapes(lef_paths)` | the pin and OBS shapes of the cell LEFs, for masters that `resize()` or an edit added and the source did not use: `d.add_master_shapes(['cells_R.lef', 'cells_L.lef'])` before `global_route()`. Without them such pins are routed from their centers (a warning says so) and the routes can differ from those of the written design |
 | `drv(pos=None)` | max slew, capacitance and fanout per pin, as OpenSTA `report_check_types` |
 | `power(pos=None)` | internal, switching and leakage power per instance, as OpenROAD `report_power` |
@@ -99,6 +99,8 @@ another gcell or layer (a full route when more than `max_changed` of the nets ch
 router: aligned with OpenROAD's grt so that its overflow, wirelength and slacks score a placement as OpenROAD's would.
 `engine='cugr'` runs the global routing engine `attar.algo.global_route` instead (below), to change the routes
 rather than score them; `previous=` is the evaluation router's only (a ValueError with `engine='cugr'`).
+`engine='instantgr'` runs `attar.algo.instantgr.global_route`, InstantGR 2.0's flow ([instantgr](instantgr.md)); no
+`previous=` either.
 `timing=True` runs the timing-driven cugr engine (`attar.algo.tdgr.route`, below); it implies `engine='cugr'`, and
 `engine='pattern'` with it is a ValueError.
 
@@ -294,5 +296,5 @@ Two things to check besides the imports:
 | `attar/eval/timing/` | `sta.py` (the `Timer`: lifecycle and runs) with its parts `graph.py`, `wires.py`, `prepare.py`, `propagate.py`, `tables.py`, `clocks.py`, `result.py` (`TimingResult`); `incremental.py`, `cpu_inc.py` (cone re-timing), `inplace.py` (netlist edits), `crpr.py`, `drv.py`, `power.py`, `dmp*.py` (delay calculation), `steiner*.py`, `grpar.py` (parasitics), `sizing.py`, `ir.py`, `library.py` (the timing fact); `csrc/` C++ |
 | `attar/eval/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/eval/rules/` | routing capacity, rail parity, PDN blockages, pin access |
-| `attar/algo/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
+| `attar/algo/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing; `instantgr/`: [instantgr](instantgr.md)) |
 | `attar/naive/`, `timing/`, `route/`, `rules/`, `evaluator.py`, `metrics.py` | the 1.1 import paths (`_alias.py`): deprecated, removed in 1.3 |

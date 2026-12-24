@@ -31,7 +31,7 @@ __all__ = ['floorplan', 'make_die', 'place', 'place_io', 'place_macros', 'global
 
 
 def __getattr__(name):                      # the engines' modules named in docs/api.md, loaded on first use
-    if name in ('tdgr', 'hotspot', 'cugr_reselect'):
+    if name in ('tdgr', 'hotspot', 'cugr_reselect', 'instantgr'):
         import importlib
         return importlib.import_module('attar.algo.' + name)
     raise AttributeError('module %r has no attribute %r' % (__name__, name))
