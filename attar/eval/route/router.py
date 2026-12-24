@@ -546,6 +546,8 @@ def global_route(d, *args, engine=None, timing=False, **kw):
     engine: 'pattern' (the default): this module, the evaluation router, aligned with OpenROAD's grt (its pins, trees,
     capacities and routes; _route_pattern's arguments). 'cugr': the global routing engine attar.algo.global_route
     (CUGR-style 3D routing: much less overflow and fewer vias, routes of its own; its arguments by keyword).
+    'instantgr': attar.algo.instantgr (InstantGR 2.0's flow: CUGR 2.0's first two stages, once each, on conflict-free
+    batches, with subnets and flexible layer transitions; cugr's inputs, cost model and layer DP; docs/instantgr.md).
     timing=True: timing-driven global routing on the cugr engine (attar.algo.tdgr.route; it implies engine='cugr',
     and engine='pattern' with it is an error): plain cugr, static timing on its routes, then cugr again with each wire
     and via of the critical nets also costing its change of their sinks' weighted Elmore delay (needs the design's
@@ -593,8 +595,13 @@ def global_route(d, *args, engine=None, timing=False, **kw):
         kw.pop('previous', None)
         from ...algo.cugr import global_route as cugr_route
         return cugr_route(d, *args, **kw)
+    if engine == 'instantgr':
+        if kw.pop('previous', None) is not None:
+            raise ValueError("global_route(engine='instantgr') does not route incrementally")
+        from ...algo.instantgr import global_route as instantgr_route
+        return instantgr_route(d, *args, **kw)
     if engine != 'pattern':
-        raise ValueError("global_route: engine is 'pattern' or 'cugr', not %r" % (engine,))
+        raise ValueError("global_route: engine is 'pattern', 'cugr' or 'instantgr', not %r" % (engine,))
     hotspot, hp = kw.pop('hotspot', False), kw.pop('hotspot_params', None)
     if hp:
         from ...algo.hotspot import check_params
