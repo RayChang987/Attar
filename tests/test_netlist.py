@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from common import DEV, MEDIUM, need, attar, source_lefs
-from attar import naive, netlist
+from attar import algo, netlist
 from attar.io.deffile import read_def
 from attar.io.distill import D_OUT
 
@@ -61,7 +61,7 @@ class NetlistEditTest(unittest.TestCase):
         T = d.timing().timer
         pb = [int(e.pin_map[P]), int(e.pin_map[P + 1])]                          # the buffer's A and Y
         self.assertGreater(float(T.amax[pb[1]].max()), float(T.amax[pb[0]].max()))
-        naive.legalize(d, verbose=False)                                  # the buffer goes onto the rows
+        algo.legalize(d, verbose=False)                                  # the buffer goes onto the rows
         self.assertTrue(attar.Evaluator(d).legality()['legal'])
         with tempfile.TemporaryDirectory() as t:
             d.export(t + '/buf.def')
@@ -306,7 +306,7 @@ class DebufferTest(unittest.TestCase):
         self.assertEqual(int(d.movable.sum()), n0 - n['buffers'] - n['inverters'])
         rm = torch.as_tensor((d.raw['c_flags'] & REMOVED) != 0, device=d.device)
         self.assertFalse(bool(d.placed[rm].any()))
-        naive.place(d, gp_args={'max_iters': 300})                  # engines skip the tombstones
+        algo.place(d, gp_args={'max_iters': 300})                  # engines skip the tombstones
         self.assertTrue(attar.Evaluator(d).legality()['legal'])
         with self.assertRaises(ValueError):
             with d.edit() as e:

@@ -1,4 +1,4 @@
-"""The hotspot repair post-pass (attar.naive.hotspot.repair, global_route(hotspot=True))."""
+"""The hotspot repair post-pass (attar.algo.hotspot.repair, global_route(hotspot=True))."""
 import json
 import os
 import time
@@ -8,9 +8,9 @@ import numpy as np
 
 from common import need
 
-from attar import route
-from attar.naive import hotspot
-from attar.timing import grpar
+from attar.eval import route
+from attar.algo import hotspot
+from attar.eval.timing import grpar
 
 GCD = 'after_fp/orfs_asap7/gcd'
 ADJ = 0.8                    # a capacity reduction under which a short routing leaves overflow on gcd
@@ -58,7 +58,7 @@ class HotspotTest(unittest.TestCase):
         self.assertGreater(hs['nets_changed'], 0)
         self.assertTrue(hs['rounds'])
         # the stats are those of the routes returned
-        g, h3, v3 = __import__('attar.rules.routing', fromlist=['capacity']).capacity(self.d, adjustment=ADJ)
+        g, h3, v3 = __import__('attar.eval.rules.routing', fromlist=['capacity']).capacity(self.d, adjustment=ADJ)
         U = hotspot._to_units(self.rt2, g)
         L = g['layers'][1] + 1
         dh, dv = hotspot._demand(U, L, g['nx'], g['ny'])

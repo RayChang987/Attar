@@ -1,6 +1,6 @@
-"""Incremental re-timing (attar.timing.incremental): after cells move, re-timing only the cone of the nets whose
+"""Incremental re-timing (attar.eval.timing.incremental): after cells move, re-timing only the cone of the nets whose
 parasitics changed gives a full run's result bit for bit, with the sweep on the CPU (CpuSweep) and on the GPU (GPU
-timers only: the CPU path always runs in full). After a netlist edit the timer follows in place (attar.timing.inplace)
+timers only: the CPU path always runs in full). After a netlist edit the timer follows in place (attar.eval.timing.inplace)
 and gives what a new timer gives, bit for bit."""
 import unittest
 
@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from common import MEDIUM, attar
-from attar.timing.sta import Timer
+from attar.eval.timing.sta import Timer
 
 
 def _gpu(name):
@@ -125,7 +125,7 @@ def _data_net(d, e, rng):
 
 class InPlaceEditTest(unittest.TestCase):
     """insert_buffer, clone, and a buffer removed: the timer is not rebuilt, and its timing is a new timer's: on the
-    GPU the CPU engine follows the edit (the levels and stages dropped: attar.timing.inplace.update_light) and
+    GPU the CPU engine follows the edit (the levels and stages dropped: attar.eval.timing.inplace.update_light) and
     re-times the cone; a full run then rebuilds them; on the CPU every structure is updated."""
 
     def _check(self, d):
@@ -221,7 +221,7 @@ class InPlaceEditTest(unittest.TestCase):
     def test_drv_after_an_edit(self):
         """DRV after an in-place edit (pins renumbered, the timer kept) is a new timer's (its per-pin limits were
         the timer's from before the edit: a pin-count mismatch)."""
-        from attar.timing.drv import check
+        from attar.eval.timing.drv import check
         for dev in ['cpu'] + (['cuda'] if torch.cuda.is_available() else []):
             try:
                 d = attar.load(MEDIUM, dev, download=False).restore('reference')

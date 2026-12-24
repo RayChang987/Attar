@@ -6,9 +6,9 @@ from the facts it has: capabilities(), missing(capability), require(capability).
 Coordinates in microns (float32); `scale` = 1 / dbu.
 
 The Design holds the state and answers questions about it; the larger jobs live in their own modules and are reached
-through its methods: status.py (status, summary), io/export.py (DEF write-back), timing/ (sta.py timing, sizing.py
-resize, drv.py, power.py), netlist.py (edit: buffers, clones, nets), rules/routing.py (GROV), route/ (global
-routing), viz.py (plot), naive/ (engines)."""
+through its methods: status.py (status, summary), io/export.py (DEF write-back), eval/timing/ (sta.py timing, sizing.py
+resize, drv.py, power.py), netlist.py (edit: buffers, clones, nets), eval/rules/routing.py (GROV), eval/route/ (global
+routing), viz.py (plot), algo/ (engines)."""
 import copy
 import difflib
 import gzip
@@ -21,9 +21,10 @@ import numpy as np
 import torch
 
 from .io import export as _export, st
-from . import metrics as M, paths
+from .eval import metrics as M
+from . import paths
 from .gpu import explain_oom
-from .timing import sizing as _sizing
+from .eval.timing import sizing as _sizing
 from . import orient as _orient
 from .io.distill import ASIDE, FIXED, MACRO, N_CLOCK, PLACED, TERMINAL, PHYSICAL  # noqa: F401
 from .facts import BLOCKED, CAPABILITIES, FACTS, MissingFacts, infer_facts, upgrade_facts
@@ -70,7 +71,7 @@ class Design:
         with open(os.path.join(path, 'manifest.json')) as f:
             self.manifest = json.load(f)
         self._names = None
-        self._timer = None                    # attar.timing.sta.Timer, built by the first timing()
+        self._timer = None                    # attar.eval.timing.sta.Timer, built by the first timing()
         self._gr_timer = None                 # (routes, Timer) of the last timing(routes=...)
         self._cell_id = None                  # instance name -> index, built by the first lookup by name
         self.dropped = {}                     # facts an engine made stale: {fact: why}
@@ -425,18 +426,18 @@ class Design:
         self._floorplan_changed('die and rows made by %s' % provenance)
         return released
 
-    # -- shortcuts to the Naive engines ---------------------------------------------------------------------------
+    # -- shortcuts to the engines ---------------------------------------------------------------------------------
     def floorplan(self, utilization=None, aspect_ratio=1.0, verbose=True, **kw):
         """Make the floorplan: a new die for the given utilization (std-cell area / (core - macro area)) and aspect
         ratio (height / width), if given; then place whatever is missing: IO pins, macros. Shortcut to
-        attar.naive.floorplan; the answers become facts (floorplan.die, rows, floorplan.io, floorplan.macros)."""
-        from .naive import floorplan
+        attar.algo.floorplan; the answers become facts (floorplan.die, rows, floorplan.io, floorplan.macros)."""
+        from .algo import floorplan
         return floorplan(self, utilization=utilization, aspect_ratio=aspect_ratio, verbose=verbose, **kw)
 
     @explain_oom('d.place')
     def place(self, verbose=True, **kw):
-        """Place the standard cells: global placement, then legalization (attar.naive.place)."""
-        from .naive import place
+        """Place the standard cells: global placement, then legalization (attar.algo.place)."""
+        from .algo import place
         return place(self, verbose=verbose, **kw)
 
     # -- geometry -----------------------------------------------------------------------------------------------------
@@ -528,7 +529,7 @@ class Design:
         ORFS's own macro placement moved 24 dbu off the M4 tracks gave 12 unroutable nets). The residue most of a
         macro's pins agree on wins (ties: the smallest). Without it (and on an axis no pin constrains) the site /
         row grid from the core origin, or the database grid without rows. Everything comes from the IR. Orientation
-        N only (as Naive places macros). Sets self.macro_grid_source ('tracks' or 'rows').
+        N only (as algo.place_macros places macros). Sets self.macro_grid_source ('tracks' or 'rows').
         Returns (step (2,), offsets (len(mac), 2)) as tensors."""
         dev = self.device
         n = len(mac)
@@ -611,16 +612,16 @@ class Design:
     # -- timing and routing congestion --------------------------------------------------------------------------------
     @explain_oom('d.timing')
     def timing(self, pos=None, crpr=True, routes=None):
-        """Static timing at pos (default: the current placement): an attar.timing.sta.TimingResult with per-endpoint setup /
-        hold slack, WNS / TNS. Needs the 'timing' fact (attar.timing.ir.attach). The timer is built once per design and
+        """Static timing at pos (default: the current placement): an attar.eval.timing.sta.TimingResult with per-endpoint setup /
+        hold slack, WNS / TNS. Needs the 'timing' fact (attar.eval.timing.ir.attach). The timer is built once per design and
         kept; on CUDA a re-time is a CUDA-graph replay. crpr: with propagated clocks, remove clock reconvergence
         pessimism (OpenSTA's default; False: sta::set_crpr_enabled 0).
-        routes: an attar.route.GlobalRoutes (d.global_route(), or OpenROAD's read with attar.route.read_segments): wire
-        parasitics from the routes, as OpenROAD's estimate_parasitics -global_routing (attar.timing.grpar), instead of
+        routes: an attar.eval.route.GlobalRoutes (d.global_route(), or OpenROAD's read with attar.eval.route.read_segments): wire
+        parasitics from the routes, as OpenROAD's estimate_parasitics -global_routing (attar.eval.timing.grpar), instead of
         the placement's Steiner trees; one timer is kept for the last routes given. A re-time recomputes the parasitics
         of the nets whose pins moved or changed (with routes: whose routes changed) only, bit for bit as a new timer."""
         self.require('sta')
-        from .timing.sta import Timer
+        from .eval.timing.sta import Timer
         if routes is not None:
             if self._gr_timer is None:
                 self._gr_timer = (routes, Timer(self, parasitics='global_routing', routes=routes))
@@ -634,25 +635,25 @@ class Design:
 
     @explain_oom('d.global_route')
     def global_route(self, pos=None, verbose=True, **kw):
-        """Global routing at pos (default: the current placement) on OpenROAD's gcell grid and capacities: attar.route.
+        """Global routing at pos (default: the current placement) on OpenROAD's gcell grid and capacities: attar.eval.route.
         global_route (pattern routing with negotiated rip-up and reroute, then layer assignment). Returns (routes, stats):
-        an attar.route.GlobalRoutes (wirelength as grt reports it: routes.wirelength(stats['tile'])) and the run's
+        an attar.eval.route.GlobalRoutes (wirelength as grt reports it: routes.wirelength(stats['tile'])) and the run's
         wirelength, overflow, vias and times. Time the design on the routes with d.timing(routes=routes).
         previous=routes (routes this design got from global_route): route again only the nets with a pin in another
         gcell or on another layer, against the others' routes (incremental, as grt -incremental; not what a full
         route would give).
-        engine='cugr': the global routing engine attar.naive.global_route instead of the OpenROAD-aligned evaluation
+        engine='cugr': the global routing engine attar.algo.global_route instead of the OpenROAD-aligned evaluation
         router (CUGR-style 3D routing: much less overflow and fewer vias, routes of its own; no previous=).
-        timing=True: timing-driven global routing on the cugr engine (attar.naive.tdgr; it implies engine='cugr'): plain
+        timing=True: timing-driven global routing on the cugr engine (attar.algo.tdgr; it implies engine='cugr'): plain
         cugr, timing on its routes, then the critical nets routed again with wires and vias also costing their sinks'
         weighted Elmore delay (about 2.3x cugr's time)."""
         self.require('global_route', ignore=('placement',) if pos is not None else ())
-        from .route import global_route
+        from .eval.route import global_route
         return global_route(self, pos=pos, verbose=verbose, **kw)
 
     def propagate_clocks(self, clocks=None):
         """Time the clocks given (names; default: every clock with a source pin) as propagated, through their clock
-        trees, as the SDC command set_propagated_clock (for a design whose clock trees are built: attar.naive.cts).
+        trees, as the SDC command set_propagated_clock (for a design whose clock trees are built: attar.algo.cts).
         The timer is rebuilt on the next timing(). Returns the propagated clocks."""
         return self._clock_mode(clocks, True)
 
@@ -665,7 +666,7 @@ class Design:
     @explain_oom('d.drv')
     def drv(self, pos=None):
         """Electrical design rules at pos (default: the current placement): max slew, max capacitance and max fanout
-        per pin, as OpenSTA's report_check_types -max_slew -max_capacitance -max_fanout (attar.timing.drv.DrvResult:
+        per pin, as OpenSTA's report_check_types -max_slew -max_capacitance -max_fanout (attar.eval.timing.drv.DrvResult:
         .summary(), .report(), .violators(kind)). Times the design first (d.timing)."""
         return self.timing(pos).drv()
 
@@ -673,17 +674,17 @@ class Design:
     def power(self, pos=None):
         """Power at pos (default: the current placement), as OpenSTA's report_power: per instance internal,
         switching and leakage power (W) from propagated activities, the timer's slews and estimated parasitics
-        (attar.timing.power.PowerResult: .summary(), .report(), .instances()). Times the design first."""
+        (attar.eval.timing.power.PowerResult: .summary(), .report(), .instances()). Times the design first."""
         res = self.timing(pos)
         T = res.timer
         if getattr(T, '_power', None) is None:
-            from .timing.power import Power
+            from .eval.timing.power import Power
             T._power = Power(T)
         return T._power.run(res)
 
     def timing_report(self, pos=None, endpoints=10, path=True, file=None):
         """Print (and return) a timing summary: WNS, TNS, violations, hold, the worst endpoints and the worst path
-        (attar.timing.sta.TimingResult.report)."""
+        (attar.eval.timing.sta.TimingResult.report)."""
         return self.timing(pos).report(endpoints=endpoints, path=path, file=file)
 
     def gr_overflow(self, pos=None, adjustment=None, maps=False):
@@ -693,12 +694,12 @@ class Design:
         'grov_h_%', 'grov_v_%', 'overflow_edges', 'edges', 'total_overflow' (tracks), 'max_util', ...}.
         adjustment overrides the design's layer adjustment; maps=True adds the demand and capacity maps."""
         self.require('gr_overflow', ignore=('placement',) if pos is not None else ())
-        from .rules.routing import overflow
+        from .eval.rules.routing import overflow
         return overflow(self, pos, adjustment=adjustment, maps=maps)
 
-    # -- sizing (attar/timing/sizing.py) -------------------------------------------------------------------------------------
+    # -- sizing (attar/eval/timing/sizing.py) -------------------------------------------------------------------------------------
     def library(self):
-        """The design's cell library chain (attar.timing.ir.chain): its local library (macros), then the shared bundle."""
+        """The design's cell library chain (attar.eval.timing.ir.chain): its local library (macros), then the shared bundle."""
         return _sizing.library(self)
 
     def equivalents(self, cell, dont_use=False):
@@ -719,7 +720,7 @@ class Design:
     def edit(self):
         """A batch of netlist edits (attar.netlist.Edit): `with d.edit() as e:` e.insert_buffer, e.clone, e.add_cell,
         e.add_net, e.connect, e.move; applied when the block ends. New cells and nets are appended (no cell or net
-        index moves); pins are renumbered (e.pin_map). The timer follows the edit in place (attar.timing.inplace: the
+        index moves); pins are renumbered (e.pin_map). The timer follows the edit in place (attar.eval.timing.inplace: the
         next timing() re-times the edited nets' cone, bit for bit a new timer); edits it does not cover (clock
         networks, constant nets, latches, ...) make the next timing() build a new one."""
         from .netlist import Edit
@@ -763,14 +764,14 @@ class Design:
         return hit[1]
 
     def _netlist_edited(self, e):
-        """After Edit.apply: the timer follows the edit in place where it can (attar.timing.inplace; the next timing()
+        """After Edit.apply: the timer follows the edit in place where it can (attar.eval.timing.inplace; the next timing()
         re-times the edited nets' cone), else it is released as on any netlist change; a global-routing timer is
         released (route again). _timer_edit: '' when followed in place, else why not."""
         dropped, shadowed = self._remap_pin_latency(e)
         T = self._timer
         self._timer_edit = why = 'no timer'
         if T is not None:
-            from .timing.inplace import update
+            from .eval.timing.inplace import update
             try:
                 why = update(T, e)
             except Exception:

@@ -50,8 +50,8 @@ version = {attr = "attar.__version__"}
 include = ["attar*"]
 
 [tool.setuptools.package-data]
-"attar.timing" = ["csrc/*.cpp", "csrc/*.h"]
-"attar.naive" = ["csrc/*.cpp"]
+"attar.eval.timing" = ["csrc/*.cpp", "csrc/*.h"]
+"attar.algo" = ["csrc/*.cpp"]
 
 [tool.ruff]
 line-length = 120

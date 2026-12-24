@@ -1,12 +1,12 @@
-"""Timing-driven global routing (d.global_route(timing=True): attar.naive.tdgr on the cugr engine's timing= term)."""
+"""Timing-driven global routing (d.global_route(timing=True): attar.algo.tdgr on the cugr engine's timing= term)."""
 import unittest
 
 import numpy as np
 
 from common import need
 
-from attar import route
-from attar.naive import tdgr
+from attar.eval import route
+from attar.algo import tdgr
 
 from test_cugr import components
 
@@ -73,7 +73,7 @@ class TdgrTest(unittest.TestCase):
         """timing=True from the plain run's state rips up only the critical nets: with no negotiation or maze after
         (iterations=0, maze_rounds=0, no gate or guard), the nets whose routes changed all have a sink of weight
         warm_w."""
-        from attar.naive.cugr import global_route as cugr
+        from attar.algo.cugr import global_route as cugr
         kw = dict(iterations=0, maze_rounds=0)
         rp, _ = cugr(self.d, verbose=False, via_cost=2.5, **kw)            # (tdgr.route's plain run)
         tin = tdgr.timing_inputs(self.d, self.d.timing(routes=rp), tns=0.5)
@@ -114,7 +114,7 @@ class TdgrTest(unittest.TestCase):
     def test_warm_nothing_to_rip(self):
         """A warm run with no net at warm_w (nothing ripped up): the earlier run's routes; timing=True with no
         critical net returns the plain run."""
-        from attar.naive.cugr import global_route as cugr
+        from attar.algo.cugr import global_route as cugr
         rp, sp = cugr(self.d, verbose=False, keep_state=True)
         tin = tdgr.timing_inputs(self.d, self.tm, alpha=(0.0, 1.0), alpha_pick=True, alpha_sink=(1.0,))
         tin['warm_w'] = float(tin['w'].max()) + 1.0                 # (above every weight, tns factor included)
@@ -127,7 +127,7 @@ class TdgrTest(unittest.TestCase):
     def test_gate(self):
         """A congested plain run (the gate forced here): plain cugr also at its own via cost, the lower overflow
         returned (cugr's own on a tie, so engine='cugr''s routes)."""
-        from attar.naive import cugr
+        from attar.algo import cugr
         rt, st = tdgr.route(self.d, congested=-1.0)
         self.assertEqual(st['timing_gate']['used'], 'default')                   # a tie (no overflow): cugr's own
         self.assertTrue(np.array_equal(rt.seg, self.rt.seg))
@@ -150,7 +150,7 @@ class TdgrTest(unittest.TestCase):
 
     def test_triton_dp_timing(self):
         """On a GPU: the Triton DP (double precision) with the timing terms routes as the torch DP."""
-        from attar.naive import cugr
+        from attar.algo import cugr
         if self.d.device.type != 'cuda' or not cugr._HAS_TRITON:
             self.skipTest('no GPU or no Triton')
         tin = tdgr.timing_inputs(self.d, self.tm, lam=30, decay=0.8)

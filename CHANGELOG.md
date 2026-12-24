@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0
+
+The package is split in two; results are unchanged.
+- `attar.eval`: the measurements. `attar.timing`, `attar.route`, `attar.rules`, `attar.evaluator` and `attar.metrics`
+  move under it.
+- `attar.algo`: the engines, formerly `attar.naive`.
+- The old paths (`attar.naive`, `attar.timing.sta`, ...) still give the same modules, with a `DeprecationWarning`; they
+  are removed in 1.3.
+- Messages name the new paths (`algo.legalize`, `attar.eval.timing`): adjust filters that match their text. Recorded
+  names stay: fact provenance (`naive:...`), snapshots (`naive_gp`) and `GlobalRoutes.source`.
+- The C++ helpers and changed Triton kernels are compiled once more on first use.
+- `algo.global_route` on a design without the routing facts raises `MissingFacts` (it was an `IndexError`), as
+  `d.global_route` does; also on an unplaced design when `pos` is not given (it routed the positions as loaded).
+- The Colab notebooks still install 1.1.1 from PyPI and use its import paths.
+- docs: a table of the old and new paths ([upgrading from 1.1](docs/api.md#upgrading-from-11)); the README's flow figure
+  shows `attar.algo` and `attar.eval`, and its roadmap lists hotspot repair and timing-driven routing.
+
 ## 1.1.10
 
 Fixes
