@@ -22,7 +22,8 @@ Fixes
   | ami33, 0.85 | 0 of 20 | 16 |
 
   It takes longer where nothing fits, by a bounded number of moves: n100 at 0.90 0.7 to 3.7 s, n300 at 0.93 20 to 30 s.
-- Tests: `test_same_inputs_as_with_the_fact`, `test_lp_search_goes_on_where_no_single_move_lowers_the_overflow`; the LP
+- Tests: `test_same_inputs_as_with_the_fact`, `test_shapes_read_from_the_libraries_are_those_of_the_fact`,
+  `test_lp_search_goes_on_where_no_single_move_lowers_the_overflow`; the LP
   legalizer's test on n50 starts from a deterministic GP.
 
 ## 1.2.0
