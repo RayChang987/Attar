@@ -27,6 +27,8 @@ function arguments with chosen defaults. Each checks the facts it needs and writ
 | **Timing-driven global routing** | `after_fp` | `d.global_route(timing=True)`, `algo.tdgr.route` | cugr routed again with each critical net's wires and vias also costing their sinks' weighted Elmore delay; on 30 ORFS / ICCAD 2025 designs WNS x0.66 and TNS x0.61 of cugr's at +0.5% vias, no overflow, 2.3x cugr's time ([validation](validation/global_routing.md#timingtrue-timing-driven-gr-on-the-cugr-engine-attaralgotdgr)) |
 | **Gate sizing** | `after_fp` | `d.resize`, `d.equivalents` | swap cells within their equivalence class (drive strength, threshold voltage), as OpenROAD's `replace_cell` |
 | **Buffering and cloning** | `after_fp` | `d.edit()` | `insert_buffer`, `clone`, `add_cell`, `add_net`, `connect`, `move`, `remove_cell`, applied as one batch |
+| **Greedy sizing** | `after_fp` | `algo.opt.GreedySizer` | sizes and threshold voltages for setup TNS and power, in batches kept only when the timer and the power model measure a gain; cells stay where they are and grow into free sites only ([API](api.md#attaralgoopt)) |
+| **Buffers on free sites** | `after_fp` | `algo.opt.buffer_heavy_nets`, `algo.opt.isolate_noncritical` | splits heavily loaded nets, or takes the sinks with slack to spare off a critical driver; each buffer goes to the nearest free site, no other cell moves |
 | **Debuffering** | `after_fp` | `d.debuffer()` | removes buffers and double inversions, as OpenROAD's `remove_buffers` |
 
 ## Evaluators
