@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.3
+
+New in `attar.algo.opt`:
+- `LRSizer`: gate sizing by Lagrangian relaxation, with the arguments and the acceptance of `GreedySizer`; it moves many
+  cells per timing run. 3 to 100 times faster on eight designs, with a higher gain on four of them; best run before
+  `GreedySizer` (docs/api.md compares the two). `tns_multipliers`: what a delay costs in TNS, per pin and arc.
+- `Design.resize` of no cells returns an empty list instead of raising IndexError.
+
 ## 1.2.2
 
 New: `attar.algo.opt`, timing optimization of a placed design with a cell library. No cell moves; what grows or is

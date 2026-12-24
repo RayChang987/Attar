@@ -1,4 +1,4 @@
-"""attar.algo.opt: the rows' free space, buffers on free sites, greedy sizing; on the CI designs. Results are measured again
+"""attar.algo.opt: the rows' free space, buffers on free sites, sizing; on the CI designs. Results are measured again
 on a design loaded anew, so by a new timer and power model."""
 import subprocess
 import sys
@@ -9,8 +9,8 @@ import torch
 
 from common import BOOKSHELF, DEV, MACRO_DESIGNS, SMALL, attar, need
 from attar import algo, netlist
-from attar.algo.opt import (GreedySizer, Plan, RowSpace, buffer_heavy_nets, improvement, insert_plans, isolate_noncritical,
-                            isolation_plans, measure, place_cells)
+from attar.algo.opt import (GreedySizer, LRSizer, Plan, RowSpace, buffer_heavy_nets, improvement,
+                            insert_plans, isolate_noncritical, isolation_plans, measure, place_cells, tns_multipliers)
 from attar.facts import MissingFacts
 
 DES = 'after_fp/iccad2025/des'                                # placed, legal, with a clock tree
@@ -95,7 +95,7 @@ class RowSpaceTest(unittest.TestCase):
 
     def test_missing_facts(self):
         d = need(BOOKSHELF)
-        for engine in (GreedySizer, lambda d: buffer_heavy_nets(d, BUF, 10.0), lambda d: insert_plans(d, [], BUF)):
+        for engine in (GreedySizer, LRSizer, lambda d: buffer_heavy_nets(d, BUF, 10.0), lambda d: insert_plans(d, [], BUF)):
             with self.assertRaises(MissingFacts):
                 engine(d)
         with self.assertRaises(MissingFacts):
@@ -181,6 +181,85 @@ class BufferingTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 insert_plans(d, [plan(a)], m)
         self.assertEqual(len(d.pos), len(need(DES).pos))
+
+
+class LRSizerTest(unittest.TestCase):
+    def test_a_batch_undone_as_a_whole(self):
+        """Every move of a batch lies next to a new violation: all are undone, the design is as before, the run goes on."""
+        d = need(DES)
+        self.assertEqual(d.resize([], []), [])
+        s = LRSizer(d)
+        measured, calls = s._measure, []
+
+        def undo_all(res, moves, old):
+            cells = [t[0] for t in moves]
+            d.resize(cells, old, check=False)
+            s.tabu[cells] = True
+            return [], []
+
+        def violating():                                 # (the first batch seems to add violations)
+            res, pw, m, value = measured()
+            calls.append(value)
+            return res, pw, dict(m, drv=10**6) if len(calls) == 1 else m, 1.0 if len(calls) == 1 else value
+        s._undo_near, s._measure = undo_all, violating
+        st = s.run(iters=1)
+        self.assertEqual([(h['moves'], h['accepted']) for h in st['history']], [(0, False)])
+        self.assertEqual((s.changes(), st['gain']), ([], 0.0))
+
+    def test_multipliers(self):
+        """Flow is conserved at every pin, and a multiplier is what a delay costs: the paths' share of the violations."""
+        res = need(DES).timing()
+        g, lam = res.graph(), tns_multipliers(res)
+        P = len(lam.pin)
+        add = lambda i, v: torch.zeros(P, device=DEV).index_add_(0, i, v)  # noqa: E731
+        ends = torch.zeros(P, device=DEV)
+        e = torch.unique(res.endpoint_required().pin)
+        slack = res.pin_slack()[e].float()
+        ends[e] = torch.sigmoid((3.0 - slack.nan_to_num(posinf=1e9)) / 1.5)
+        net = ~g.n_loop
+        out = add(g.c_from, lam.cell_arc) + add(g.n_from[net], lam.pin[g.n_to[net]]) + ends
+        self.assertTrue(torch.allclose(out, lam.pin, rtol=1e-4, atol=1e-4))
+        driven = torch.zeros(P, dtype=torch.bool, device=DEV); driven[g.c_to[g.c_searched]] = True
+        arriving = driven & torch.isfinite(res.arrivals().max.amax(1))
+        self.assertTrue(torch.allclose(add(g.c_to, lam.cell_arc)[arriving], lam.pin[arriving], rtol=1e-4, atol=1e-4))
+        self.assertGreater(float(lam.pin.max()), 1.0)
+        # undivided: at least the split ones, and no pin above every endpoint once, however many paths meet in it
+        whole = tns_multipliers(res, split=False)
+        self.assertTrue(bool((whole.pin >= lam.pin * (1 - 1e-3) - 1e-4).all()))
+        self.assertLessEqual(float(whole.pin.max()), float(ends.sum()) * (1 + 1e-4))
+
+    def test_gain_is_real_and_repeats(self):
+        d = need(DES)
+        before = d.pos.clone()
+        s = LRSizer(d)
+        st = s.run(iters=8)
+        ch = s.changes()
+        self.assertGreater(st['gain'], 0.03)
+        self.assertLessEqual(st['final']['drv'], st['base']['drv'])
+        self.assertTrue(torch.equal(before, d.pos))
+        self.assertEqual(broken(d), {})
+        d2 = need(DES)
+        d2.resize([c for c, _ in ch], [m for _, m in ch])                               # (check: in their classes)
+        self.assertTrue(same(measure(d2)[2], st['final']))
+        if DEV == 'cpu':
+            s2 = LRSizer(need(DES))
+            s2.run(iters=8)
+            self.assertEqual(ch, s2.changes())
+
+    def test_frozen_and_excluded(self):
+        d = need(DES)
+        frozen = np.arange(len(d.pos)) % 2 == 0
+        banned = {m for lib in d.library() for m in lib.cid if m.endswith('_SL')}
+        s = LRSizer(d, frozen=frozen, exclude=banned)
+        s.run(iters=3)
+        ch = s.changes()
+        self.assertGreater(len(ch), 0)
+        clock = d.timing().graph().clock_of >= 0
+        for c, m in ch:
+            i = int(d.cell_index([c])[0])
+            self.assertFalse(frozen[i])
+            self.assertNotIn(m, banned)
+            self.assertFalse(bool((clock & (d.p_cell == i) & (d.pin_dir == 1)).any()))
 
 
 class GreedySizerTest(unittest.TestCase):
