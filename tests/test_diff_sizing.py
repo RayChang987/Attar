@@ -1,13 +1,15 @@
-"""attar.algo.opt.DiffSTA against the timer and against finite differences, kernels.Rows against plain sums; on the CI designs."""
+"""attar.algo.opt.DiffSTA against the timer and against finite differences, DiffSizer and repair_drv against the design loaded
+anew, kernels.Rows against plain sums; on the CI designs."""
 import unittest
 
 import numpy as np
 import torch
 
-from common import DEV, SMALL, need
+from common import BOOKSHELF, DEV, SMALL, broken, need
 from attar import algo, kernels
-from attar.algo.opt import DiffSTA, RowSpace
+from attar.algo.opt import DiffSizer, DiffSTA, RowSpace, measure, repair_drv
 from attar.eval.timing.tables import nldm
+from attar.facts import MissingFacts
 
 DES = 'after_fp/iccad2025/des'                                # placed, legal; the clock drives the registers directly
 
@@ -190,6 +192,161 @@ class DiffSTATest(unittest.TestCase):
         f = lambda W, a, s, load: m.tns(a, s, 2.0) + load.pow(2).sum()  # noqa: E731
         a, b = m.value_and_grad(W, f, 2.0), DiffSTA(d).value_and_grad(W, f, 2.0)
         self.assertTrue(torch.equal(a[0], b[0]) and torch.equal(a[1], b[1]))
+
+
+class DiffSizerTest(unittest.TestCase):
+    ARGS = dict(steps=60)
+
+    def test_gain_is_real_and_repeats(self):
+        d = need(DES)
+        before = d.pos.clone()
+        s = DiffSizer(d, **self.ARGS)
+        st = s.run(rounds=2)
+        ch = s.changes()
+        self.assertGreater(st['gain'], 0.05)
+        self.assertEqual(st['changes'], len(ch))
+        self.assertLessEqual(st['final']['drv'], st['base']['drv'])
+        kept = [h for h in st['history'] if h['accepted']]
+        self.assertEqual([h['gain'] for h in kept], sorted(h['gain'] for h in kept))
+        self.assertTrue(torch.equal(before, d.pos))
+        self.assertEqual(broken(d), {})
+        d2 = need(DES)
+        m0 = measure(d2)[2]
+        d2.resize([c for c, _ in ch], [m for _, m in ch])                               # (check: in their classes)
+        self.assertEqual((m0, measure(d2)[2]), (st['base'], st['final']))
+        s2 = DiffSizer(need(DES), **self.ARGS)
+        s2.run(rounds=2)
+        self.assertEqual(ch, s2.changes())
+
+    def test_nothing_better_changes_nothing(self):
+        d = need(DES)
+        s = DiffSizer(d, objective=lambda m, base: 0.0, **self.ARGS)
+        st = s.run()
+        self.assertEqual((s.changes(), st['gain'], st['final']), ([], 0.0, st['base']))
+        self.assertGreater(len(st['history']), 1)                                       # (it did try)
+        self.assertFalse(any(h['accepted'] for h in st['history']))
+
+    def test_a_new_violation(self):
+        """A first batch that seems to violate limits at some cells: their moves and those next to them go, the rest stays."""
+        d = need(DES)
+        s = DiffSizer(d, **self.ARGS)
+        violations, measured, calls = s._violations, s._measure, []
+
+        def violating(res):
+            v = violations(res)
+            if len(calls) == 1:
+                moved = np.nonzero(d.raw['c_master'] != s.start)[0][:3]
+                v = v | np.isin(s.p_cell, moved)
+                calls.append(moved)
+            return v
+
+        def measure_(*_):
+            res, pw, m, value = measured()
+            if not calls:
+                calls.append(None)
+                m = dict(m, drv=m['drv'] + 5)
+            return res, pw, m, value
+        s._violations, s._measure = violating, measure_
+        st = s.run(rounds=1)
+        first, second = st['history'][:2]
+        self.assertFalse(first['accepted'])
+        self.assertTrue(second['accepted'] and second['moves'] < first['moves'])
+        self.assertTrue((d.raw['c_master'] == s.start)[calls[1]].all())
+        self.assertEqual(st['changes'], second['moves'])
+
+    def test_clock_buffers(self):
+        """Moved only with clock=True."""
+        for clock in (False, True):
+            d, on = with_tree()
+            s = DiffSizer(d, clock=clock, **self.ARGS)
+            st = s.run(rounds=2)
+            self.assertGreater(st['gain'], 0.1)
+            moved = on[d.cell_index([c for c, _ in s.changes()])]
+            self.assertEqual(bool(moved.any()), clock)
+            self.assertLessEqual(st['final']['drv'], st['base']['drv'])
+            self.assertEqual(broken(d), {})
+
+    def test_loss_gradient(self):
+        d = need(DES)
+        s = DiffSizer(d)
+        res, pw, _ = s._start(None)
+        s._model(res, pw)
+        m = s.m
+        W, g = soft(m), torch.Generator().manual_seed(2)
+        f = lambda *a: s._loss(*a, 0.0, 0.5)  # noqa: E731
+        _, grad = m.value_and_grad(W, f, 2.0)
+        D = torch.randn(W.shape, generator=g).to(DEV) * m.allowed * (W > 1e-3) + 0.3 * grad / grad.abs().max()
+        up, down = (float(m.value_and_grad(W + e * D, f, 2.0)[0]) for e in (1e-3, -1e-3))
+        self.assertAlmostEqual((up - down) / 2e-3 / float((grad * D).sum()), 1.0, delta=0.03)
+        # the power of the model: a uniform slow-down of the cells saves about what the power model of attar.eval measures
+        s.internal = 1.0
+        choice = torch.where(m.allowed, s.d_internal + s.d_static, torch.full_like(s.d_static, np.inf)).argmin(1)
+        choice[torch.arange(len(choice), device=DEV) % 10 != 0] = 0
+        W = m.one_hot(choice)
+        slew = m.forward(W)[1]
+        expected = float(s._d_internal(W, slew) + (W * s.d_static).sum())
+        before = measure(d)[2]['power']
+        resize_to(d, m, choice)
+        self.assertLess(expected, 0.0)
+        self.assertAlmostEqual((measure(d)[2]['power'] - before) / expected, 1.0, delta=0.35)
+
+    def test_frozen_excluded_and_missing_facts(self):
+        d = need(DES)
+        frozen = np.arange(len(d.pos)) % 2 == 0
+        banned = {m for lib in d.library() for m in lib.cid if m.endswith('_SL')}
+        s = DiffSizer(d, power_weight=3.0, frozen=frozen, exclude=banned, **self.ARGS)
+        s.run(rounds=1)
+        self.assertGreater(len(s.changes()), 0)
+        for c, m in s.changes():
+            self.assertFalse(frozen[int(d.cell_index([c])[0])])
+            self.assertNotIn(m, banned)
+        for engine in (DiffSizer, DiffSTA, repair_drv):
+            with self.assertRaises(MissingFacts):
+                engine(need(BOOKSHELF))
+
+
+class RepairDrvTest(unittest.TestCase):
+    def test_restores(self):
+        d = need(DES)
+        start = d.raw['c_master'].copy()
+        s = DiffSizer(d)
+        s.lib.refresh()
+        s._fix_clock(d.timing())
+        moves = []                                                                      # every cell to its narrowest master
+        for c in np.nonzero(~s.fixed & (start >= 0))[0].tolist():
+            cand = s.lib.cands[start[c]]
+            x = min(cand, key=lambda t: t[2], default=None)
+            if x and x[2] < cand[0][2]:
+                moves.append((c, x[0]))
+        d.resize(*zip(*moves))
+        bad = measure(d)[2]['drv']
+        self.assertGreater(bad, 20)
+        r = repair_drv(d, start=start)
+        self.assertEqual((r['after'][0], measure(d)[2]['drv'], r['upsized']), (0, 0, 0))
+        back = int((d.raw['c_master'] == start).sum()) - (len(start) - len(moves))
+        self.assertEqual(r['restored'], back)
+        self.assertTrue(0 < back < len(moves) // 2)
+        self.assertEqual(broken(d), {})
+
+    def test_upsizes(self):
+        """Without masters to go back to, and pins that are left alone."""
+        def load():
+            d = need('after_fp/orfs_nangate45/ibex').restore('reference')
+            algo.legalize(d, verbose=False)
+            return d
+        d = load()
+        start, pos = d.raw['c_master'].copy(), d.pos.clone()
+        v = d.timing().drv()
+        bad = ((v.slew_slack < 0) | (v.cap_slack < 0)).cpu().numpy()
+        r = repair_drv(d)
+        self.assertEqual(r['before'][0], int(bad.sum()))
+        self.assertLess(r['after'], r['before'])
+        self.assertEqual(int((d.raw['c_master'] != start).sum()), r['upsized'])
+        self.assertGreater(r['upsized'], 0)
+        self.assertTrue(torch.equal(pos, d.pos))
+        self.assertEqual(broken(d), {})
+        r = repair_drv(load(), known=bad)
+        self.assertEqual((r['before'], r['trials']), ((0, 0.0), 0))
 
 
 if __name__ == '__main__':
