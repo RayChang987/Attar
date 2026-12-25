@@ -647,7 +647,7 @@ class Design:
         router (CUGR-style 3D routing: much less overflow and fewer vias, routes of its own; no previous=).
         timing=True: timing-driven global routing on the cugr engine (attar.algo.tdgr; it implies engine='cugr'): plain
         cugr, timing on its routes, then the critical nets routed again with wires and vias also costing their sinks'
-        weighted Elmore delay (about 2.3x cugr's time)."""
+        weighted Elmore delay (about 3x cugr's time)."""
         self.require('global_route', ignore=('placement',) if pos is not None else ())
         from .eval.route import global_route
         return global_route(self, pos=pos, verbose=verbose, **kw)

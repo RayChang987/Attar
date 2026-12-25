@@ -22,6 +22,12 @@ Fixes
 - Tests: `test_every_pin_against_its_longest_paths` (`tests/test_reports.py`), `test_an_edit_that_only_removes_cells`
   (`tests/test_incremental.py`).
 
+Documentation
+- `global_route(timing=True)`: its tables are measured again with this version. The old ones came from the code before the
+  1.1.1 release, and the means counted asap7 riscv32i, which closes timing, with a ratio of 0.001. Against cugr on 30 designs:
+  WNS x0.82 and TNS x0.77 (was given as x0.66 and x0.61; 29 designs, without riscv32i), 3.0x its time (was 2.3x, measured
+  at a lower via cost than the default). No code change; the `pin_slack` fix above moves these means by 0.001 at most.
+
 ## 1.2.1
 
 Fixes

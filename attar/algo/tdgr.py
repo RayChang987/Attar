@@ -14,8 +14,8 @@ weighing alpha_w or more) the tree is the one of the lowest lam x weighted Elmor
 trees of alpha 0.3 (grt's) and alpha_crit, and the criticality-weighted one of alpha_sink (per pin alpha s x its
 weight / the net's largest: critical sinks by short paths, the others as a spanning tree). A guard keeps the overflow
 at most the plain run's; a congestion gate returns the plain run where its overflow is large. On 30 ORFS / ICCAD 2025
-designs (seeds 0-2, geomean vs cugr): WNS x0.65-0.66, TNS x0.61, vias +0.5%, wirelength +0.5%, overflow 0, 2.3x
-cugr's time.
+designs (seeds 0-2, geomean vs cugr): WNS x0.82, TNS x0.77 (29 designs: asap7 riscv32i closes timing and has no
+ratio), vias +0.5%, wirelength +0.5%, overflow 0, 3.0x cugr's time.
 """
 import numpy as np
 import torch
