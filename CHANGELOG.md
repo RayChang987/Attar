@@ -10,7 +10,7 @@ inserted takes free sites. It is not imported with `attar.algo`.
 - `buffer_heavy_nets`, `isolate_noncritical`, `insert_plans`: buffers on heavily loaded nets, between a critical driver and
   its sinks with slack to spare, or where a plan says. Clock nets are left alone.
 - `RowSpace`, `place_cells`: the rows' free space, and the nearest free sites for a cell.
-- Tests: `tests/test_opt.py`.
+- Tests: `tests/test_opt.py`; the power taken from the timing just made: `PowerOfTheRunTest` (`tests/test_incremental.py`).
 
 Fixes
 - `pin_slack()`, `net_slack()`: a cell output that feeds another output of the same cell (a half adder's CON -> SN) did
@@ -19,6 +19,8 @@ Fixes
   and do not change. Timing-driven global routing weighs its nets by these slacks, so its routes can change on designs
   with such cells.
 - a netlist edit that only removes cells stopped with an error where a port has a `set_load`.
+- Tests: `test_every_pin_against_its_longest_paths` (`tests/test_reports.py`), `test_an_edit_that_only_removes_cells`
+  (`tests/test_incremental.py`).
 
 ## 1.2.1
 

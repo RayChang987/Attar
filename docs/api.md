@@ -67,7 +67,7 @@ when nothing violates), `worst_slack` (the signed worst setup slack), `violation
 `summary()`, `report(endpoints=10, path=True, file=None)`, `path(endpoint=None)`, `endpoint_slacks()`,
 `pin_names(pins)`; `pin_slack()`, `net_slack()` (every pin's and net's setup
 slack; with propagated clocks without the per-path clock reconvergence credit, so a pin's can be below OpenSTA's by up to
-that credit); `critical_paths(endpoints=None, violating=True, max_paths=None)` (the worst path into many endpoints at
+that credit; none for a latch's enable pin); `critical_paths(endpoints=None, violating=True, max_paths=None)` (the worst path into many endpoints at
 once); `clock_arrivals()`; `limitations` (known gaps that affect this timing; `summary()['exact']` is False when
 there is one).
 
