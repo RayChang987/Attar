@@ -262,6 +262,9 @@ design rules and the power model of `attar.eval`; hold slack is not looked at.
 | `.run(iters=200, batch=None, time_limit=None, slack_margin=None, min_gain=1e-6, phases=('timing', 'power', 'timing'), base=None)` | returns `{'base', 'final', 'gain', 'seconds', 'history', 'changes'}`; `base`: the metrics improvements are relative to (default: at the start) |
 | `.changes()` | `[(instance, new master)]`; the design has them already |
 | `LRSizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, tau=3.0, sigma=1.5, margin=3.0, tau_up=3.0, margin_up=5.0, trust=0.25, trust_abs=5.0, log=None)` | gate sizing by Lagrangian relaxation: every cell rates all masters of its class at once by what they cost in TNS and power, and many cells change together; kept, `.changes()` and arguments as `GreedySizer`. `.run(iters=60, batch=None, time_limit=None, eps=1e-3, patience=6, base=None)` |
+| `DiffSizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, clock=False, steps=100, lr=0.3, t0=1.0, t1=0.05, keep=0.9, prox=2.0, tau=2.0, tau_tns=2.0, limit_weight=1.0, internal=0.5, log=None)` | differentiable gate sizing: every cell holds a softmax over its masters, and Adam lowers a smooth model of TNS, power and the limits for all cells together; kept, `.changes()` and arguments as `GreedySizer`. `clock=True` sizes clock buffers too, for setup only. `.run(rounds=8, time_limit=None, min_gain=1e-5, base=None)` |
+| `DiffSTA(d, res=None, exclude=(), dont_use=False, frozen=None, clock=False, tables=None, space=None)` | the smooth timing model below it, for objectives of your own: `.start` (cells, candidates) one-hot weights of the present masters, `.allowed`; `.forward(W, tau=0)` -> arrival, slew, change of load; `.slack(arrival, slew)`, `.tns(arrival, slew, tau=0)`; `.value_and_grad(W, f, tau=0)` with `f(W, arrival, slew, load)` in torch; `.one_hot(choice)`. It equals the timer at the present masters and predicts the change elsewhere |
+| `repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=None, trials=60, log=None)` | max slew and capacitance violations repaired by gate sizes: a cell goes back to its master in `start` (a copy of `d.raw['c_master']`) or the driver takes a wider one; a batch stays only when the violations get fewer. Does not look at slack or power. Returns `{'before', 'after', 'restored', 'upsized', 'trials'}` |
 | `tns_multipliers(res, tau=3.0, sigma=1.5, margin=3.0, split=True)` | what a ps of delay costs in TNS, from a timing result: `Multipliers(pin, cell_arc, launch_arc)`, by pin and by arc of `res.graph()` |
 | `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations), `hpwl` (um), `power`, `leakage` (W) |
 | `improvement(m, base, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0)` | the default objective: the weighted sum of the relative improvements |
@@ -301,44 +304,63 @@ on ICCAD 2025 designs (ASAP7) by the best sum or mean of `improvement()`, and ar
 | `group=40` | the same nine with their buffers removed | 10, 20 (as good), 80 |
 | `tau_up=3` | aes, des, des3, fpu, mc_top, tv80s, orfs_asap7/aes | 1.5, 6 |
 | `tau=3`, `sigma=1.5`, `margin=3`, `margin_up=5`, `trust=0.25` | aes, des, des3, orfs_asap7/aes | half and twice, margins 0 and twice: all within 3 % of the sum |
+| `lr=0.3` | the eight of the table below | 0.2 (2 % less), 0.4 (as good), and with 150 or 200 `steps` at 0.2 or 0.3 (less than 1 % more, for up to twice the time) |
+| `keep=0.9` | the same eight | at `lr=0.2`: 0.35 (6 % less), 0.5, 0.7, 0.85, 0.95 (1 to 3 % less) |
 
-`slack_margin`, `trust_abs` and the `iters` and `patience` of `LRSizer.run` were not tuned. `min_load` and `master` have no default, since they depend on the library.
+Six designs that had no part in the choice (ac97_top, aes_cipher_top, pci_bridge32, asap7 picorv32 and riscv32i, nangate45
+picorv32) agree on `lr` (0.3: 3 % more than 0.2) but not on `keep`: there 0.35 to 0.9 are within 1 %.
+
+`slack_margin`, `trust_abs`, the `iters` and `patience` of `LRSizer.run` and the other arguments of `DiffSizer` were not tuned
+(for `prox` 0.5 and for `tau`, `tau_tns` 0.5 ps the sum moved by less than 1 %). `min_load` and `master` have no default, since they depend on the library.
 
 **Cost.** `GreedySizer` times the whole design for every batch it tries, and computes its power for every batch that may
 stay, so the time is the number of trials (200 to 1,100) times a time that grows with the cells. On a CPU with 2 threads:
-43 s for iccad2025/des (2.5k cells, gain 0.07), 6.3 min for iccad2025/aes (4.8k, 0.21), 19 min for orfs_asap7/aes (12.8k,
-1.23, of which 1.15 after 4 min), and about 6 s a trial for iccad2025/ariane (106k). It is not for millions of cells;
+30 s for iccad2025/des (2.5k cells, gain 0.07), 5 min for iccad2025/aes (4.8k, 0.21), 12 min for orfs_asap7/aes (12.8k,
+1.23, of which 1.17 after 4 min), and about 6 s a trial for iccad2025/ariane (106k). It is not for millions of cells;
 `time_limit` ends it early with the best design so far. The buffer functions time the design once a round:
 `isolate_noncritical` takes 2.7 s on ariane and 0.6 s on iccad2025/fpu (22k), `buffer_heavy_nets` 14 s for 2402 buffers on
 ariane (`min_load=30`). Clustering also grows with the square of the sinks of one net.
 
-**Which sizer.** `LRSizer` first, then `GreedySizer` with a `time_limit`. Gain (`improvement()`, higher is better) and time,
-default arguments, on a CPU with 2 threads:
+`DiffSizer` takes 100 steps a round, up to 8 rounds, and at most 8 timings after each. A step is one pass forward and one back
+over the timing stages: its time grows with cells x candidates, and on a GPU with the number of stages too. On a DGX Spark
+(GB10): 0.04 s for iccad2025/aes, 0.17 s for iccad2025/fpu (22k cells, 352 stages), 1.3 s for iccad2025/ariane (106k). GPU
+memory: 3.8 GB on fpu and 14.5 GB on ariane, so about 100k cells is the limit of a 16 GB GPU with a library of 84
+candidates per cell (ASAP7); `exclude` lowers it. The whole run on ariane
+takes 8.7 min there and gains 1.00.
 
-| design | cells | `LRSizer` | `GreedySizer` | `LRSizer`, then `GreedySizer` for at most 120 s |
-| --- | ---: | ---: | ---: | ---: |
-| iccad2025/des3 | 2.5k | 0.107, 24 s | 0.131, 81 s | 0.120, 106 s |
-| iccad2025/des | 2.5k | 0.053, 7 s | 0.073, 43 s | 0.073, 48 s |
-| iccad2025/tv80s | 3.8k | 0.173, 101 s | 0.156, 547 s | 0.207, 226 s |
-| iccad2025/aes | 4.8k | 0.299, 29 s | 0.209, 379 s | 0.363, 151 s |
-| iccad2025/mc_top | 5.7k | 0.430, 30 s | 0.067, 273 s | 0.451, 153 s |
-| orfs_asap7/aes | 12.8k | 0.998, 11 s | 1.231, 1127 s | 1.141, 135 s |
-| orfs_nangate45/ibex | 14.8k | 0, 3 s | 0.010, 54 s | |
-| iccad2025/fpu | 22k | 0.776, 216 s | 0.741, 811 s | 0.823, 341 s |
+**Which sizer.** `DiffSizer`, then `GreedySizer` with a `time_limit` for the last percents. Gain (`improvement()`, higher is
+better) and time, default arguments, all on one DGX Spark (GB10); CPU: 2 threads on its fast cores:
 
-`LRSizer` is 3 to 100 times faster and moves timing and power together, but gives up earlier: on orfs_asap7/aes it ends when
-TNS is met, with no power saved, and on ibex, which meets timing, it finds nothing. On iccad2025/ariane (106k) it gains 0.86
-in 7.1 min, 16 s a trial: each trial times the design and computes its power, and after an accepted one every cell is rated,
-so its time too grows with cells x trials (5 to 60).
+| design | cells | `LRSizer`, CPU | `GreedySizer`, CPU | `DiffSizer`, CPU | `DiffSizer`, GPU | `LRSizer`, then `GreedySizer` for at most 120 s, CPU | `DiffSizer`, then `GreedySizer` for at most 120 s, CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| iccad2025/des3 | 2.5k | 0.107, 15 s | 0.131, 53 s | 0.234, 231 s | 0.232, 26 s | 0.120, 73 s | 0.238, 331 s |
+| iccad2025/des | 2.5k | 0.053, 4 s | 0.073, 30 s | 0.185, 59 s | 0.178, 10 s | 0.073, 37 s | 0.199, 109 s |
+| iccad2025/tv80s | 3.8k | 0.173, 69 s | 0.156, 364 s | 0.292, 123 s | 0.297, 34 s | 0.215, 199 s | 0.298, 241 s |
+| iccad2025/aes | 4.8k | 0.299, 20 s | 0.209, 297 s | 0.486, 156 s | 0.489, 33 s | 0.363, 146 s | 0.504, 284 s |
+| iccad2025/mc_top | 5.7k | 0.430, 21 s | 0.067, 211 s | 0.604, 189 s | 0.608, 41 s | 0.454, 144 s | 0.605, 297 s |
+| orfs_asap7/aes | 12.8k | 0.998, 8 s | 1.231, 728 s | 1.250, 685 s | 1.249, 68 s | 1.148, 137 s | 1.257, 797 s |
+| orfs_nangate45/ibex | 14.8k | 0, 3 s | 0.010, 46 s | 0.009, 80 s | 0.008, 12 s | 0.010, 51 s | 0.011, 118 s |
+| iccad2025/fpu | 22k | 0.776, 167 s | 0.741, 642 s | 1.069, 250 s | 1.076, 52 s | 0.833, 305 s | 1.092, 382 s |
+
+`DiffSizer` gains the most on all of them but ibex, which meets timing and has little power to save; there `GreedySizer` is
+slightly ahead. The defaults of `DiffSizer` were chosen on these eight designs. `LRSizer` before or after it adds nothing
+(0.01 in the sum of the gains). Without a GPU and in a hurry, `LRSizer` is 1.5 to 90 times faster than `DiffSizer`; it gives up
+when TNS is met, with no power saved. On iccad2025/ariane (106k) it gains 0.86 in 7.1 min, 16 s a trial: each trial times the
+design and computes its power, and after an accepted one every cell is rated, so its time too grows with cells x trials (5 to
+60). `GreedySizer` is slower on a GPU than on the CPU.
+
+None of them looks at hold slack: `DiffSizer` took the total
+negative hold slack of iccad2025/aes from -6.6 to -12.6 ns. Look at `ths` before and after.
 
 ```python
-lr = LRSizer(d).run()
-stats = GreedySizer(d).run(base=lr['base'], time_limit=120)      # gain over the design as it was before both
+first = DiffSizer(d).run()
+stats = GreedySizer(d).run(base=first['base'], time_limit=120)   # gain over the design as it was before both
 ```
 
-**Determinism.** On the CPU two runs give the same netlist and positions, bit for bit (not with `time_limit`). On a GPU
-the sizers' estimates are float sums in no fixed order, so two moves rated equal may change places; the
-measurements that decide are exact on both.
+**Determinism.** Two runs on one machine give the same netlist and positions, bit for bit, on the CPU and on a GPU (not
+with `time_limit`): the sizers' and `DiffSTA`'s float sums run in a fixed order (`attar.kernels.Rows`). The CPU and the GPU,
+or two kinds of GPU, may round differently and end at different designs. `DiffSTA` with an `f` of your own repeats as far
+as `f` does: `index_add_` in it does not on a GPU.
 
 ## Errors
 
@@ -386,5 +408,5 @@ Two things to check besides the imports:
 | `attar/eval/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/eval/rules/` | routing capacity, rail parity, PDN blockages, pin access |
 | `attar/algo/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
-| `attar/algo/opt/` | timing optimization: `rowspace.py` (free sites), `sizing.py` (`GreedySizer`, the measurements), `lr_sizing.py` (`LRSizer`), `buffering.py` |
+| `attar/algo/opt/` | timing optimization: `rowspace.py` (free sites), `sizing.py` (`GreedySizer`, the measurements, the library's tables by master), `lr_sizing.py` (`LRSizer`), `diff_sta.py` (`DiffSTA`), `diff_sizing.py` (`DiffSizer`), `repair.py` (`repair_drv`), `buffering.py` |
 | `attar/naive/`, `timing/`, `route/`, `rules/`, `evaluator.py`, `metrics.py` | the 1.1 import paths (`_alias.py`): deprecated, removed in 1.3 |
