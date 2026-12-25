@@ -3,7 +3,7 @@
 ## 1.2.2
 
 New: `attar.algo.opt`, timing optimization of a placed design with a cell library. No cell moves; what grows or is
-inserted takes free sites. It is not imported with `attar.algo`, and nothing else changes.
+inserted takes free sites. It is not imported with `attar.algo`.
 - `GreedySizer`: gate sizes and threshold voltages for setup TNS and power, in batches that stay only when the timer and
   the power model measure a gain and no max slew or capacitance violation is added. `measure` and `improvement`: the
   metrics and the default objective.
@@ -11,6 +11,14 @@ inserted takes free sites. It is not imported with `attar.algo`, and nothing els
   its sinks with slack to spare, or where a plan says. Clock nets are left alone.
 - `RowSpace`, `place_cells`: the rows' free space, and the nearest free sites for a cell.
 - Tests: `tests/test_opt.py`.
+
+Fixes
+- `pin_slack()`, `net_slack()`: a cell output that feeds another output of the same cell (a half adder's CON -> SN) did
+  not count the paths through that arc, so it and the pins before it could show too much slack: on ORFS asap7 riscv32i
+  3,948 pins by more than 1 ps, at most 11.8 ps (at the placement it loads with). Endpoint slacks, WNS and TNS were right
+  and do not change. Timing-driven global routing weighs its nets by these slacks, so its routes can change on designs
+  with such cells.
+- a netlist edit that only removes cells stopped with an error where a port has a `set_load`.
 
 ## 1.2.1
 

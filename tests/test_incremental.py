@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 import torch
 
-from common import MEDIUM, attar
+from common import MEDIUM, SMALL, attar
 from attar.eval.timing.sta import Timer
 
 
@@ -184,6 +184,28 @@ class InPlaceEditTest(unittest.TestCase):
         if not torch.cuda.is_available():
             self.skipTest('no GPU')
         self._edits('cuda')
+
+    def test_an_edit_that_only_removes_cells(self):
+        """It adds no pins; with a set_load on a port the update looks loads up per pin."""
+        for dev in ('cpu', 'cuda') if torch.cuda.is_available() else ('cpu', ):
+            try:
+                d = attar.load(SMALL, dev, download=False).restore('reference')
+            except FileNotFoundError as e:
+                raise unittest.SkipTest(str(e)) from None
+            port = d.timing_settings()['output_delay'][0]['port']
+            d.set_timing(load={int(d.cell_index([port])[0]): 2.0})
+            d.timing()
+            with d.edit() as e:
+                b = e.insert_buffer(_data_net(d, e, np.random.default_rng(3)))
+            name = d.names['cells'][b if isinstance(b, int) else len(d.names['cells']) - 1]
+            d.timing(); d.timing()
+            with d.edit() as e:                              # the buffer's loads back to its input net
+                ps = e.cell_pins(int(d.cell_index([name])[0]))
+                pn = d.p_net.cpu().numpy()
+                i, o = (int(pn[next(p for p in ps if (d.raw['p_dir'][p] == 1) == out)]) for out in (False, True))
+                e.remove_cell(name)
+                e.move([p for p in e._net_pins(o) if p not in set(ps.tolist())], i)
+            self._check(d)
 
     def test_a_chain_of_new_cells(self):
         """One edit inserting each buffer before the one it inserted last (a chain of new cells, each driven by a
