@@ -23,9 +23,12 @@ import torch
 from ...eval.timing.ir import T_COMB, T_FALL_EDGE, T_RISE_EDGE
 from ...eval.timing.tables import nldm
 from ...io.distill import D_IN, D_OUT
+from ...kernels import add_at
 from .rowspace import RowSpace
 
 DELAY_TYPES = (T_COMB, T_RISE_EDGE, T_FALL_EDGE)
+CHUNK = 1 << 14                     # cells or arcs per batch of table lookups
+WIDE = 64                           # pins of a net beyond which its cells do not count as neighbors
 
 
 def sizing_library(d):
@@ -105,6 +108,103 @@ class LibraryTables:
         return self._class[master]
 
 
+class MasterTables(LibraryTables):
+    """LibraryTables as tensors by master of the design, to rate every master a cell may take at once: candidate j of a
+    cell is the j-th of candidates() of its present master, so 0 is the master it has. J: the most candidates of a master.
+      cands[m]              candidates() of master m; width (M, J) um, inf where there is none (numpy)
+      valid, leak (M, J)    is there a candidate; its leakage (W)"""
+
+    def __init__(self, d, exclude=(), dont_use=False):
+        super().__init__(d, exclude, dont_use)
+        self.d, self.cands, self._arc_rows = d, [], {}        # _arc_rows: (master, from pin, to pin) -> [(candidate, arc)]
+
+    def tensor(self, v, dtype=None):
+        return torch.as_tensor(np.asarray(v), dtype=dtype, device=self.d.device)
+
+    def _flat(self, rows):
+        """[(candidate, table row)] per group as tensors: (start of each group, candidates, table rows)."""
+        return (self.tensor(np.cumsum([0] + [len(r) for r in rows])), self.tensor([j for r in rows for j, _ in r], torch.long),
+                self.tensor([i for r in rows for _, i in r], torch.long))
+
+    def refresh(self):
+        """The candidates of every master the design has (again after a resize brought a new one)."""
+        names = self.d.names['masters']
+        if len(self.cands) == len(names):
+            return
+        self.cands = [self.candidates(m) for m in names]
+        self.J = max(len(c) for c in self.cands)
+        self.width = np.full((len(names), self.J), np.inf)
+        leak = np.zeros((len(names), self.J))
+        for m, cand in enumerate(self.cands):
+            for j, (_x, c, w) in enumerate(cand):
+                self.width[m, j] = w
+                leak[m, j] = float(self.A['lc_leak'][c]) * 1e-9                                 # nW -> W
+        self.leak = self.tensor(leak, torch.float32)
+        self.valid = self.tensor(np.isfinite(self.width))
+        self.power_rows = self._flat([[(j, i) for j, (_x, c, _w) in enumerate(cand) for i in self.power_of.get(c, ())]
+                                      for cand in self.cands])
+
+    def arc_rows(self, res):
+        """Per Liberty arc of the timer (res.library()): the same arc of every candidate of its master, as _flat."""
+        tl, names = res.library(), [p for ps in self.d.names['master_pins'] for p in ps]
+        rows = []
+        for key in zip(tl.master.tolist(), tl.from_pin.tolist(), tl.to_pin.tolist()):
+            if key not in self._arc_rows:
+                f, t = names[key[1]], names[key[2]]
+                self._arc_rows[key] = [(j, i) for j, (_x, c, _w) in enumerate(self.cands[key[0]])
+                                       for i in self.arcs.get((c, f, t)) or self.arcs_to.get((c, t), ())] if min(key) >= 0 else []
+            rows.append(self._arc_rows[key])
+        return self._flat(rows)
+
+    def lookup(self, rows, tables, group, x, y, slots, own=False, total=False):
+        """The tables of each group's candidates at input slew x and load y (n,): (n, J), the worst over the rows and the
+        slots, nan without a table; total: the sum over the rows of the mean of the slots. own: candidate 0 only, (n,)."""
+        ptr, cand, row = rows
+        ix1, ix2, val, size = tables
+        J = 1 if own else self.J
+        none = 0.0 if total else -1e30
+        out = torch.full((len(group) * J,), none, device=x.device)
+        for a in range(0, len(group), CHUNK):
+            g = group[a:a + CHUNK]
+            n = ptr[g + 1] - ptr[g]
+            at = torch.repeat_interleave(torch.arange(len(g), device=x.device), n)
+            e = (ptr[g] - torch.cumsum(n, 0) + n)[at] + torch.arange(len(at), device=x.device)
+            if own:
+                first = cand[e] == 0
+                at, e = at[first], e[first]
+            i, xs, ys = row[e], x[a:a + CHUNK][at], y[a:a + CHUNK][at]
+            v = [torch.where(size[i, s, 0] > 0, nldm(ix1[i, s], ix2[i, s], val[i, s], size[i, s], xs, ys).float(),
+                             torch.full_like(xs, none)) for s in slots]
+            to = (a + at) * J + cand[e]
+            if total:
+                add_at(out, to, (v[0] + v[1]) / 2)
+            else:
+                out.index_reduce_(0, to, torch.maximum(*v), 'amax')
+        if not total:
+            out = torch.where(out > -1e29, out, torch.full_like(out, float('nan')))
+        return out if own else out.view(-1, J)
+
+    def energies(self, master, x, y, own=False):
+        """lookup() of the internal energies of the candidates of masters (n,) at input slew x and load y: the sum over the
+        cell's internal power tables; a ratio of two such sums scales a cell's measured internal power."""
+        return self.lookup(self.power_rows, self.energy, master, x, y, (0, 1), own, total=True)
+
+    def pin_caps(self, pins):
+        """The change of the capacitance (fF) of input pins with every candidate of their cells, (n, J); nan: no such pin."""
+        a = self.d.raw
+        k = a['p_mpin'][pins.cpu().numpy()].astype(np.int64)
+        used, inv = np.unique(k, return_inverse=True)
+        table = np.full((len(used), self.J), np.nan)
+        for t, q in zip(table, used.tolist()):
+            m = int(np.searchsorted(a['m_pin_ptr'], q, side='right')) - 1
+            name = self.d.names['master_pins'][m][q - int(a['m_pin_ptr'][m])]
+            for j, (_x, c, _w) in enumerate(self.cands[m]):
+                if (c, name) in self.pin:
+                    t[j] = self.cap[self.pin[(c, name)]]
+        table = self.tensor(table, torch.float32)[self.tensor(inv)]
+        return table - table[:, :1]
+
+
 class Sizer:
     """What the sizers share: the design's arrays, the library tables, the rows' free space, the objective, the record of
     a run. See GreedySizer for the arguments."""
@@ -116,7 +216,7 @@ class Sizer:
         self.score = objective or (lambda m, base: improvement(m, base, tns_weight, power_weight, hpwl_weight))
         self.log = log or (lambda *a: None)
         self.space = RowSpace(d)
-        self.lib = LibraryTables(d, exclude, dont_use)
+        self.lib = MasterTables(d, exclude, dont_use)
         a = d.raw
         self.N = len(a['c_master'])
         self.frozen = np.zeros(self.N, bool) if frozen is None else np.array(frozen, bool)
@@ -141,10 +241,39 @@ class Sizer:
         self.t0, self.history = time.time(), []
         res, pw, m = measure(self.d)
         self.base = dict(base or m)
+        self._fix_clock(res)
+        return res, pw, m
+
+    def _fix_clock(self, res):
         clock = (res.graph().clock_of.cpu().numpy() >= 0) & (self.p_dir == D_OUT)
         self.fixed = self.frozen.copy()
         self.fixed[self.p_cell[clock]] = True
-        return res, pw, m
+
+    def _violations(self, res):
+        """Mask of the pins that violate a max slew or capacitance."""
+        v = res.drv()
+        return ((v.slew_slack < 0) | (v.cap_slack < 0)).cpu().numpy()
+
+    def _undo_near(self, res, moves, old):
+        """Undo the moves on the cells of the new violations' pins and of their nets; those cells are not moved again.
+        -> the moves left and their old masters."""
+        near = np.zeros(self.N, bool)
+        for p in np.nonzero(self._violations(res) & ~self.violating)[0]:
+            near[self.p_cell[p]] = True
+            a, b = self.n_ptr[self.p_net[p]], self.n_ptr[self.p_net[p] + 1]
+            if b - a <= WIDE:
+                near[self.p_cell[a:b]] = True
+        undo = [i for i, t in enumerate(moves) if near[t[0]]]
+        if undo:
+            cells = [moves[i][0] for i in undo]
+            self.d.resize(cells, [old[i] for i in undo], check=False)
+            self.tabu[cells] = True
+        left = [i for i, t in enumerate(moves) if not near[t[0]]]
+        return [moves[i] for i in left], [old[i] for i in left]
+
+    def _measure(self):
+        res, pw, m = measure(self.d)
+        return res, pw, m, self.score(m, self.base)
 
     def _note(self, phase, n, value, m, good):
         """One trial of n moves into the record and the log; value: its objective (None: refused before)."""
@@ -174,9 +303,8 @@ class GreedySizer(Sizer):
     max_paths: how many violating endpoints' worst paths make the TNS weights.
 
     Needs timing, a cell library and a placement on rows (MissingFacts). Make a new sizer after a netlist edit.
-    Deterministic: on the CPU two runs on the same design give the same changes, bit for bit, unless time_limit
-    ends one. On a GPU the estimates' sums may differ in the last bit, so a tie may go another way. Every trial times the
-    whole design: see docs/api.md for measured times."""
+    Deterministic: two runs on the same design and machine give the same changes, bit for bit, unless time_limit ends one.
+    Every trial times the whole design: see docs/api.md for measured times."""
 
     def __init__(self, d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False,
                  frozen=None, slew_weight=0.3, drv_weight=2.7, max_paths=200000, log=None):
@@ -218,7 +346,7 @@ class GreedySizer(Sizer):
         i, g, xs, ys = self._flat([self.lib.power_of.get(c, ()) for c in cids], x, y)
         ix1, ix2, val, n = self.lib.energy
         v = sum(nldm(ix1[i, s], ix2[i, s], val[i, s], n[i, s], xs, ys) for s in (0, 1))
-        return torch.zeros(len(cids), device=self.d.device).index_add_(0, g, v.float() / 2).double().cpu().numpy()
+        return add_at(torch.zeros(len(cids), device=self.d.device), g, v.float() / 2).double().cpu().numpy()
 
     def _flat(self, rows, x, y):
         """(table row, group, x, y) tensors of the groups' table rows, one after the other."""
