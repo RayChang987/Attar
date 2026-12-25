@@ -346,6 +346,21 @@ class DebufferTest(unittest.TestCase):
             with d.edit() as e:
                 e.clone(int(torch.nonzero(rm)[0]), [])               # a removed cell takes no edits
 
+    def test_removed_cells_use_no_power(self):
+        """A buffer put in and taken out again leaves the power as it was, its leakage too."""
+        d = need(MEDIUM).restore('reference')
+        before = d.power().summary()
+        with d.edit() as e:
+            k, _, loads = _signal_net(d, e)
+            name = d.names['nets'][k]
+            loads = d.pin_names(loads)
+            b, _ = e.insert_buffer(k, loads)
+        self.assertGreater(d.power().summary()['leakage'], before['leakage'])
+        with d.edit() as e:
+            e.move(loads, name)
+            e.remove_cell(b)
+        self.assertEqual(d.power().summary(), before)
+
 
 if __name__ == '__main__':
     unittest.main()

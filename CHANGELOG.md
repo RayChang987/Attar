@@ -16,10 +16,13 @@ Fixes
 - propagated clocks: the lists that the clock reconvergence credit keeps between timing runs are cut to their length, and
   the last run's go before the next: 535 instead of 915 MB kept on ORFS asap7 swerv, a peak of 5.5 instead of 6.6 GB
   over two runs on the CPU; ariane's peak does not change (5.8 GB). Same results.
+- power: cells that an edit removed (`d.debuffer()`, `e.remove_cell`) still counted with their leakage: 10 % too much
+  leakage on ICCAD 2025 aes after `debuffer`, 13 % on des, 0.03 to 0.05 % of the total power. Designs without removed
+  cells: the same power, bit for bit.
 - the GPU timer waits for its last run before it frees that run's CUDA graph and memory (a precaution: no failure was
   traced to it).
 - Tests: `tests/test_ccs.py`, `test_every_pin_against_its_shortest_paths` and `test_hold_endpoints`
-  (`tests/test_reports.py`), three on port nets (`tests/test_netlist.py`),
+  (`tests/test_reports.py`), three on port nets and `test_removed_cells_use_no_power` (`tests/test_netlist.py`),
   `test_the_last_replay_ends_before_its_graph_is_freed` (`tests/test_incremental.py`).
 
 ## 1.2.3
