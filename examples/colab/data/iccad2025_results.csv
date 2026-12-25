@@ -1,0 +1,14 @@
+design,S30,tns_impr,power_impr,wl_impr,D,hold_tns_before_ps,hold_tns_after_ps,more_illegal_cells,seconds,machine,version
+ac97_top,,,,,,,,,,,
+aes,1203.9,0.9857,0.2479,-0.0286,0.0221,-6593.3,-11052.4,0,6761,NVIDIA GB10,1.2.7
+aes_cipher_top,,,,,,,,,,,
+ariane,,,,,,,,,,,
+des,1270.3,1.0,0.2852,-0.0148,0.0013,-1719.4,-5816.2,0,6490,NVIDIA GB10,1.2.7
+des3,510.2,0.4159,0.1159,-0.018,0.0734,0.0,-7926.6,0,6849,NVIDIA GB10,1.2.7
+fpu,1196.9,1.0,0.2024,-0.0056,0.0,0.0,-2434.0,0,6535,NVIDIA GB10,1.2.7
+mc_top,1194.7,0.8324,0.3853,-0.0225,0.0096,-32612.8,-46142.8,0,6898,NVIDIA GB10,1.2.7
+mempool_tile_wrap,,,,,,,,,,,
+netcard_fast,,,,,,,,,,,
+NV_NVDLA_partition_c,,,,,,,,,,,
+pci_bridge32,,,,,,,,,,,
+tv80s,,,,,,,,,,,

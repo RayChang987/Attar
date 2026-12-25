@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.7
+
+New in `examples/` (nothing in the package itself changes):
+- `examples/iccad2025/`: a flow for problem C of the ICCAD 2025 CAD contest (sizing, buffering, useful skew, relocation) on
+  `attar.algo.opt`: a scorer with a changelist reader and writer, one stage tool, and a driver that keeps a step only when the
+  score read from its files rises and no more cells are illegal than in the design as given. Hold slack is reported, and
+  protected with `--hold-loss 0`.
+- `examples/colab/iccad2025_eco_on_attar.ipynb`: the flow on one small design, step by step.
+- Tests: `tests/test_iccad2025_flow.py`.
+
 ## 1.2.6
 
 New in `attar.algo.opt`:
