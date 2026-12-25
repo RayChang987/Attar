@@ -126,6 +126,19 @@ class BufferingTest(unittest.TestCase):
         self.assertEqual(made, buffer_heavy_nets(d2, BUF, min_load=20.0, group=8))
         self.assertTrue(torch.equal(d.pos, d2.pos))
 
+    def test_heavy_clock_nets(self):
+        """clock=True: the clock nets are split too; every register stays on the clock."""
+        d = need(DES)
+        before, n0 = attar.Evaluator(d).legality(), len(d.pos)
+        clock = [int(k) for k in d.edit().clock_nets()]
+        largest = max(clock, key=lambda k: int(d.n_ptr[k + 1] - d.n_ptr[k]))
+        pins = int(d.n_ptr[largest + 1] - d.n_ptr[largest])
+        timed = {k for k, (setup, _) in d.timing().endpoint_slacks().items() if np.isfinite(setup)}
+        made = buffer_heavy_nets(d, BUF, min_load=5.0, group=8, clock=True)
+        self.check(d, made, n0, before)
+        self.assertLess(int(d.n_ptr[largest + 1] - d.n_ptr[largest]), pins)
+        self.assertEqual({k for k, (setup, _) in d.timing().endpoint_slacks().items() if np.isfinite(setup)}, timed)
+
     def test_isolation(self):
         d = need(DES)
         before, n0 = attar.Evaluator(d).legality(), len(d.pos)

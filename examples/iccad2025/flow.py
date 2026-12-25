@@ -35,18 +35,23 @@ from score import DESIGNS, evaluate, files, load, report
 STAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stage.py')
 # name: (stage, its arguments, share of the time left that its engines may take)
 STEPS = {'buffers': ('buffers', [], 0.25), 'diff': ('diff', [], 0.25), 'diff-fresh': ('diff', ['--fresh'], 0.25),
-         'skew': ('skew', [], 0.25), 'greedy': ('greedy', [], 0.25), 'greedy-own': ('greedy', ['--own-base'], 0.25),
+         'skew': ('skew', [], 0.25), 'skew-coarse': ('skew', ['--group', '64'], 0.25), 'greedy': ('greedy', [], 0.25), 'greedy-own': ('greedy', ['--own-base'], 0.25),
          'relocate': ('relocate', [], 0.25)}
-HEADS = {'skew-first': ['skew', 'buffers'], 'size-first': ['diff', 'skew', 'buffers']}
+# The first skew step delays registers in large groups: most of the gain for a third of the trials. Later ones are finer.
+HEADS = {'skew-first': ['skew-coarse', 'buffers'], 'size-first': ['diff', 'skew-coarse', 'buffers']}
 TAIL = ['diff', 'greedy', 'diff-fresh', 'greedy', 'skew', 'greedy', 'greedy-own', 'relocate']
 LOOP = ['diff', 'greedy', 'skew', 'greedy-own', 'relocate']
 
 
-def variants():
+def variants(seed=1):
     """Arguments of DiffSizer, without end. A run repeats itself, so a new try needs other arguments; none of these is
-    better on average. The first ones change one thing, the rest are drawn at random, the same in every run."""
-    yield from ({'tau': 1.0}, {'steps': 150}, {'tns_weight': 2.0}, {'lr': 0.2}, {'keep': 0.5}, {'prox': 0.5}, {'tau': 3.0})
-    rng = random.Random(1)
+    better on average. The first ones change one thing, the rest are drawn at random, the same in every run with one seed;
+    a seed other than 1 also shuffles the first ones."""
+    first = [{'tau': 1.0}, {'steps': 150}, {'tns_weight': 2.0}, {'lr': 0.2}, {'keep': 0.5}, {'prox': 0.5}, {'tau': 3.0}]
+    rng = random.Random(seed)
+    if seed != 1:
+        rng.shuffle(first)
+    yield from first
     while True:
         yield {'tau': rng.choice((0.5, 1.0, 2.0, 3.0, 4.0)), 'tns_weight': rng.choice((0.5, 1.0, 1.5, 2.0, 3.0)),
                'lr': rng.choice((0.2, 0.3, 0.4)), 'keep': rng.choice((0.35, 0.5, 0.7, 0.9)), 'prox': rng.choice((0.5, 1.0, 2.0, 4.0))}
@@ -185,7 +190,7 @@ class Flow:
         if a.plan:
             self.tail(a.plan.split(','), (0.0, None))
         else:
-            self.heads, self.variants, self.runs = list(HEADS), variants(), 0
+            self.heads, self.variants, self.runs = list(HEADS), variants(a.seed), 0
             self.anchor, self.led = {}, {}                              # the heads' results; the best that each led to
             with ThreadPoolExecutor(a.jobs) as pool:
                 for job in [pool.submit(self.chains) for _ in range(a.jobs)]:
@@ -216,6 +221,7 @@ def main():
                     + ', '.join(STEPS))
     ap.add_argument('--loops', type=int, default=6, help='most passes of the loop after a chain')
     ap.add_argument('--restarts', type=int, default=1000, help='most variants')
+    ap.add_argument('--seed', type=int, default=1, help='of the variants and their order')
     ap.add_argument('--greedy-limit', type=float, default=300.0, help='most seconds of a greedy step')
     ap.add_argument('--margin', type=float, default=0.05, help='smallest gain of S30 that keeps a step')
     ap.add_argument('--pass-gain', type=float, default=1.0, help='smallest gain of S30 of a pass that starts another')

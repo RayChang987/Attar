@@ -269,7 +269,7 @@ looked at by `useful_skew` and `schedule_skew` only.
 | `tns_multipliers(res, tau=3.0, sigma=1.5, margin=3.0, split=True, graph=None, delay=None)` | what a ps of delay costs in TNS, from a timing result: `Multipliers(pin, cell_arc, launch_arc)`, by pin and by arc of `res.graph()` |
 | `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`, the second `None` with `power=False`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations), `hpwl` (um), `power`, `leakage` (W) |
 | `improvement(m, base, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0)` | the default objective: the weighted sum of the relative improvements |
-| `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
+| `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None, clock=False)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
 | `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
 | `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16)`, `insert_plans(d, plans, master=None)` | the plans of the latter, `{driver pin: [Plan(loads, xy, master)]}`; any plans put into the netlist, one buffer each; `master`: for plans that name none |
 | `choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, log=None)` | tries settings of `isolate_noncritical` on designs from `build()`, each on all its nets and then net by net, and returns `(plans, stats)` of what measured best; `[]` when nothing helps |
@@ -329,6 +329,13 @@ stay, so the time is the number of trials (200 to 1,100) times a time that grows
 `time_limit` ends it early with the best design so far. The buffer functions time the design once a round:
 `isolate_noncritical` takes 2.7 s on ariane and 0.6 s on iccad2025/fpu (22k), `buffer_heavy_nets` 14 s for 2402 buffers on
 ariane (`min_load=30`). Clustering also grows with the square of the sinks of one net.
+
+`buffer_heavy_nets(clock=True)` splits clock nets too. It is for a clock net that has no tree at all, as in
+iccad2025/netcard_fast, where one driver has 84,025 registers and nearly every pin breaks its max slew. There 858 buffers
+(`BUFx4_ASAP7_75t_SL`, `min_load=150`, `group=100`) take TNS from -345.6 us to 0, total power from 1.67 to 0.067 W, and max slew
+violations from 84,028 to 191. Total negative hold slack goes from -1,513 us to -0.79 us and the worst from -36.5 to -0.44 ns:
+better, but 13,746 of 84,733 endpoints still fail hold. It balances nothing, so measure hold on your design; `algo.cts` builds a
+tree.
 
 `DiffSizer` takes 100 steps a round, up to 8 rounds, and at most 8 timings after each. A step is one pass forward and one back
 over the timing stages: its time grows with cells x candidates, and on a GPU with the number of stages too. On a DGX Spark

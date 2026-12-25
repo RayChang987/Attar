@@ -4,8 +4,8 @@ engines of attar.algo.opt, write it, and score what was written on a fresh load 
 
   buffers   buffers on heavy nets and between critical drivers and their sinks with slack to spare, the settings chosen by
             measured effect, then LRSizer and GreedySizer; --rounds times
-  diff      DiffSizer (clock buffers too); --fresh: from the masters of the design as given, the buffers kept
-  skew      useful_skew
+  diff      DiffSizer (clock buffers too); --fresh: from the masters of the design as given where they still have room, the buffers kept
+  skew      useful_skew; --group: how many registers share a delay buffer
   greedy    GreedySizer; --own-base: gains relative to the solution it starts from, which weighs what is left of TNS more
   relocate  relocate_critical, with the contest's price of displacement
 
@@ -25,11 +25,12 @@ import time
 import torch
 from score import evaluate, files, load, masters, metrics, read_solution, write_solution
 
-from attar.algo.opt import (DiffSizer, GreedySizer, LRSizer, buffer_heavy_nets, choose_isolation, improvement, insert_plans,
-                            measure, relocate_critical, useful_skew)
+from attar.algo.opt import (DiffSizer, GreedySizer, LRSizer, RowSpace, buffer_heavy_nets, choose_isolation, improvement,
+                            insert_plans, measure, relocate_critical, useful_skew)
 
-# The settings the buffers stage tries. The masters are ASAP7's; the values were set by hand for these designs.
-HEAVY = [dict(master='BUFx%d_ASAP7_75t_SL' % x, min_load=150.0, group=g) for g in (25, 50, 100) for x in (4, 8)]
+# The settings the buffers stage tries. The masters are ASAP7's; the values were set by hand for these designs. Clock nets are
+# included: one of the designs has every register on one clock net without a buffer.
+HEAVY = [dict(master='BUFx%d_ASAP7_75t_SL' % x, min_load=150.0, group=g, clock=True) for g in (100, 50, 25) for x in (4, 8)]
 ISOLATE = ([dict(master='BUFx%d_ASAP7_75t_SL' % x, margin=m, min_fanout=4) for m in (10., 20., 30., 50., 80., 150.) for x in (2, 4)]
            + [dict(master='BUFx2_ASAP7_75t_SL', margin=m, group=12, min_fanout=4) for m in (20., 50.)])
 
@@ -51,10 +52,19 @@ class Solution:
         write_solution(self.d, self.inserts, self.original, directory, self.design)
 
     def original_sizes(self):
-        now = masters(self.d)
-        ch = [(c, m) for c, m in enumerate(self.original) if now[c] != m]
-        if ch:
-            self.d.resize([c for c, _ in ch], [m for _, m in ch], check=False)
+        """Every cell back to its master of the design as given, but for those that have no room for it any more (a buffer or a
+        moved cell took the sites it gave up): the number of those."""
+        space, e, now = RowSpace(self.d), self.d.edit(), masters(self.d)
+        change = [(float(e._master_size(m)[0]), c, m) for c, m in enumerate(self.original) if now[c] != m]
+        change.sort(key=lambda x: x[0] - space.width[x[1]])             # (the ones that shrink make room)
+        back = []
+        for w, c, m in change:
+            if space.fits(c, w):
+                space.resize(c, w)
+                back.append((c, m))
+        if back:
+            self.d.resize([c for c, _ in back], [m for _, m in back], check=False)
+        return len(change) - len(back)
 
 
 def judge(s, hold_loss):
@@ -119,7 +129,7 @@ def buffers(design, source, device, work, a, log):
 
 def diff(s, a, log):
     if a.fresh:
-        s.original_sizes()
+        log('sizes as given, but for %d cells without room' % s.original_sizes())
     args = dict({'clock': True}, **json.loads(a.args))
     st = DiffSizer(s.d, objective=judge(s, a.hold_loss), log=log, **args).run(base=s.base, time_limit=a.time_limit)
     log('DiffSizer: P %+.4f in %.0f s' % (st['gain'], st['seconds']))
@@ -131,7 +141,7 @@ def greedy(s, a, log):
 
 
 def skew(s, a, log):
-    made, st = useful_skew(s.d, base=s.base, hold_loss=a.hold_loss, time_limit=a.time_limit, log=log)
+    made, st = useful_skew(s.d, base=s.base, hold_loss=a.hold_loss, group=a.group, time_limit=a.time_limit, log=log)
     s.add(made)
 
 
@@ -153,6 +163,7 @@ def main():
     ap.add_argument('--rounds', type=int, default=2, help='of buffers')
     ap.add_argument('--fresh', action='store_true')
     ap.add_argument('--own-base', action='store_true')
+    ap.add_argument('--group', type=int, default=8, help='of skew: registers behind one delay buffer, about')
     ap.add_argument('--args', default='{}', help='JSON: more arguments of DiffSizer')
     ap.add_argument('--hold-loss', type=float, help='ps (default: hold is not looked at)')
     ap.add_argument('--device')

@@ -5,7 +5,8 @@ behind one new buffer, and where; insert_plans() puts plans into the netlist.
   isolate_noncritical   nets with a critical driver: only their sinks with slack to spare, so that the critical ones see
                         less load
 
-Clock nets are left alone (algo.cts builds clock trees), and so are nets with several drivers. An output port stays on
+Clock nets are left alone (algo.cts builds clock trees) unless buffer_heavy_nets is told otherwise, and so are nets with
+several drivers. An output port stays on
 its net. A buffer costs power and delay, and nothing here is undone: measure() before and after."""
 from typing import NamedTuple
 
@@ -35,7 +36,7 @@ class Buffer(NamedTuple):
 class _Nets:
     """What the plans read of a timed design: per driver pin its net's sinks, load and slack."""
 
-    def __init__(self, d, res):
+    def __init__(self, d, res, clock=False):
         self.d = d
         a = d.raw
         self.n_ptr = d.n_ptr.cpu().numpy(); self.p_net = d.p_net.cpu().numpy(); self.p_dir = a['p_dir']
@@ -44,8 +45,9 @@ class _Nets:
         self.slack = res.pin_slack().cpu().numpy()
         self.load = res.arrivals().load.amax(1).cpu().numpy()
         out = self.p_dir == D_OUT
-        clock = (res.graph().clock_of.cpu().numpy() >= 0) | ((a['n_flags'][self.p_net] & N_CLOCK) != 0)
-        self.drives = out & ~clock & (np.bincount(self.p_net[out], minlength=len(self.n_ptr) - 1)[self.p_net] == 1)
+        if not clock:
+            out = out & ~((res.graph().clock_of.cpu().numpy() >= 0) | ((a['n_flags'][self.p_net] & N_CLOCK) != 0))
+        self.drives = out & (np.bincount(self.p_net[out], minlength=len(self.n_ptr) - 1)[self.p_net] == 1)
 
     def sinks(self, p):
         """The input pins of cells on driver pin p's net."""
@@ -131,17 +133,21 @@ def insert_plans(d, plans, master=None):
     two plans may share a load. Returns [Buffer].
     Time: a RowSpace, then a search of the rows near each point: 0.07 s for 48 buffers on ICCAD 2025 fpu (22k cells), 0.2 s
     for 15 on ariane (106k), on a CPU with 2 threads."""
-    _, made = insert(d, plans, master)
+    return _buffers(d, insert(d, plans, master)[1], master)
+
+
+def _buffers(d, made, master):
     return [Buffer(d.names['cells'][c], d.names['nets'][n], p.master or master, p.loads) for c, n, p in made]
 
 
-def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None):
+def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None, clock=False):
     """Split the nets whose driver sees more than min_load (fF, wire included) and that have more than `group` sinks, heaviest
     first: all their sinks go behind buffers, one per cluster of about `group` (k-means on the positions), each at its
     cluster's centroid. With fewer sinks there is one cluster, the same load behind one buffer: left as it is. A round times
     the design and starts again on what is still heavy, so a very large net becomes a tree. max_slack (ps): only nets
-    whose driver has less slack, or drives more than its max capacitance. max_nets: at most that many a round. Returns
-    [Buffer].
+    whose driver has less slack, or drives more than its max capacitance. max_nets: at most that many a round. clock:
+    clock nets too. That is a repair of a clock net that nobody has built a tree for (every register on one driver), not a
+    balanced tree: measure hold as well. Returns [Buffer].
 
     group: of 10, 20, 40 and 80 on nine small ICCAD 2025 designs (ASAP7) with their buffers removed, 20 and 40 gave the best
     mean improvement() (0.32, at a min_load of 15 and 30 fF). A netlist that is buffered already gains little or nothing.
@@ -150,7 +156,7 @@ def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, m
     out = []
     for rnd in range(rounds):
         res = d.timing()
-        N = _Nets(d, res)
+        N = _Nets(d, res, clock)
         heavy = N.drives & (N.load > min_load)
         if max_slack is not None:
             heavy &= (N.slack < max_slack) | (res.drv().cap_slack.cpu().numpy() < 0)
@@ -161,7 +167,7 @@ def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, m
             sinks = N.sinks(p)
             if len(sinks) > group:                                       # (one cluster: the same load behind a buffer)
                 plans += N.plans(sinks, group, seed=rnd)
-        new = insert_plans(d, plans, master)
+        new = _buffers(d, insert(d, plans, master, clock=clock)[1], master)
         if not new:
             break
         out += new

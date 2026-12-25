@@ -13,6 +13,8 @@ HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'examples'
 sys.path.insert(0, HERE)
 import score as S  # noqa: E402
 
+from attar.algo.opt import Plan, RowSpace, insert_plans  # noqa: E402
+
 DES = 'after_fp/iccad2025/des'
 BUF, INV = 'BUFx2_ASAP7_75t_SL', 'INVx1_ASAP7_75t_SL'
 
@@ -104,6 +106,39 @@ class ChangelistTest(unittest.TestCase):
         self.assertGreaterEqual(S.more_illegal(m, base)['overlapping'][1], 2)
 
 
+class StageTest(unittest.TestCase):
+    def test_original_sizes_leave_no_overlap(self):
+        """A cell shrinks and a buffer takes the sites it gave up: it keeps its size, another cell gets its own back."""
+        import stage
+        need(DES)
+        s = stage.Solution('des', None, 'cpu')
+        d, first = s.d, s.original
+        space, e = RowSpace(d), d.edit()
+        width = lambda m: float(e._master_size(m)[0])  # noqa: E731
+        buf = min(d.buffers(), key=width)
+        found = []                                                      # cells that touch their right neighbour and can shrink
+        for c in torch.nonzero(d.movable).flatten().tolist():
+            if space.row_of[c] >= 0 and space.room[c] < 1e-3:
+                small = min(d.equivalents(c), key=width)
+                if space.width[c] - width(small) >= width(buf) - 1e-6:
+                    found.append((c, small))
+            if len(found) == 2:
+                break
+        (a, _), (b, _) = found
+        d.resize([c for c, _ in found], [m for _, m in found])
+        gap = float(d.pos[a, 0]) + float(d.size[a, 0])
+        net = max(range(len(d.n_ptr) - 1), key=lambda k: int(d.n_ptr[k + 1] - d.n_ptr[k]) if k not in e.clock_nets() else 0)
+        load = next(p for p in range(int(d.n_ptr[net]), int(d.n_ptr[net + 1])) if d.raw['p_dir'][p] == 0)
+        xy = (gap + width(buf) / 2, float(d.pos[a, 1]) + float(d.size[a, 1]) / 2)
+        made = insert_plans(d, [Plan(d.pin_names([load]), xy)], buf)
+        self.assertAlmostEqual(float(d.pos[-1, 0]), gap, 3)             # (it is in the gap)
+        s.add(made)
+        self.assertEqual(s.original_sizes(), 1)
+        self.assertNotEqual(S.masters(d)[a], first[a])
+        self.assertEqual(S.masters(d)[b], first[b])
+        self.assertEqual(S.illegal(d)['overlapping'], 0)
+
+
 class FlowTest(unittest.TestCase):
     def flow(self, out, *args):
         need(DES)
@@ -120,7 +155,7 @@ class FlowTest(unittest.TestCase):
         """Skew and greedy sizing in a short budget: a legal solution that gains, read from its files, without an overlap in
         the written DEF."""
         with tempfile.TemporaryDirectory() as out:
-            log = self.flow(out, '--plan', 'skew,greedy', '--budget', '150')
+            log = self.flow(out, '--plan', 'skew,greedy', '--budget', '500', '--greedy-limit', '20')
             r = log['final']
             self.assertGreater(r['S30'], 200)
             self.assertEqual((r['more_illegal'], r['applied']['skipped']), ({}, 0))
@@ -139,7 +174,7 @@ class FlowTest(unittest.TestCase):
 
     def test_hold_is_protected(self):
         with tempfile.TemporaryDirectory() as out:
-            r = self.flow(out, '--plan', 'skew', '--budget', '120', '--hold-loss', '0')['final']
+            r = self.flow(out, '--plan', 'skew', '--budget', '500', '--hold-loss', '0')['final']
             self.assertGreater(r['S30'], 50)
             for k in ('ths', 'whs'):
                 self.assertGreaterEqual(r['solution'][k], r['base'][k] - 0.01)

@@ -2,7 +2,9 @@
 
 ## 1.2.7
 
-New in `examples/` (nothing in the package itself changes):
+- `buffer_heavy_nets(clock=True)` (`attar.algo.opt`): clock nets too, for one that has no tree yet. Off by default, as before.
+
+New in `examples/`:
 - `examples/iccad2025/`: a flow for problem C of the ICCAD 2025 CAD contest (sizing, buffering, useful skew, relocation) on
   `attar.algo.opt`: a scorer with a changelist reader and writer, one stage tool, and a driver that keeps a step only when the
   score read from its files rises and no more cells are illegal than in the design as given. Hold slack is reported, and
