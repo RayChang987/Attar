@@ -302,10 +302,11 @@ on ICCAD 2025 designs (ASAP7) by the best sum or mean of `improvement()`, and ar
 
 **Cost.** `GreedySizer` times the whole design for every batch it tries, and computes its power for every batch that may
 stay, so the time is the number of trials (a few hundred) times a time that grows with the cells. On a CPU with 2 threads:
-58 s for iccad2025/des (2.5k cells, gain 0.07), 7.5 min for iccad2025/aes (4.8k, 0.21), 24 min for orfs_asap7/aes (12.8k,
-1.23, of which 1.14 after 4.4 min), and about 6.5 s a trial for iccad2025/ariane (106k). It is not for millions of cells;
-`time_limit` ends it early with the best design so far. The buffer functions time the design once a round: 3 to 4 s each on
-ariane, 0.7 s on iccad2025/fpu (22k). Clustering also grows with the square of the sinks of one net.
+43 s for iccad2025/des (2.5k cells, gain 0.07), 6.3 min for iccad2025/aes (4.8k, 0.21), 19 min for orfs_asap7/aes (12.8k,
+1.23, of which 1.15 after 4 min), and about 6 s a trial for iccad2025/ariane (106k). It is not for millions of cells;
+`time_limit` ends it early with the best design so far. The buffer functions time the design once a round:
+`isolate_noncritical` takes 2.7 s on ariane and 0.6 s on iccad2025/fpu (22k), `buffer_heavy_nets` 14 s for 2402 buffers on
+ariane (`min_load=30`). Clustering also grows with the square of the sinks of one net.
 
 **Determinism.** On the CPU two runs give the same netlist and positions, bit for bit (not with `time_limit`). On a GPU
 the sizer's power estimate is a float sum in no fixed order, so two moves rated equal may change places; the

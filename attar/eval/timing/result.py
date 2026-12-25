@@ -69,14 +69,14 @@ class TimingResult:
 
     def pin_slack(self):
         """Setup slack of every pin (P,), ps; inf where no constrained path passes: the worst path through the pin,
-        required time less arrival. An endpoint's is its setup slack (a latch D pin: also the paths through it); the pins
-        of the worst path have the WNS. Known differences from OpenSTA's pin slack (max analysis): with propagated
-        clocks OpenSTA credits each path with its clock reconvergence pessimism, here only the endpoints' setup slacks
-        have the credit (attar.eval.timing.crpr), so a pin's slack can be below OpenSTA's, and below its endpoints', by
-        up to the credit; a latch's enable pin has no slack here (inf); with ideal clocks no register clock pin has
-        one. Computed on the first call
-        (Timer.required: one batched delay evaluation, then index reductions back through the levels); valid for the
-        last run of this result's timer, as path()."""
+        required time less arrival. An endpoint's is its setup slack (a latch D pin: also the paths through it) and
+        the pins of the worst path have the WNS, with propagated clocks both before the clock reconvergence credit.
+        Known differences from OpenSTA's pin slack (max analysis): with propagated clocks OpenSTA credits each path
+        with its clock reconvergence pessimism, here only the endpoints' setup slacks have the credit
+        (attar.eval.timing.crpr), so a pin's slack can be below OpenSTA's, and below its endpoints', by up to the
+        credit; a latch's enable pin has no slack here (inf); with ideal clocks no register clock pin has one.
+        Computed on the first call (Timer.required: one batched delay evaluation, then index reductions back through
+        the levels); valid for the last run of this result's timer, as path()."""
         if self._pin_slack is None:
             T = self.timer
             r, through = T.required()
