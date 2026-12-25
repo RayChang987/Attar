@@ -83,9 +83,10 @@ def choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1
     [(nets, gain, metrics)] of the settings, then of the shares.
 
     Deterministic, bit for bit, on the CPU. Time: loading, timing and power of a design per setting and share;
-    33 s for six settings on iccad2025/fpu (22k cells, CPU, 2 threads). The default shares were not tuned. On nine ICCAD
-    2025 designs the choice net by net beat the best single setting on aes (0.013 against 0) and pci_bridge32 (0.002
-    against 0), and lost on fpu (0.18 against 0.43); hence both are measured."""
+    20 s for six settings on iccad2025/fpu (22k cells, CPU, 2 threads), where it gains 0.50; on five smaller ICCAD 2025
+    designs it gains 0.03 at most (docs/api.md). The default shares were not tuned. Net by net beat the best single setting
+    on aes and pci_bridge32, by 0.013 at most, and lost on fpu (0.18 against 0.43); hence both are measured. Clock nets are
+    left alone (useful_skew)."""
     log = log or (lambda *a: None)
     score = objective or (lambda m, base: improvement(m, base, tns_weight, power_weight, hpwl_weight))
     d = build()

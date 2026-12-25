@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.6
+
+New in `attar.algo.opt`:
+- `useful_skew`: registers whose data arrive late get their clock later, by delay buffers on the clock tree as built; a
+  buffer stays only when it is measured to pay. Hold slack is what this spends, so the rule is explicit: neither the total nor
+  the worst negative hold slack gets more than `hold_loss` ps worse, 0 by default. `schedule_skew`: the shifts alone.
+- `relocate_critical`: critical cells to the free spots nearby that are measured best. The clock network, registers, fixed
+  cells and macros stay.
+- `choose_isolation`: tries settings of `isolate_noncritical` and picks among them, for the design or net by net, by
+  measured effect. A `Plan` can name its master; `insert_plans(d, plans)` then needs none.
+- `RowSpace`: `spots()`, `release()`, and `occupy()` for a cell of the design.
+- Tests: `tests/test_skew_relocate.py`, `ChooseIsolationTest` (`tests/test_opt.py`).
+
 ## 1.2.5
 
 New in `attar.algo.opt`:

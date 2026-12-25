@@ -252,9 +252,10 @@ Each engine checks its facts first and writes its answer back into the design (`
 
 ## attar.algo.opt
 
-Timing optimization of a placed design with a cell library: `from attar.algo.opt import GreedySizer, ...`. No cell moves;
-what grows or is inserted takes free sites, so rows stay free of overlaps. The engines are judged by the timer, the
-design rules and the power model of `attar.eval`; hold slack is not looked at.
+Timing optimization of a placed design with a cell library: `from attar.algo.opt import GreedySizer, ...`. Only
+`relocate_critical` moves cells; what it moves, what grows or is inserted takes free sites, so rows stay free of
+overlaps. The engines are judged by the timer, the design rules and the power model of `attar.eval`; hold slack is
+looked at by `useful_skew` only.
 
 | function | what |
 | --- | --- |
@@ -270,8 +271,12 @@ design rules and the power model of `attar.eval`; hold slack is not looked at.
 | `improvement(m, base, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0)` | the default objective: the weighted sum of the relative improvements |
 | `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
 | `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
-| `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16)`, `insert_plans(d, plans, master)` | the plans of the latter, `{driver pin: [Plan(loads, xy)]}`; any plans put into the netlist, one buffer each |
-| `RowSpace(d, skip=())` | the rows' free space: `room`, `fits(cell, width)`, `resize(cell, width)`, `find(x, y, width)`, `occupy(row, x, width)` |
+| `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16)`, `insert_plans(d, plans, master=None)` | the plans of the latter, `{driver pin: [Plan(loads, xy, master)]}`; any plans put into the netlist, one buffer each; `master`: for plans that name none |
+| `choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, log=None)` | tries settings of `isolate_noncritical` on designs from `build()`, each on all its nets and then net by net, and returns `(plans, stats)` of what measured best; `[]` when nothing helps |
+| `useful_skew(d, masters=None, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, hold_loss=0.0, bound=100.0, min_shift=3.0, bin_width=6.0, group=8, rounds=2, base=None, time_limit=None, log=None)` | delay buffers on the clock pins of late registers, on a clock tree timed as built; `([Buffer], stats)`. Each stays only when it is measured to pay; hold gets at most `hold_loss` ps worse (`None`: hold is not looked at) |
+| `schedule_skew(d, bound=100.0, step=5.0, iters=150, min_step=0.5, hold_loss=0.0, log=None)` | how much later each register's clock should come: `(clock pins, shifts in ps, stats)`; the design does not change |
+| `relocate_critical(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, displacement_weight=0.0, origin=None, frozen=None, max_cells=200, rounds=2, max_rows=2, verify=2, base=None, time_limit=None, log=None)` | critical cells one by one to the free spot that is measured best; clock network, registers, fixed cells and macros stay |
+| `RowSpace(d, skip=())` | the rows' free space: `room`, `fits(cell, width)`, `resize(cell, width)`, `find(x, y, width)`, `spots(x, y, width)`, `occupy(row, x, width, cell=-1)`, `release(cell)` |
 | `place_cells(d, cells, targets=None, max_rows=40)` | cells one row high onto the nearest free sites; no other cell moves |
 
 ```python
@@ -292,7 +297,7 @@ print(before, measure(d)[2])                              # TNS -5875 -> -3234 p
 
 The buffer functions return `[Buffer(cell, net, master, loads)]`. They insert what they are asked for and undo nothing:
 measure before and after. They leave clock nets alone (`algo.cts`), as `d.edit().insert_buffer` does, and the sizer the
-cells of the clock network.
+cells of the clock network; only `useful_skew` puts buffers there.
 
 **Defaults.** The weights are neutral: 1 % of TNS, power or HPWL counts the same. The others were chosen
 on ICCAD 2025 designs (ASAP7) by the best sum or mean of `improvement()`, and are used for every design:
@@ -312,6 +317,9 @@ picorv32) agree on `lr` (0.3: 3 % more than 0.2) but not on `keep`: there 0.35 t
 
 `slack_margin`, `trust_abs`, the `iters` and `patience` of `LRSizer.run` and the other arguments of `DiffSizer` were not tuned
 (for `prox` 0.5 and for `tau`, `tau_tns` 0.5 ps the sum moved by less than 1 %). `min_load` and `master` have no default, since they depend on the library.
+
+`bound`, `min_shift`, `bin_width`, `group` and `rounds` of `useful_skew`, `max_cells`, `rounds`, `max_rows` and `verify` of
+`relocate_critical` and the `shares` of `choose_isolation` were set by hand and not tuned.
 
 **Cost.** `GreedySizer` times the whole design for every batch it tries, and computes its power for every batch that may
 stay, so the time is the number of trials (200 to 1,100) times a time that grows with the cells. On a CPU with 2 threads:
@@ -349,13 +357,49 @@ when TNS is met, with no power saved. On iccad2025/ariane (106k) it gains 0.86 i
 design and computes its power, and after an accepted one every cell is rated, so its time too grows with cells x trials (5 to
 60). `GreedySizer` is slower on a GPU than on the CPU.
 
-None of them looks at hold slack: `DiffSizer` took the total
+No sizer looks at hold slack: `DiffSizer` took the total
 negative hold slack of iccad2025/aes from -6.6 to -12.6 ns. Look at `ths` before and after.
 
 ```python
 first = DiffSizer(d).run()
 stats = GreedySizer(d).run(base=first['base'], time_limit=120)   # gain over the design as it was before both
 ```
+
+**Skew, relocation, isolation.** Gain (`improvement()`, relative to the design as given) and time of each engine alone,
+and what it adds after `DiffSizer` and 120 s of `GreedySizer`. CPU, 2 threads on the fast cores of a DGX Spark (GB10);
+default arguments, `choose_isolation` with six settings (`BUFx2`, `BUFx4`; `margin` 30, 80, 150; `min_fanout=4`). Beside
+each gain of `useful_skew`: the total negative hold slack before and after, in ns.
+
+| design | `useful_skew` alone | hold, ns | after sizing | hold, ns | `hold_loss=None` alone | hold, ns | after sizing | hold, ns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | 
+| iccad2025/des3 | 0.018, 167 s | 0.0 -> 0.0 | 0.002, 158 s | 0.0 -> 0.0 | 0.250, 210 s | 0.0 -> -6.4 | 0.215, 259 s | 0.0 -> -6.7 |
+| iccad2025/des | 0.286, 32 s | -1.7 -> -1.7 | 0.097, 19 s | -2.7 -> -2.7 | 0.972, 19 s | -1.7 -> -4.2 | 0.545, 87 s | -2.7 -> -4.0 |
+| iccad2025/tv80s | 0.166, 680 s | -0.3 -> -0.3 | 0.066, 582 s | -0.5 -> -0.5 | 0.396, 950 s | -0.3 -> -17.8 | 0.161, 876 s | -0.5 -> -9.6 |
+| iccad2025/aes | 0.748, 315 s | -6.6 -> -6.2 | 0.244, 241 s | -11.7 -> -9.8 | 0.947, 415 s | -6.6 -> -8.5 | 0.545, 624 s | -11.7 -> -7.7 |
+| iccad2025/mc_top | 0.510, 592 s | -32.6 -> -30.5 | 0.261, 577 s | -40.1 -> -40.1 | 0.963, 1974 s | -32.6 -> -52.7 | 0.503, 1846 s | -40.1 -> -45.9 |
+| iccad2025/fpu | 0.389, 768 s | 0.0 -> 0.0 | 0.000, 1 s | 0.0 -> 0.0 | 0.959, 464 s | 0.0 -> -3.7 | 0.000, 1 s | 0.0 -> 0.0 |
+
+`useful_skew` spends hold slack: with `hold_loss=None` it gains the most, and the total negative hold slack grows by up
+to 20 ns (iccad2025/mc_top). With the default 0 neither the total nor the worst got worse on any of them, and the gain
+is what is left. No run raised the number of max slew and capacitance violations together (one kind can be traded for the
+other), and none added an illegal cell. The order matters: on
+iccad2025/des skew alone (0.97 with `hold_loss=None`) gains more than sizing and then skew (0.74); on fpu sizing first
+leaves it nothing. It does nothing where the clocks are ideal.
+
+| design | `choose_isolation` alone | after sizing | `relocate_critical` alone | after sizing |
+| --- | ---: | ---: | ---: | ---: |
+| iccad2025/des3 | 0.015, 7 s | 0.002, 8 s | 0.011, 174 s | 0.013, 213 s |
+| iccad2025/des | 0.000, 3 s | 0.000, 4 s | 0.032, 103 s | 0.027, 118 s |
+| iccad2025/tv80s | 0.026, 9 s | 0.000, 10 s | 0.011, 214 s | 0.010, 249 s |
+| iccad2025/aes | 0.014, 6 s | 0.000, 8 s | 0.054, 354 s | 0.060, 364 s |
+| iccad2025/mc_top | 0.013, 7 s | 0.006, 9 s | 0.005, 255 s | 0.004, 255 s |
+| iccad2025/fpu | 0.498, 20 s | 0.000, 2 s | 0.194, 1437 s | 0.000, 1 s |
+| orfs_asap7/aes | 0.907, 12 s | 0.000, 2 s | 0.900, 175 s | 0.000, 0 s |
+
+`relocate_critical` gains little for its time: 0.005 to 0.06 in 2 to 6 minutes on the small designs, and 0.19 in 24 min
+on fpu, where sizing gains 1.07 in 4 min and leaves it nothing. Run it last, when time is left. `choose_isolation` is
+worth its seconds on fpu; elsewhere on ICCAD 2025 it gains 0.026 at most, and after sizing 0.006 at most. orfs_asap7/aes
+starts with a TNS of -9 ps, so 0.9 is 8 ps there.
 
 **Determinism.** Two runs on one machine give the same netlist and positions, bit for bit, on the CPU and on a GPU (not
 with `time_limit`): the sizers' and `DiffSTA`'s float sums run in a fixed order (`attar.kernels.Rows`). The CPU and the GPU,
@@ -408,5 +452,5 @@ Two things to check besides the imports:
 | `attar/eval/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/eval/rules/` | routing capacity, rail parity, PDN blockages, pin access |
 | `attar/algo/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
-| `attar/algo/opt/` | timing optimization: `rowspace.py` (free sites), `sizing.py` (`GreedySizer`, the measurements, the library's tables by master), `lr_sizing.py` (`LRSizer`), `diff_sta.py` (`DiffSTA`), `diff_sizing.py` (`DiffSizer`), `repair.py` (`repair_drv`), `buffering.py` |
+| `attar/algo/opt/` | timing optimization: `rowspace.py` (free sites), `sizing.py` (`GreedySizer`, the measurements, the library's tables by master), `lr_sizing.py` (`LRSizer`), `diff_sta.py` (`DiffSTA`), `diff_sizing.py` (`DiffSizer`), `repair.py` (`repair_drv`), `buffering.py`, `netbuf.py` (`choose_isolation`), `skew.py`, `relocate.py` |
 | `attar/naive/`, `timing/`, `route/`, `rules/`, `evaluator.py`, `metrics.py` | the 1.1 import paths (`_alias.py`): deprecated, removed in 1.3 |
