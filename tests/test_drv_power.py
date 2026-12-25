@@ -94,6 +94,34 @@ class DrvPowerTest(unittest.TestCase):
         g = sum(sum(v) for v in a.groups.values())
         self.assertAlmostEqual(g, sum(a.total), places=12)
 
+    def test_caches_change_nothing(self):
+        """What a power calculation keeps for the next (functions, the library's data of the masters in use) gives the values
+        of one without it, after resizes too; and the design's part follows the masters."""
+        from attar.algo.opt.sizing import LibraryTables
+        from attar.eval.timing import power
+
+        def values(d):
+            p = d.power()
+            return [x.cpu().clone() for x in (p.internal, p.switching, p.leakage)]
+        d, names = self.d, self.d.names['masters']
+        lib, parts = LibraryTables(d), []
+        for k in range(3):
+            if k:
+                moves = [(c, cand[-1][0]) for c in range(k, len(d.pos), 5) if d.raw['c_master'][c] >= 0
+                         and len(cand := lib.candidates(names[d.raw['c_master'][c]])) > 1]
+                d.resize(*zip(*moves), check=False)
+            warm = values(d)
+            again = values(d)
+            parts.append(d._power_library)
+            for f in (power._compiled, power._diff_when):
+                self.assertGreater(f.cache_info().hits, 0)
+                self.assertIsNotNone(f.cache_info().maxsize)
+                f.cache_clear()
+            del d._power_library
+            for a, b, c in zip(warm, again, values(d)):
+                self.assertTrue(torch.equal(a, b) and torch.equal(a, c))
+        self.assertNotEqual(parts[0][0][2], parts[1][0][2])
+
     def test_propagated_without_tree(self):
         """A propagated clock whose source drives the registers directly: no tree, latency = the wire only."""
         T = self.d.timing().timer

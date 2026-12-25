@@ -33,10 +33,13 @@ Groups as report_power: macro (is_macro_cell, memories), pad, clock (every outpu
 combinational. Units: W. Not modeled: clock gating cells (gated clock activity), user activities
 (set_power_activity, VCD, SAIF), next_state functions of the register's own state (Power::evalRegHoldActivity).
 """
+import functools
+
 import numpy as np
 import torch
 
 from ...io.distill import D_INOUT, D_OUT, REMOVED
+from ...io.liberty import parse_function
 from .ir import S_NEG, T_CLEAR, T_COMB, T_FALL_EDGE, T_HOLD_F, T_HOLD_R, T_PRESET, T_RISE_EDGE, T_SETUP_F, T_SETUP_R, \
     T_TRISTATE
 
@@ -58,7 +61,30 @@ def _truth(vs, f):
     are elementwise) run once on every row's bits."""
     r = np.arange(1 << len(vs), dtype=np.int64)
     out = f({v: (r >> i) & 1 for i, v in enumerate(vs)})
-    return np.broadcast_to(np.asarray(out, np.float64), r.shape).copy()
+    out = np.broadcast_to(np.asarray(out, np.float64), r.shape).copy()
+    out.setflags(write=False)                            # (shared by the caches below)
+    return out
+
+
+# pure functions of Liberty text, kept for the next Power (a resize makes a new one)
+@functools.lru_cache(maxsize=1 << 14)
+def _compiled(expr):
+    """(variables, evaluator, truth table) of a Liberty function."""
+    vs, f = parse_function(expr)
+    return vs, f, _truth(vs, f)
+
+
+@functools.lru_cache(maxsize=1 << 14)
+def _diff_when(fun, x, w):
+    """(variables, truth table) of (the Boolean difference of fun with respect to x) and w (None: 1)."""
+    vf, ff, _ = _compiled(fun)
+    vw, fw, _ = _compiled(w) if w else ([], None, None)
+    vs = list(vf) + [v for v in vw if v not in vf]
+
+    def g(env):
+        dv = ff(dict(env, **{x: 1})) ^ ff(dict(env, **{x: 0}))
+        return dv & fw(env) if fw is not None else dv
+    return vs, _truth(vs, g)
 
 
 class _Exprs:
@@ -220,7 +246,6 @@ class Power:
     def __init__(self, T):
         from . import ir
         from .library import KIND_MACRO, KIND_PAD, design_power
-        from ...io.liberty import parse_function
         self.T = T
         d, ev_dev = T.d, T.dev
         dev = torch.device('cpu') if torch.device(ev_dev).type == 'cuda' and _cpu_host() else ev_dev
@@ -240,7 +265,12 @@ class Power:
         mpn = [x for ps in names['master_pins'] for x in ps]
         chain = ir.chain(d.path, d.manifest)
         used = set(np.unique(c_master[c_master >= 0]).tolist())
-        pw, meta = design_power(chain, names['masters'], names['master_pins'], m_ptr, used)
+        # the library's data of the masters in use (read only): the last one stays with the design for the next Power
+        key = [tuple(names['masters']), m_ptr.tobytes(), used] + list(chain)
+        last = d.__dict__.get('_power_library')
+        if last is None or len(last[0]) != len(key) or not all(x is y or (i < 3 and x == y) for i, (x, y) in enumerate(zip(last[0], key))):
+            last = d._power_library = key, design_power(chain, names['masters'], names['master_pins'], m_ptr, used)
+        pw, meta = last[1]
         self.pw = pw
         t, functions, _ = ir.arrays(d)
         functions = {int(k): v for k, v in (functions or {}).items()}
@@ -351,13 +381,7 @@ class Power:
                     new_ = cells[arr[cells] < 0]
                     arr[new_] = nslot + np.arange(len(new_)); nslot += len(new_)
         self.S = nslot
-        fcache, mpcache = {}, {}
-
-        def compile_expr(expr):
-            if expr not in fcache:
-                vs, f = parse_function(expr)
-                fcache[expr] = (vs, f, _truth(vs, f))
-            return fcache[expr]
+        mpcache = {}
 
         def loc_of(m):
             if m not in mpcache:
@@ -403,7 +427,7 @@ class Power:
             for pn, expr in fs.items():
                 if pn not in loc or not len(cells):
                     continue
-                vs, _, tab = compile_expr(expr)
+                vs, _, tab = _compiled(expr)
                 pins = pin_of(cells, loc[pn]); ok = pins >= 0
                 cs, pins = cells[ok], pins[ok]
                 if not len(cs):
@@ -427,15 +451,15 @@ class Power:
                 continue
             loc = loc_of(m)
             for pn, expr in functions.get(m, {}).items():
-                if pn in loc and any(v in compile_expr(expr)[0] for q in sq for v in q['vars'][:2]):
+                if pn in loc and any(v in _compiled(expr)[0] for q in sq for v in q['vars'][:2]):
                     pins = pin_of(cells, loc[pn]); ok = pins >= 0
                     sp_pin.append(pins[ok]); sp_cell.append(cells[ok])
             for q in sq:
                 if not q.get('data') or not q.get('clock'):
                     continue
                 vs = q['vars']
-                dv, _, dt = compile_expr(q['data'])
-                cv, _, ct = compile_expr(q['clock'])
+                dv, _, dt = _compiled(q['data'])
+                cv, _, ct = _compiled(q['clock'])
                 cs_ = q['clock'].replace(' ', '')
                 clk_inv = len(cv) == 1 and cs_ in ('!' + cv[0], '!(%s)' % cv[0], cv[0] + "'")
                 dk_, dr_ = add(cells, m, dv, q['data'], dt)
@@ -477,21 +501,6 @@ class Power:
             for pn, expr in fs.items():
                 if pn in loc:
                     mfun[(m, loc[pn])] = expr
-        diff_cache = {}
-
-        def diff_when(fun, x, w):
-            """The truth table of (the Boolean difference of fun with respect to x) and w, over their variables."""
-            key = (fun, x, w)
-            if key not in diff_cache:
-                vf, ff, _ = compile_expr(fun)
-                vw, fw, _ = compile_expr(w) if w else ([], None, None)
-                vs = list(vf) + [v for v in vw if v not in vf]
-
-                def g(env):
-                    dv = ff(dict(env, **{x: 1})) ^ ff(dict(env, **{x: 0}))
-                    return dv & fw(env) if fw is not None else dv
-                diff_cache[key] = (vs, _truth(vs, g))
-            return diff_cache[key]
         ip_master, ip_pin, ip_rel, ip_pg = pw['ip_master'], pw['ip_pin'], pw['ip_rel'], pw['ip_pg']
         rows = {k: [] for k in ('inst', 'grp', 'pin', 'rel', 'out', 'dk', 'ek', 'er', 'inv', 'pg')}
         # dk: duty kind: 0 constant 0.5, 1 an expression (ek, er), 3 constant 1, 4 constant 0
@@ -523,12 +532,12 @@ class Power:
             if t['mp_dir'][to_mp] in (1, 2):                 # output: findInputDuty
                 if rel_mp < 0:
                     dk, ek, er = np.full(n_, 4), none_k, none_r
-                elif fun is not None and mpn[rel_mp] in compile_expr(fun)[0]:
-                    vs, tab = diff_when(fun, mpn[rel_mp], w)
+                elif fun is not None and mpn[rel_mp] in _compiled(fun)[0]:
+                    vs, tab = _diff_when(fun, mpn[rel_mp], w)
                     k_, er = add(cells, m, vs, ('diff', fun, mpn[rel_mp], w), tab)
                     dk, ek = np.where(rel_pins >= 0, 1, 4), np.full(n_, k_)
                 elif w:
-                    vs, _, tab = compile_expr(w)
+                    vs, _, tab = _compiled(w)
                     k_, er = add(cells, m, vs, w, tab)
                     dk, ek = np.where(rel_pins >= 0, 1, 4), np.full(n_, k_)
                 else:
@@ -537,7 +546,7 @@ class Power:
                 put(cells, g, to_pins, rel_pins, 1, dk, ek, er, inv, int(ip_pg[g]))
             if t['mp_dir'][to_mp] in (0, 2):                 # input: P(when)
                 if w:
-                    vs, _, tab = compile_expr(w)
+                    vs, _, tab = _compiled(w)
                     k_, er = add(cells, m, vs, w, tab)
                     dk, ek = np.full(n_, 1), np.full(n_, k_)
                 else:
@@ -554,7 +563,7 @@ class Power:
                 continue
             n_ = len(cells)
             if w:
-                vs, _, tab = compile_expr(w)
+                vs, _, tab = _compiled(w)
                 k_, er = add(cells, m, vs, w, tab)
                 ek, cond = np.full(n_, k_), np.ones(n_, bool)
             else:
