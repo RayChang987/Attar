@@ -44,7 +44,8 @@ def export(d, out_def):
                              rows=rows)
             with open(os.path.join(t, 'out.def')) as fi:
                 frame = fi.read()
-    frame = _port_nets(frame, d)
+    written = net_names(d, frame)
+    frame = _port_nets(frame, d, written)
     frame = _drop_removed(frame, d)
     ca = names.get('cell_attrs') or {'default': '', 'except': {}}
     na = names.get('net_attrs') or {'default': '', 'except': {}}
@@ -62,7 +63,7 @@ def export(d, out_def):
                                     exc.get(str(i), dflt)))
     mpin_flat = [p for ms in names['master_pins'] for p in ms]
     is_term = (raw_fl & TERMINAL) != 0
-    nets = net_statements(names['nets'], a['n_ptr'], a['p_cell'], a['p_mpin'], cells, is_term, mpin_flat,
+    nets = net_statements(written, a['n_ptr'], a['p_cell'], a['p_mpin'], cells, is_term, mpin_flat,
                           lambda k: na['except'].get(str(k), na['default']), skip=(a['n_flags'] & N_REMOVED) != 0)
     n = write_framed(frame, out_def, lines, nets)
     done.update({'components': sum(1 for ln in lines if '+ UNPLACED' not in ln), 'nets': n['NETS']})
@@ -94,19 +95,9 @@ def _drop_removed(frame, d):
     return ''.join(lines)
 
 
-def _port_nets(frame, d):
-    """The frame with each IO pin's '+ NET' (PINS) naming the net the IR has it on: a netlist edit (attar.netlist) may
-    move a port to another net, and a DEF reader connects a port by its PINS statement. Unchanged lines otherwise."""
-    a, names = d.raw, d.names
-    term = np.nonzero((a['c_flags'] & TERMINAL) != 0)[0]
-    if not len(term):
-        return frame
-    pc = a['p_cell']
-    hit = np.isin(pc, term)
-    net_of = {names['cells'][int(c)]: names['nets'][int(k)]
-              for c, k in zip(pc[hit].tolist(), d.p_net[torch.as_tensor(np.nonzero(hit)[0], device=d.device)].tolist())}
-    lines = frame.splitlines(True)
-    sec, changed = False, False
+def _port_lines(lines):
+    """(line index, port, net) of each IO pin's '+ NET' statement in a DEF's PINS section (special nets left out)."""
+    sec = False
     for i, ln in enumerate(lines):
         t = ln.split()
         if t[:1] == ['PINS']:
@@ -114,11 +105,66 @@ def _port_nets(frame, d):
         elif t[:2] == ['END', 'PINS']:
             break
         elif sec and t[:1] == ['-'] and len(t) > 4 and t[2:4] == ['+', 'NET'] and '+ SPECIAL' not in ln:
-            new = net_of.get(t[1])
-            if new is not None and new != t[4]:
-                lines[i] = ln.replace('+ NET %s ' % t[4], '+ NET %s ' % new, 1) if '+ NET %s ' % t[4] in ln else \
-                    ln.replace('+ NET %s' % t[4], '+ NET %s' % new, 1)
-                changed = True
+            yield i, t[1], t[4]
+
+
+def _ports(d):
+    """(port name, its net's index) of every IO pin."""
+    a, cells = d.raw, d.names['cells']
+    q = np.nonzero((a['c_flags'][a['p_cell']] & TERMINAL) != 0)[0]
+    net = np.searchsorted(a['n_ptr'], q, side='right') - 1
+    return [(cells[c], k) for c, k in zip(a['p_cell'][q].tolist(), net.tolist())]
+
+
+def net_names(d, frame=None):
+    """The net names a DEF of d is written with: the design's own, but a net a netlist edit moved an IO pin to (a buffer in
+    front of an output port, say) takes the port's name, and the net that had it takes the other's. In Verilog a port is
+    the net of its name: an internal net left with it would be merged with the port's net. A net that already has the
+    name of one of its ports keeps it, and so do the nets of ports that are where the source DEF has them. frame: the
+    source DEF's frame (default: read when needed)."""
+    names, ports = d.names['nets'], _ports(d)
+    ports = [(p, k) for p, k in ports if not d.raw['n_flags'][k] & N_REMOVED]
+    if all(p == names[k] for p, k in ports):
+        return names
+    if frame is None:
+        path = os.path.join(d.path, 'frame.def.gz')
+        if not os.path.exists(path):
+            return names
+        with gzip.open(path, 'rt') as f:
+            frame = f.read()
+    source = {p: n for _, p, n in _port_lines(frame.splitlines())}
+    moved = [(p, k) for p, k in ports if p != names[k] and source.get(p, names[k]) != names[k]]
+    if not moved:
+        return names
+    on = {}
+    for p, k in ports:
+        on.setdefault(k, set()).add(p)
+    names = list(names)
+    at = {names[k]: k for k in np.nonzero((d.raw['n_flags'] & N_REMOVED) == 0)[0].tolist()}
+    for p, k in moved:
+        if names[k] in on[k]:
+            continue
+        old, j = names[k], at.get(p)
+        names[k] = p; at[p] = k
+        del at[old]
+        if j is not None:
+            names[j] = old; at[old] = j
+    return names
+
+
+def _port_nets(frame, d, nets):
+    """The frame with each IO pin's '+ NET' (PINS) naming the net the IR has it on (nets: net_names): a netlist edit
+    (attar.netlist) may move a port to another net, and a DEF reader connects a port by its PINS statement. Unchanged
+    lines otherwise."""
+    net_of = {p: nets[k] for p, k in _ports(d)}
+    lines = frame.splitlines(True)
+    changed = False
+    for i, port, net in _port_lines(lines):
+        new = net_of.get(port, net)
+        if new != net:
+            at = '+ NET %s ' % net if '+ NET %s ' % net in lines[i] else '+ NET %s' % net
+            lines[i] = lines[i].replace(at, '+ NET ' + new + at[6 + len(net):], 1)
+            changed = True
     return ''.join(lines) if changed else frame
 
 

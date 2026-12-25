@@ -8,7 +8,8 @@ the cell. Per library: the default limits (default_max_transition, ...), voltage
 With power=True also what OpenSTA's report_power reads (power/Power.cc): internal_power groups (related_pin,
 related_pg_pin, when, rise_power / fall_power / power tables), leakage_power groups (value, when, related_pg_pin),
 cell_leakage_power, pg_pin groups (pg_type, voltage_name), related_power_pin and the default operating conditions'
-voltage; else those groups are skipped while parsing. Noise and CCS groups are always skipped.
+voltage; else those groups are skipped while parsing. Noise and CCS groups are always skipped; whether a library has CCS
+timing groups is kept ('ccs').
 Units are normalized to ps, fF, nW and fJ (internal power energy: the library's voltage unit squared times its
 capacitance unit, OpenSTA's LibertyReader::energyScale); table axes to (input slew, load) for delays and internal
 power, and (constrained pin slew, related pin slew) for checks, whatever order the library's templates use.
@@ -23,6 +24,10 @@ SKIP = {'internal_power', 'power', 'ccsn_first_stage', 'ccsn_last_stage', 'outpu
         'intrinsic_parasitic', 'gate_leakage', 'normalized_driver_waveform', 'test_cell',
         'power_lut_template', 'output_voltage', 'input_voltage', 'operating_conditions', 'wire_load',
         'wire_load_selection', 'bundle', 'memory'}
+# CCS timing (an NLDM library has none of these)
+CCS_GROUPS = {'output_current_rise', 'output_current_fall', 'receiver_capacitance', 'receiver_capacitance1_rise',
+              'receiver_capacitance1_fall', 'receiver_capacitance2_rise', 'receiver_capacitance2_fall'}
+SKIP |= CCS_GROUPS
 SEQUENTIALS = ('ff', 'latch', 'ff_bank', 'latch_bank')
 # kept with power=True (OpenSTA's report_power reads them)
 POWER_GROUPS = {'internal_power', 'power', 'pg_pin', 'power_lut_template', 'operating_conditions'}
@@ -78,6 +83,8 @@ def parse(text, skip=SKIP):
             if skip_depth or kind in skip:
                 if not skip_depth and stack:               # remember that the parent had one (e.g. a cell's ff)
                     stack[-1].attrs.setdefault('@skipped', set()).add(kind)
+                    if kind in CCS_GROUPS:
+                        root.attrs['@ccs'] = True
                 skip_depth += 1
                 continue
             g = Group(kind, args)
@@ -178,7 +185,7 @@ def _table(g, templates, kind):
 def read(path, power=False):
     """A Liberty file -> {'name', 'time_unit_ps', 'cap_unit_ff', 'res_unit_kohm', 'cells': {cell: {'pins': {...},
     'arcs': [...], 'area', 'leakage' (nW), 'dont_use', 'footprint', 'seq' ('ff' | 'latch' | ''), 'sequentials',
-    'statetable', 'macro'}}, 'thresholds', 'limits', 'voltage_map', 'nom_voltage'}.
+    'statetable', 'macro'}}, 'thresholds', 'limits', 'voltage_map', 'nom_voltage', 'ccs' (it has CCS timing groups)}.
     Pin: {'dir': 'input'|'output'|'inout'|'internal', 'cap': (rise, fall) fF, 'cap_min': the *_capacitance_range lower
     bounds (min analysis), 'clock': bool, 'max_cap': fF, 'max_transition': ps, 'max_fanout', 'fanout_load' (each None
     when absent), 'related_power_pin'}.
@@ -328,7 +335,7 @@ def read(path, power=False):
                 pass
     out = {'name': lib.args[0] if lib.args else '', 'time_unit_ps': tu, 'cap_unit_ff': cu, 'res_unit_kohm': ru,
            'cells': cells, 'thresholds': thr, 'limits': limits, 'voltage_map': vmap,
-           'nom_voltage': fnum(la, 'nom_voltage', vu)}
+           'nom_voltage': fnum(la, 'nom_voltage', vu), 'ccs': '@ccs' in la}
     if power:
         oc = {g.args[0]: g.attrs for g in lib.sub('operating_conditions') if g.args}
         dflt = oc.get(la.get('default_operating_conditions', ''))

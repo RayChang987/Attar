@@ -3,6 +3,7 @@ parasitics changed gives a full run's result bit for bit, with the sweep on the 
 timers only: the CPU path always runs in full). After a netlist edit the timer follows in place (attar.eval.timing.inplace)
 and gives what a new timer gives, bit for bit."""
 import unittest
+from unittest import mock
 
 import numpy as np
 import torch
@@ -189,11 +190,14 @@ class InPlaceEditTest(unittest.TestCase):
         st = lambda r, T: [r.setup, r.hold, T.amax, T.amin, T.smax, T.smin, T.load, T.load_min]  # noqa: E731
         a = [x.clone() for x in st(r1, T)]
         F = Timer(d)
-        b = st(F.run(), F)
+        r2 = F.run()
+        b = st(r2, F)
         _same(self, a, b)
         T._inc_full = True                              # and a full run of the updated timer
-        _same(self, [x.clone() for x in st(d.timing(), T)], b)
+        r1 = d.timing()
+        _same(self, [x.clone() for x in st(r1, T)], b)
         self.assertTrue(np.array_equal(T.level, F.level))
+        _same(self, [r1.pin_slack(), r1.pin_hold_slack()], [r2.pin_slack(), r2.pin_hold_slack()])
         T.__dict__.pop('_prefer_full', None)            # (the full run rebuilt the levels: the next edits still go
                                                         # to the CPU engine)
         F.release('compared')
@@ -254,6 +258,27 @@ class InPlaceEditTest(unittest.TestCase):
                 e.remove_cell(name)
                 e.move([p for p in e._net_pins(o) if p not in set(ps.tolist())], i)
             self._check(d)
+
+    def test_the_last_replay_ends_before_its_graph_is_freed(self):
+        if not torch.cuda.is_available():
+            self.skipTest('no GPU')
+        d = attar.load(SMALL, 'cuda', download=False).restore('reference')
+        rng = np.random.default_rng(7)
+        real, seen = torch.cuda.synchronize, []
+
+        def edit():
+            with d.edit() as e:
+                e.insert_buffer(_data_net(d, e, rng))
+        for free in (edit, lambda: d._timer._materialize(run=False), lambda: d._timer.release('a test')):
+            d.timing(); T = d._timer
+            T._inc_full = True
+            d.timing()
+            self.assertIsNotNone(T._graph)
+            seen.clear()
+            with mock.patch('torch.cuda.synchronize', lambda *a: (seen.append(T.__dict__.get('_graph') is not None), real(*a))):
+                free()
+            self.assertIn(True, seen)                       # (called while the graph was still there)
+            d._timer = None if '_stale' in T.__dict__ else d._timer
 
     def test_a_chain_of_new_cells(self):
         """One edit inserting each buffer before the one it inserted last (a chain of new cells, each driven by a

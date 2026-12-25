@@ -75,9 +75,11 @@ def pin_names(d):
 
 def read_segments(d, path, min_layer=None, source=None):
     """OpenROAD's write_global_route_segments output -> GlobalRoutes (segments only; pins: set them with
-    pins_from_shapes / read_pin_locations). Layer names are the IR's routing layers."""
+    pins_from_shapes / read_pin_locations). Layer names are the IR's routing layers; net names those of the DEF d
+    exports (attar.io.export.net_names)."""
+    from ...io.export import net_names
     lid = {nm: i + 1 for i, nm in enumerate(d.names['layers'])}
-    nid = {_norm(nm): i for i, nm in enumerate(d.names['nets'])}
+    nid = {_norm(nm): i for i, nm in enumerate(net_names(d))}
     seg_net, seg = [], []
     cur = -1
     missing = 0

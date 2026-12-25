@@ -8,7 +8,8 @@ import torch
 from common import DEV, MEDIUM, need, attar, source_lefs
 from attar import algo, netlist
 from attar.io.deffile import read_def
-from attar.io.distill import D_OUT
+from attar.io.distill import D_OUT, TERMINAL
+from attar.io.export import _ports, net_names
 
 
 def _signal_net(d, e, min_loads=8):
@@ -208,25 +209,58 @@ class NetlistEditTest(unittest.TestCase):
         p = int(d.pin_index([name])[0])
         self.assertEqual(int(d.p_net[p]), other)
 
-    def test_a_moved_port_is_on_its_new_net_in_the_def(self):
-        # a DEF reader connects a port by its PINS statement: export rewrites '+ NET' when an edit moved the port
-        from attar.io.distill import TERMINAL
-        d = need(MEDIUM).restore('reference')
+    def _buffered_port(self, d):
+        """d with a buffer in front of an output port -> (port name, its old net, its new net, the buffer)."""
         term = (d.raw['c_flags'] & TERMINAL) != 0
         e = d.edit()
         clk = e.clock_nets()
         pc, pd = d.raw['p_cell'], d.pin_dir.cpu().numpy()
         port = next(p for p in range(len(pc)) if term[pc[p]] and pd[p] != D_OUT and int(d.p_net[p]) not in clk)
-        k = int(d.p_net[port])
+        k, name = int(d.p_net[port]), d.names['cells'][int(pc[port])]
         with e:
             b, n2 = e.insert_buffer(k, [port])
-        name = d.names['cells'][int(pc[port])]
+        return name, k, n2, d.names['cells'][b]
+
+    def test_a_moved_port_is_on_its_new_net_in_the_def(self):
+        # a DEF reader connects a port by its PINS statement; the net it moved to takes the port's name (in Verilog the
+        # port is the net of that name), and the net that had it the new one's
+        d = need(MEDIUM).restore('reference')
+        name, k, n2, buf = self._buffered_port(d)
+        self.assertEqual(d.names['nets'][k], name)
         with tempfile.TemporaryDirectory() as t:
             d.export(t + '/port.def')
             r = read_def(t + '/port.def')
         pins = {x[0]: x[1] for x in r['pins']}
-        self.assertEqual(pins[name], d.names['nets'][n2])
-        self.assertIn(('PIN', name), {tuple(c) for n, cs, _ in r['nets'] if n == d.names['nets'][n2] for c in cs})
+        on = {n: {tuple(c) for c in cs} for n, cs, _ in r['nets']}
+        self.assertEqual(len(on), len(r['nets']))
+        self.assertEqual(pins[name], name)
+        self.assertEqual(on[name], {('PIN', name), (buf, 'Y')})
+        self.assertIn((buf, 'A'), on[d.names['nets'][n2]])
+        self.assertEqual(net_names(d)[k], d.names['nets'][n2])
+        # nothing else is renamed
+        same = [i for i in range(len(d.names['nets'])) if i not in (k, n2)]
+        self.assertEqual([net_names(d)[i] for i in same], [d.names['nets'][i] for i in same])
+
+    def test_routes_of_the_written_def_find_their_nets(self):
+        from attar.eval.route import read_segments
+        d = need(MEDIUM).restore('reference')
+        name, k, n2, _ = self._buffered_port(d)
+        layer = d.names['layers'][1]
+        with tempfile.TemporaryDirectory() as t:
+            with open(t + '/r.segs', 'w') as f:                     # (as OpenROAD writes them on the exported DEF)
+                f.write('%s\n(\n0 0 %s 100 0 %s\n)\n' % (name, layer, layer))
+            self.assertEqual(read_segments(d, t + '/r.segs', min_layer=1).seg_net.tolist(), [n2])
+
+    def test_a_source_net_not_named_as_its_port_keeps_its_name(self):
+        # riscv32i: two ports on one net, and the net has one of the names; jpeg: a port on a net of another name
+        for design in ('after_fp/orfs_asap7/riscv32i', 'after_fp/orfs_asap7/jpeg'):
+            d = need(design)
+            self.assertIs(net_names(d), d.names['nets'])
+        port, k = next((p, k) for p, k in _ports(d) if p != d.names['nets'][k])
+        with d.edit() as e:                                         # an edit elsewhere
+            e.insert_buffer(next(n for n in range(len(d.names['nets'])) if n != k and n not in e.clock_nets()
+                                 and d.n_ptr[n + 1] - d.n_ptr[n] > 2))
+        self.assertEqual(net_names(d)[k], d.names['nets'][k])
 
 
 def _snapshot(d):

@@ -311,6 +311,7 @@ def _update_full(T, e, tn, t, functions, arc_when, lmap):
     T.limitations = lim + [m for m in T.limitations if m not in lim]
     if T.triton is not None:
         T._prepare_triton()
+    T._finish_replay()
     for k in ('_graph', '_ws', '_inc', '_cpu', '_crpr', '_power', '_load_seg', '_mp_names', '_sink_drv', '_g_out',
               '_pos_buf'):
         T.__dict__[k] = None
@@ -609,6 +610,7 @@ def update_light(T, e, tn, t, functions, arc_when, lmap):
     T._net_driver_t = drv_t
     T._wire_setup(locs=(loc_n, loc_ok))
     T.limitations = lim + [m for m in T.limitations if m not in lim]
+    T._finish_replay()
     # -- the levels and stages go (sta.HEAVY); so do the CUDA graph and what was made over the old pins
     for k in HEAVY:
         T.__dict__.pop(k, None)
