@@ -111,11 +111,31 @@ class FloorplanTest(unittest.TestCase):
         d = need('before_fp/gsrc_hard/n50')            # at 0.8, push leaves 5 overlapping pairs here
         algo.make_die(d, 0.8, verbose=False)
         algo.place_io(d, mode='order', verbose=False)
-        r = algo.place_macros(d, legalizer='lp', verbose=False)
+        r = algo.place_macros(d, legalizer='lp', verbose=False, deterministic=True)       # (the same start on every run)
         mac = d.macros; p = d.pos[mac]; core = d.core_box[0]
         self.assertTrue(r['legalizer'].startswith('lp on'), r['legalizer'])
         self.assertEqual(int(_overlapping(p, d.size[mac]).sum()), 0)
         self.assertTrue(bool(((p >= core[:2] - 1e-3) & (p + d.size[mac] <= core[2:] + 1e-3)).all()))
+
+    def test_lp_search_goes_on_where_no_single_move_lowers_the_overflow(self):
+        import random
+        from attar.algo.macro_lp import lp_legalize
+        t = lambda v: torch.tensor(v, dtype=torch.float64)  # noqa: E731
+        first = 0
+        for seed in (3, 7, 10, 16):                    # 8 boxes, 75 % of the region
+            R = random.Random(seed)
+            size = [(R.randint(10, 40), R.randint(10, 40)) for _ in range(8)]
+            side = round((sum(a * b for a, b in size) / 0.75) ** 0.5)
+            args = (t([(R.randint(0, side - a), R.randint(0, side - b)) for a, b in size]), t(size), t([0., 0.]),
+                    t([side, side]), 0.0, 1.0, 1.0)
+            first += lp_legalize(*args, patience=0)[1]['fits']
+            q, info = lp_legalize(*args)
+            self.assertTrue(info['fits'], seed)
+            hi = q + args[1]
+            self.assertTrue(bool((q >= 0).all() and (hi <= side).all()))
+            apart = ((q[:, None] >= hi[None]) | (hi[:, None] <= q[None])).any(-1)
+            self.assertTrue(bool((apart | torch.eye(8, dtype=torch.bool)).all()))
+        self.assertEqual(first, 0)
 
     def test_macro_placement_never_overlaps_and_floorplan_legal_says_when_it_does_not_fit(self):
         from attar.algo.floorplan import _overlapping

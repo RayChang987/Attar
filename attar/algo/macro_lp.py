@@ -9,6 +9,8 @@ Every pair of macros must be apart along x or along y. Starting from a (global) 
    no macro must start later than its upper bound. While one axis does not fit, an edge of a critical path (to the
    latest macro, then to any late one) moves to the other axis: the move that leaves the least total overflow over
    both axes (evaluated exactly), the larger gap on the other axis breaking ties; a pair moves at most 3 times.
+   When no move lowers the overflow, up to `patience` moves in a row may leave it higher (max_extra evaluated moves in
+   all); the best graphs are kept.
 3. Positions. Each axis is a linear program on the grid: minimize the total distance to the start positions subject
    to x_j >= x_i + w_i (edges), lo <= x_i <= hi - w_i. Its constraint matrix is a network matrix and the data are
    integers (grid units), so the simplex vertex the solver returns is on the grid. Only the edges of pairs that
@@ -75,7 +77,7 @@ def _solve_axis(x0, k, ub, edges, w):
     return np.round(r.x[:n])
 
 
-def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, max_rounds=20):
+def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, max_rounds=20, patience=30, max_extra=3000):
     """Positions near q0 (n, 2) for boxes size_g (n, 2), at least `halo` apart, on the grid lo + k * step, inside
     [lo, hi] as far as possible. torch tensors in, (torch positions, info) out.
     The result never has overlaps. It fits [lo, hi] (info['fits']) when the search of step 2 finds constraint graphs
@@ -120,9 +122,12 @@ def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, 
         return est, over
 
     # local search over the edge directions: move one edge of a critical path to the other axis, the move that
-    # leaves the least total overflow (both axes evaluated exactly); a pair moves at most 3 times
+    # leaves the least total overflow (both axes evaluated exactly); a pair moves at most 3 times. patience: moves in
+    # a row that may not beat the least overflow so far (on GSRC blocks at 80-85 % utilization 30 fits nearly as
+    # often as 100, and much more often than 0); max_extra bounds what they cost where nothing fits
     flips = 0
     moved = {}
+    tried = [0]                    # evaluated moves
     max_flips = max_flips if max_flips is not None else 20 * n
 
     def _best_move(cands):
@@ -134,6 +139,7 @@ def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, 
             lower, upper = (i, j) if (c[i, b], i) < (c[j, b], j) else (j, i)
             adj[a][i, j] = False; adj[b][lower, upper] = True
             e2, o2 = state()
+            tried[0] += 1
             adj[a][i, j] = True; adj[b][lower, upper] = False
             key = (sum(o2), -d[i, j, b])
             if best is None or key < best[0]:
@@ -142,11 +148,13 @@ def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, 
 
     est, over = state()
     why = None
+    kept = (sum(over), None)       # the least overflow so far and its graphs (None: the present ones)
+    worse = extra = 0
     while sum(over) > 0:
         if flips >= max_flips:
             why = 'no fit after %d moves' % flips
             break
-        best = None
+        before = tried[0]
         for wide in (False, True):
             cands = set()
             for a in (0, 1):
@@ -158,15 +166,25 @@ def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, 
             best = _best_move(cands)
             if best is not None and best[0][0] < sum(over) - 1e-12:
                 break
-            best = None
-        if best is None:
+        if worse:
+            extra += tried[0] - before
+        if best is None or (best[0][0] >= kept[0] - 1e-12 and (worse >= patience or extra >= max_extra)):
             why = 'no move lowers the overflow'
             break
+        if best[0][0] < kept[0] - 1e-12:
+            kept, worse = (best[0][0], None), 0
+        else:                      # stuck: the least bad move, up to `patience` in a row
+            if kept[1] is None:
+                kept = (kept[0], [m.copy() for m in adj])
+            worse += 1
         _, a, i, j, lower, upper, st = best
         adj[a][i, j] = False; adj[1 - a][lower, upper] = True
         moved[(min(i, j), max(i, j))] = moved.get((min(i, j), max(i, j)), 0) + 1
         est, over = st
         flips += 1
+    if kept[1] is not None and sum(over) > 0:
+        adj = kept[1]
+        est, over = state()
     # best effort: the region grows on each axis to what the longest chain needs (then every macro has room)
     fits = sum(over) == 0 and bool((sz / step <= np.floor((hi_ - lo_) / step + 1e-6) + 1e-6).all())
     if not fits:
@@ -209,7 +227,8 @@ def lp_legalize(q0, size_g, lo, hi, halo, stx, sty, q_dir=None, max_flips=None, 
             raise RuntimeError('macro LP: overlaps with every edge in the LP')
     pos = lo_ + out * step
     overflow = np.maximum(pos + sz - hi_, 0).max(0)
-    info = {'fits': fits, 'why': why, 'overflow': tuple(float(v) for v in overflow), 'flips': flips, 'lp_rounds': rounds, 'lp_edges': int(use[0].sum() + use[1].sum()),
+    info = {'fits': fits, 'why': why, 'overflow': tuple(float(v) for v in overflow), 'flips': flips,
+            'tried': tried[0], 'lp_rounds': rounds, 'lp_edges': int(use[0].sum() + use[1].sum()),
             'displacement': float(np.abs(pos - q).sum(1).mean()), 'seconds': time.time() - t0}
     return torch.as_tensor(pos, device=dev, dtype=dt), info
 

@@ -22,6 +22,7 @@ import json
 import math
 import os
 import re
+import warnings
 
 import numpy as np
 import torch
@@ -216,6 +217,49 @@ def cut_resistance(lef_paths, layer_names):
     return out
 
 
+def master_shapes(lef_paths):
+    """{master: [(layer name, rect um, pin name; None: OBS)]}: the shapes of every macro of the LEFs, in their order, for
+    d.master_shapes (the routing fact holds only the masters the source uses)."""
+    from ...io.lef import read_lef
+    macros, _tech = read_lef(list(lef_paths))
+    return {n: [(lay, r, None if kind == 'OBS' else pin) for lay, r, kind, pin in m.shapes] for n, m in macros.items()}
+
+
+def with_added_masters(d, t):
+    """The routing fact t with the shapes of the masters that edits added (attar.eval.timing.sizing.add_master: a resize to a
+    cell the source did not use), from d.master_shapes (master_shapes). Without it these cells block no tracks and their
+    pins fall back to the center of their LEF box, which can lie in another gcell than the evaluator's: the from-scratch
+    routes are then not those of the written design."""
+    if 'rm_pin' not in t:
+        return t
+    sh = getattr(d, 'master_shapes', None) or {}
+    n, a = d.names, d.raw
+    done = set(np.unique(t['rm_master']).tolist())
+    if not getattr(d, '_shapeless_told', False):
+        cm = np.asarray(a['c_master'])
+        gone = [n['masters'][m] for m in np.unique(cm[cm >= 0]).tolist()
+                if m not in done and n['master_pins'][m] and n['masters'][m] not in sh]
+        if gone:
+            d._shapeless_told = True
+            warnings.warn('%d masters in use have no pin shapes for routing (%s%s): their pins are routed from the centers of '
+                          'their LEF boxes and they block no tracks; give the cell LEFs with d.add_master_shapes(lefs)'
+                          % (len(gone), ', '.join(gone[:3]), ', ...' if len(gone) > 3 else ''), stacklevel=3)
+    lid = {x: i for i, x in enumerate(n['layers'])}
+    new = {k: [] for k in ('rm_master', 'rm_layer', 'rm_rect', 'rm_obs', 'rm_pin')}
+    for mi, mn in enumerate(n['masters']):
+        if mi in done or mn not in sh:
+            continue
+        pid = {q: int(a['m_pin_ptr'][mi]) + k for k, q in enumerate(n['master_pins'][mi])}
+        for lay, r, pin in sh[mn]:
+            if lay in lid:
+                for k, v in zip(new, (mi, lid[lay], [int(round(v * d.dbu)) for v in r], pin is None, pid.get(pin, -1))):
+                    new[k].append(v)
+    if not new['rm_master']:
+        return t
+    return dict(t, **{k: np.concatenate([t[k], np.asarray(v, t[k].dtype).reshape((-1,) + t[k].shape[1:])])
+                      for k, v in new.items() if k in t})
+
+
 def attach(ir_dir, lef_paths, layers=None, adjustment=None, layer_adjustments=None):
     """Distill the 'routing' fact into the IR at ir_dir from its LEF files (see the module doc). layers (lowest,
     highest routing layer name) and adjustment default to the manifest's 'routing' entry (ORFS designs have one).
@@ -383,6 +427,7 @@ def capacity(d, adjustment=None, layers=None, pos=None, chunk=None):
     # extended), special nets; edges they cover go to 0 now, their partially blocked intervals are kept; then the
     # transition layers are halved over macros; then the intervals cost their tracks (initBlockedIntervals)
     t, _ = st.load(os.path.join(d.path, 'routing.safetensors'))
+    t = with_added_masters(d, t)
     dev = torch.device(d.device)
     mode = _obs_mode(d, t, lo, hi, dev) if chunk is None else 'cpu' if chunk == 0 else 'gpu' if chunk < 0 else 'chunks'
     if dev.type != 'cuda':

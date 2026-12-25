@@ -272,9 +272,12 @@ def place_macros(d, halo=None, target_density=0.9, legalizer='auto', packing=Fal
     attar.algo.global_place afterwards for a placement around the fixed macros.
     legalizer: 'sweep' (sweep line from the center out, keeps the GP order), 'push' (parallel pairwise push),
     'lp' (the pair directions of the better of sweep / push, then positions by linear programming, as close to the
-    GP as the constraint graphs allow: attar/algo/macro_lp.py), 'auto' (= 'lp').
+    GP as the constraint graphs allow: attar/algo/macro_lp.py; while the macros do not fit the core, again from the
+    directions of the other one and of the GP), 'auto' (= 'lp').
     'lp' never leaves overlaps; it fits the macros into the core when it can, and otherwise lets them stick out by as
-    little as it found (res['fits_outline'], res['outside_core']). sweep and push stay in the core and may leave
+    little as it found (res['fits_outline'], res['outside_core']). Its time grows about as the square of the
+    macros where nothing fits (GSRC n100 at 0.90, n200 and n300 at 0.93 utilization: 3.7, 11 and 30 s on the CPU) and is
+    below that where they do (n100 at 0.85: 0.5 s). sweep and push stay in the core and may leave
     overlaps (res['overlapping_pairs']).
     packing=True: no GP; the macros are packed by a B*-tree and simulated annealing (attar/algo/bstar.py): into the
     core first, then for HPWL. Only for block-level designs (no rows, nothing movable but the macros). Never
@@ -335,12 +338,21 @@ def place_macros(d, halo=None, target_density=0.9, legalizer='auto', packing=Fal
             # directions from the better of sweep / push (+ free grid spots); positions by LP, towards the GP;
             # never overlapping, in the core if the constraint graphs could be made to fit
             base = {m: legalize(m, h) for m in ('sweep', 'push')}
-            bm = min(base, key=lambda m: score(base[m][0], h))
             from .macro_lp import lp_legalize
-            q, info = lp_legalize(gp_g, size_g, lo, hi, h, stx, sty, q_dir=base[bm][0] - off)
+            found, spent = None, 0
+            for m in sorted(base, key=lambda m: score(base[m][0], h)) + ['gp']:
+                # (the search for fitting graphs is local: when it ends without one, it starts again from the pair
+                # directions of the other legalizer, then from those of the GP itself)
+                q1, info1 = lp_legalize(gp_g, size_g, lo, hi, h, stx, sty, q_dir=None if m == 'gp' else base[m][0] - off)
+                if found is None or (not info1['fits'], sum(info1['overflow'])) < (not found[2]['fits'], sum(found[2]['overflow'])):
+                    found = (m, q1, info1)
+                spent += info1['tried']
+                if info1['fits'] or spent > 6000:         # (a large set of blocks that will not fit: seconds per search)
+                    break
+            bm, q, info = found
             fit_info[h] = info
             label = 'lp on %s (%d flips, %d LP rounds, %.2fs%s)' % (
-                base[bm][1], info['flips'], info['lp_rounds'], info['seconds'],
+                'the GP' if bm == 'gp' else base[bm][1], info['flips'], info['lp_rounds'], info['seconds'],
                 '' if info['fits'] else '; does not fit the core: %s, sticks out by %.4g x %.4g' % ((info['why'],) + info['overflow']))
             return q + off, label, 0, 0, []
         elif method == 'push':

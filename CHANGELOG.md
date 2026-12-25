@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.1
+
+Fixes
+- global routing after `d.resize` or a buffer insertion with a master the source did not use: the routing facts have no
+  shapes for it, so its pins were routed from their centers and it blocked no tracks, and the routes were not those of
+  the written design read again. `d.add_master_shapes(lefs)` gives the shapes from the cell LEFs; routing without them
+  now warns once. Designs without such masters route as before.
+- algo.place_macros (`legalizer='lp'`, the default): macros stuck out of the core more often than needed (#21). The
+  search for pair directions that fit stopped when no single move lowered the overflow. Now up to 30 moves in a row may
+  leave it higher, and the search starts again from the directions of the other legalizer, then of the GP. Placements that
+  fitted before do not change. Runs that fit, CPU, the GP's macro positions moved by up to 1 % noise:
+
+  | design, utilization | 1.2.0 | 1.2.1 |
+  | --- | ---: | ---: |
+  | n30, 0.80 | 24 of 40 | 40 |
+  | n30, 0.85 | 24 of 40 | 38 |
+  | n50, 0.80 | 37 of 40 | 40 |
+  | n50, 0.85 | 2 of 40 | 19 |
+  | n100, 0.85 | 14 of 25 | 25 |
+  | ami33, 0.85 | 0 of 20 | 16 |
+
+  It takes longer where nothing fits, by a bounded number of moves: n100 at 0.90 0.7 to 3.7 s, n300 at 0.93 20 to 30 s.
+- Tests: `test_same_inputs_as_with_the_fact`, `test_lp_search_goes_on_where_no_single_move_lowers_the_overflow`; the LP
+  legalizer's test on n50 starts from a deterministic GP.
+
 ## 1.2.0
 
 The package is split in two; results are unchanged.

@@ -439,6 +439,7 @@ def pins_from_ir_shapes(d, g, max_layer, pos=None):
     mcls = a['m_class']
     pc = a['p_cell'].astype(np.int64); mp = a['p_mpin'].astype(np.int64)
     # per master pin: its shapes in odb order (level, rect in the master frame)
+    t = R.with_added_masters(d, t)
     sel = t['rm_pin'] >= 0
     rp = t['rm_pin'][sel].astype(np.int64); rl = t['rm_layer'][sel].astype(np.int64) + 1
     rr = t['rm_rect'][sel].astype(np.int64)

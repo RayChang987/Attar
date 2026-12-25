@@ -71,6 +71,7 @@ class Design:
         with open(os.path.join(path, 'manifest.json')) as f:
             self.manifest = json.load(f)
         self._names = None
+        self.master_shapes = None             # {master: LEF shapes} of masters edits add (add_master_shapes)
         self._timer = None                    # attar.eval.timing.sta.Timer, built by the first timing()
         self._gr_timer = None                 # (routes, Timer) of the last timing(routes=...)
         self._cell_id = None                  # instance name -> index, built by the first lookup by name
@@ -715,6 +716,16 @@ class Design:
         new master's tables or arcs need a new one.
         Returns the previous master names."""
         return _sizing.resize(self, cells, masters, check)
+
+    def add_master_shapes(self, lef_paths):
+        """The pin and OBS shapes of the LEFs' cells (paths; one or a list), for the masters that resize() or an edit adds to
+        the design: its routing facts hold only the masters the source used, and without shapes such a cell's pins are
+        routed from their centers and it blocks no tracks. Call it once, before or after the edits and before global_route();
+        kept in memory only. Returns self."""
+        from .eval.rules.routing import master_shapes
+        paths = [lef_paths] if isinstance(lef_paths, (str, os.PathLike)) else list(lef_paths)
+        self.master_shapes = dict(self.master_shapes or {}, **master_shapes(paths))
+        return self
 
     # -- netlist edits (attar/netlist.py) ------------------------------------------------------------------------------
     def edit(self):
