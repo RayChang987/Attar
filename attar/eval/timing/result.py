@@ -43,6 +43,7 @@ class TimingResult:
     def __init__(self, timer, setup, hold):
         self._timer = timer
         self._gen = timer.__dict__.get('_gen', 0)
+        self._run = timer._run_no
         self.setup, self.hold = setup, hold
         self._pin_slack = None
         ep = torch.isfinite(setup)
@@ -94,6 +95,17 @@ class TimingResult:
         report_check_types (attar.eval.timing.drv.DrvResult)."""
         from .drv import check
         return check(self)
+
+    def _power(self):
+        """The PowerResult of this run (Design.power without timing the design again): at the placement it was timed at.
+        RuntimeError when the timer has gone on since: another run, a resize or a netlist edit."""
+        T = self.timer
+        if T._run_no != self._run:
+            raise RuntimeError('this timing result is stale: the design was resized or timed since')
+        if getattr(T, '_power', None) is None:
+            from .power import Power
+            T._power = Power(T)
+        return T._power.run(self)
 
     @property
     def limitations(self):

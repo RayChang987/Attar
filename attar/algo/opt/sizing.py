@@ -42,12 +42,12 @@ def measure(d, power=True):
     s, v = res.summary(), res.drv().summary()
     m = {'tns': float(s['tns']), 'wns': float(s['wns']), 'hpwl': float(d.hpwl(weighted=False)),
          'drv': int(v['max_slew_violations']) + int(v['max_capacitance_violations'])}
-    return res, _add_power(d, m) if power else None, m
+    return res, _add_power(res, m) if power else None, m
 
 
-def _add_power(d, m):
-    """d's PowerResult, its totals added to the metrics m."""
-    pw = d.power()
+def _add_power(res, m):
+    """The PowerResult of the timing just made, its totals added to the metrics m."""
+    pw = res._power()
     s = pw.summary()
     m['power'], m['leakage'] = float(s['total']), float(s['leakage'])
     return pw
@@ -299,7 +299,7 @@ class GreedySizer:
         res, pw, m = measure(d, power=False)
         value, good = None, False
         if m['drv'] <= self.cur['drv'] and (phase != 'timing' or m['tns'] > self.cur['tns'] + 1e-3):
-            pw = _add_power(d, m)                        # (its cost is spent only on a batch that may stay)
+            pw = _add_power(res, m)                      # (its cost is spent only on a batch that may stay)
             value = self.score(m, self.base)
             good = value > self.value + self.min_gain
         self.history.append({'phase': phase, 'moves': len(moves), 'gain': value, 'tns': m['tns'], 'power': m.get('power'),

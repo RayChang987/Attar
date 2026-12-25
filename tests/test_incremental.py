@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 import torch
 
-from common import MEDIUM, SMALL, attar
+from common import MEDIUM, SMALL, attar, need
 from attar.eval.timing.sta import Timer
 
 
@@ -121,6 +121,54 @@ def _data_net(d, e, rng):
         if T.clk_of[nptr[k]:nptr[k + 1]].max() < 0:
             return k
     raise unittest.SkipTest('no data net')
+
+
+class PowerOfTheRunTest(unittest.TestCase):
+    """TimingResult._power: the power of a run without timing the design again."""
+
+    def _values(self, p):
+        return [getattr(p, k) for k in ('internal', 'switching', 'leakage', 'total_per_instance')]
+
+    def test_same_as_timing_again(self):
+        d = need(SMALL).restore('reference')
+        rng = np.random.default_rng(0)
+
+        def check():
+            _same(self, self._values(d.timing()._power()), self._values(d.power()))
+            _same(self, self._values(d.timing()._power()), self._values(Timer(d).run()._power()))
+        check()
+        d.pos = d.pos + (torch.as_tensor(rng.uniform(-1, 1, d.pos.shape), dtype=d.pos.dtype, device=d.pos.device)
+                         * d.movable[:, None])                               # a move
+        check()
+        c = next(c for c in range(len(d.pos)) if d.raw['c_master'][c] >= 0 and len(d.equivalents(c)) > 1)
+        d.resize([c], [d.equivalents(c)[-1]])
+        check()
+        with d.edit() as e:
+            e.insert_buffer(_data_net(d, e, rng))
+        check()
+
+    def test_a_stale_result_is_refused(self):
+        d = need(SMALL).restore('reference')
+        c = next(c for c in range(len(d.pos)) if d.raw['c_master'][c] >= 0 and len(d.equivalents(c)) > 1)
+        old = d.names['masters'][d.raw['c_master'][c]]
+        new = next(m for m in d.equivalents(c) if m != old)
+        d.resize([c], [new]); d.resize([c], [old])          # (both masters in the timer's tables: resized in place)
+
+        def edit():
+            with d.edit() as e:
+                e.insert_buffer(_data_net(d, e, np.random.default_rng(0)))
+        for change in (lambda: d.resize([c], [new]), lambda: d.timing(d.pos + 1.0), edit, lambda: d.set_timing(load={})):
+            r = d.timing()
+            r._power()
+            change()
+            with self.assertRaisesRegex(RuntimeError, 'stale'):
+                r._power()
+        # a move leaves a result as it is, the power of the placement it was timed at; d.power() sees the move
+        r = d.timing()
+        before = float(r._power().summary()['total'])
+        d.pos = d.pos * 1.5
+        self.assertEqual(float(r._power().summary()['total']), before)
+        self.assertNotEqual(float(d.power().summary()['total']), before)
 
 
 class InPlaceEditTest(unittest.TestCase):

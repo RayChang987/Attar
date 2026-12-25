@@ -676,12 +676,7 @@ class Design:
         """Power at pos (default: the current placement), as OpenSTA's report_power: per instance internal,
         switching and leakage power (W) from propagated activities, the timer's slews and estimated parasitics
         (attar.eval.timing.power.PowerResult: .summary(), .report(), .instances()). Times the design first."""
-        res = self.timing(pos)
-        T = res.timer
-        if getattr(T, '_power', None) is None:
-            from .eval.timing.power import Power
-            T._power = Power(T)
-        return T._power.run(res)
+        return self.timing(pos)._power()
 
     def timing_report(self, pos=None, endpoints=10, path=True, file=None):
         """Print (and return) a timing summary: WNS, TNS, violations, hold, the worst endpoints and the worst path
