@@ -131,23 +131,40 @@ class RowSpace:
                 if not 0 <= kk < len(self.levels):
                     continue
                 for r in self.level_rows[kk]:
-                    x0, x1 = self.rb[r, 0], self.rb[r, 2]
-                    g0, g1 = self._gaps(r)
-                    g0, g1 = np.maximum(g0, x0), np.minimum(g1, x1)            # (obstacles may lie past the segment)
-                    # the first and the last site of each gap where the cell fits
-                    s0 = x0 + np.ceil((g0 - x0) / self.site_w - 1e-6) * self.site_w
-                    s1 = x0 + np.floor((g1 - w - x0) / self.site_w + 1e-6) * self.site_w
-                    ok = (g1 - g0 >= w - 1e-9) & (s1 >= s0 - 1e-9)
-                    if not ok.any():
+                    xs = self._nearest(r, x, w)
+                    if not len(xs):
                         continue
-                    s0, s1 = s0[ok], s1[ok]
-                    xs = x0 + np.round((np.minimum(np.maximum(x, s0), s1) - x0) / self.site_w) * self.site_w
-                    xs = np.minimum(np.maximum(xs, s0), s1)
                     cost = np.abs(xs - x) + abs(self.rb[r, 1] - y)
                     i = int(np.argmin(cost))
                     if cost[i] < cost_best:
                         cost_best, best = float(cost[i]), (float(xs[i]), float(self.rb[r, 1]), r)
         return best
+
+    def _nearest(self, r, x, w):
+        """In each free stretch of row r with room for width w, the site nearest to x: lower-left x (um), ascending."""
+        x0, x1 = self.rb[r, 0], self.rb[r, 2]
+        g0, g1 = self._gaps(r)
+        g0, g1 = np.maximum(g0, x0), np.minimum(g1, x1)                        # (obstacles may lie past the segment)
+        # the first and the last site of each gap where the cell fits
+        s0 = x0 + np.ceil((g0 - x0) / self.site_w - 1e-6) * self.site_w
+        s1 = x0 + np.floor((g1 - w - x0) / self.site_w + 1e-6) * self.site_w
+        ok = (g1 - g0 >= w - 1e-9) & (s1 >= s0 - 1e-9)
+        s0, s1 = s0[ok], s1[ok]
+        xs = x0 + np.round((np.minimum(np.maximum(x, s0), s1) - x0) / self.site_w) * self.site_w
+        return np.minimum(np.maximum(xs, s0), s1)
+
+    def spots(self, x, y, w, max_rows=2, per_row=2):
+        """Free spots around lower-left (x, y) for a cell one row high and w wide (um): in every row at most max_rows from
+        the nearest one, the per_row free stretches nearest to x, each at its site nearest to x: [(x, y, row)]."""
+        w = self._w(w)
+        k = int(np.argmin(np.abs(self.levels - y)))
+        out = []
+        for kk in range(max(0, k - max_rows), min(len(self.levels), k + max_rows + 1)):
+            for r in self.level_rows[kk]:
+                xs = self._nearest(r, x, w)
+                xs = xs[np.argsort(np.abs(xs - x), kind='stable')[:per_row]]
+                out += [(v, float(self.rb[r, 1]), r) for v in xs.tolist()]
+        return out
 
     def _gaps(self, r):
         """Row r's free stretches (starts, ends), cached until the row changes."""
@@ -163,14 +180,39 @@ class RowSpace:
             g = self._gap_cache[r] = tuple(np.array(g, np.float64).reshape(-1, 2).T)
         return g
 
-    def occupy(self, r, x, w):
-        """Mark [x, x + w) of row r, and of the segments overlapping it at the same y, taken."""
+    def _level(self, r):
+        """The row segments at row r's y."""
+        return self.level_rows[int(np.searchsorted(self.levels, round(float(self.rb[r, 1]), 4)))]
+
+    def occupy(self, r, x, w, cell=-1):
+        """Mark [x, x + w) of row r, and of the segments overlapping it at the same y, taken; cell: by this standard cell,
+        one that release() took out or that was added to the design since."""
         x, w = self._w(x), self._w(w)
-        for r2 in self.level_rows[int(np.searchsorted(self.levels, round(float(self.rb[r, 1]), 4)))]:
+        if cell >= self.N:
+            more = cell + 1 - self.N
+            self.N += more
+            self.room = np.concatenate([self.room, np.zeros(more)])
+            self.row_of = np.concatenate([self.row_of, np.full(more, -1, np.int64)])
+            self.width = np.concatenate([self.width, np.zeros(more)])
+        if cell >= 0:
+            self.row_of[cell], self.width[cell] = r, w
+        for r2 in self._level(r):
             if self.rb[r2, 0] < x + w - 1e-6 and self.rb[r2, 2] > x + 1e-6:
-                bisect.insort(self.ivs.setdefault(r2, []), [x, x + w, -1])
+                bisect.insort(self.ivs.setdefault(r2, []), [x, x + w, cell if r2 == r else -1])
                 self._gap_cache.pop(r2, None)
                 self._room(r2)
+
+    def release(self, cell):
+        """Free the sites of a standard cell: it leaves its row, until occupy() puts it into one again."""
+        r = int(self.row_of[cell])
+        x0, x1 = next(iv[:2] for iv in self.ivs[r] if iv[2] == cell)
+        for r2 in self._level(r):
+            old = self.ivs.get(r2, [])
+            self.ivs[r2] = [iv for iv in old if not (iv[2] == cell if r2 == r else iv == [x0, x1, -1])]
+            if len(self.ivs[r2]) < len(old):
+                self._gap_cache.pop(r2, None)
+                self._room(r2)
+        self.row_of[cell], self.room[cell] = -1, 0.0
 
 
 def place_cells(d, cells, targets=None, max_rows=40):

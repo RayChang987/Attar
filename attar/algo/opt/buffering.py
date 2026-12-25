@@ -81,12 +81,13 @@ def _kmeans(xy, k, seed=0, iters=25):
     return lab
 
 
-def insert(d, plans, master=None):
-    """insert_plans, for the engines: (the applied Edit, [(cell, net, plan)] by index)."""
+def insert(d, plans, master=None, space=None, clock=False):
+    """insert_plans, for the engines: (the applied Edit, [(cell, net, plan)] by index). space: the design's RowSpace,
+    which follows; clock: clock nets are allowed."""
     d.require('netlist_edit')
     if not plans:
         return None, []
-    space = RowSpace(d)
+    space = space or RowSpace(d)
     made, kinds, taken = [], {}, set()
     with d.edit() as e:
         for plan in plans:
@@ -99,7 +100,7 @@ def insert(d, plans, master=None):
             a, z, w, h = kinds[m]
             loads = [e.pin(p) for p in plan.loads]
             nets = {e._pin_net(p) for p in loads}
-            if (len(nets) != 1 or nets & e.clock_nets() or not taken.isdisjoint(loads)
+            if (len(nets) != 1 or (not clock and nets & e.clock_nets()) or not taken.isdisjoint(loads)
                     or any(e._pin_dir(p) == D_OUT for p in loads)):
                 raise ValueError('not the loads of one signal net, or taken by another plan: %s' % plan.loads[:5])
             taken.update(loads)
@@ -107,8 +108,8 @@ def insert(d, plans, master=None):
             if spot is None:
                 continue
             x, y, r = spot
-            space.occupy(r, x, w)
             c = e.add_cell(m, (x, y), orient=int(d.row_orient[r]), name=e._unique('attar_buf', e._names))
+            space.occupy(r, x, w, c)
             net = e.add_net()
             e.connect(c, a, nets.pop())
             e.connect(c, z, net)
