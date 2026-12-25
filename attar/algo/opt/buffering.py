@@ -17,9 +17,11 @@ from .rowspace import RowSpace
 
 
 class Plan(NamedTuple):
-    """One buffer to insert: the cell pins it takes over (names; all on one net) and the point it is centered on (um)."""
+    """One buffer to insert: the cell pins it takes over (names; all on one net), the point it is centered on (um) and
+    its master (None: the one insert_plans is given)."""
     loads: list
     xy: tuple
+    master: str = None
 
 
 class Buffer(NamedTuple):
@@ -79,21 +81,22 @@ def _kmeans(xy, k, seed=0, iters=25):
     return lab
 
 
-def insert_plans(d, plans, master):
-    """Insert one buffer `master` (d.buffers() lists the library's) per Plan, in order, on the free spot nearest to its
-    point, in one netlist edit; a plan with no room near it is left out. ValueError, and no edit, when a plan's loads are
-    not input pins on one net, or that is a clock net; no two plans may share a load. Returns [Buffer]."""
+def insert(d, plans, master=None):
+    """insert_plans, for the engines: (the applied Edit, [(cell, net, plan)] by index)."""
     d.require('netlist_edit')
-    pins = _single_input(d, master)
-    if pins is None or pins[2]:
-        raise ValueError("%s is not a buffer of the design's library" % master)
     if not plans:
-        return []
+        return None, []
     space = RowSpace(d)
-    out, taken = [], set()
+    made, kinds, taken = [], {}, set()
     with d.edit() as e:
-        w, h = (float(v) for v in e._master_size(master))
         for plan in plans:
+            m = plan.master or master
+            if m not in kinds:
+                pins = _single_input(d, m)
+                if pins is None or pins[2]:
+                    raise ValueError("%s is not a buffer of the design's library" % m)
+                kinds[m] = pins[:2] + tuple(float(v) for v in e._master_size(m))
+            a, z, w, h = kinds[m]
             loads = [e.pin(p) for p in plan.loads]
             nets = {e._pin_net(p) for p in loads}
             if (len(nets) != 1 or nets & e.clock_nets() or not taken.isdisjoint(loads)
@@ -105,13 +108,22 @@ def insert_plans(d, plans, master):
                 continue
             x, y, r = spot
             space.occupy(r, x, w)
-            c = e.add_cell(master, (x, y), orient=int(d.row_orient[r]), name=e._unique('attar_buf', e._names))
+            c = e.add_cell(m, (x, y), orient=int(d.row_orient[r]), name=e._unique('attar_buf', e._names))
             net = e.add_net()
-            e.connect(c, pins[0], nets.pop())
-            e.connect(c, pins[1], net)
+            e.connect(c, a, nets.pop())
+            e.connect(c, z, net)
             e.move(loads, net)
-            out.append((c, net, plan.loads))
-    return [Buffer(d.names['cells'][c], d.names['nets'][n], master, loads) for c, n, loads in out]
+            made.append((c, net, plan))
+    return e, made
+
+
+def insert_plans(d, plans, master=None):
+    """Insert one buffer per Plan, in order, on the free spot nearest to its point, in one netlist edit; a plan with no
+    room near it is left out. master: for the plans that name none (d.buffers() lists the library's). ValueError, and no
+    edit, when a plan's loads are not input pins on one net, or that is a clock net; no two plans may share a load.
+    Returns [Buffer]."""
+    _, made = insert(d, plans, master)
+    return [Buffer(d.names['cells'][c], d.names['nets'][n], p.master or master, p.loads) for c, n, p in made]
 
 
 def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None):
