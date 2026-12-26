@@ -251,6 +251,36 @@ class NetlistEditTest(unittest.TestCase):
                 f.write('%s\n(\n0 0 %s 100 0 %s\n)\n' % (name, layer, layer))
             self.assertEqual(read_segments(d, t + '/r.segs', min_layer=1).seg_net.tolist(), [n2])
 
+    def test_routes_after_the_buffer_of_a_port_is_removed(self):
+        # the port moves to the net before its buffer, which takes its name; the emptied net still has that name too
+        from attar.eval.route import read_segments
+        d = need(MEDIUM).restore('reference')
+        a = d.raw
+        pc, pd, ptr = a['p_cell'].astype(int), a['p_dir'], a['n_ptr'].astype(int)
+        pnet, clk = d.p_net.cpu().numpy(), d.edit().clock_nets()
+        for port, k in _ports(d):                                   # alone behind a one-input cell, on the later of the two nets
+            on = np.arange(ptr[k], ptr[k + 1])
+            drv = on[pd[on] == D_OUT]
+            if len(on) != 2 or len(drv) != 1 or d.names['nets'][k] != port or k in clk:
+                continue
+            c = pc[drv[0]]
+            ins = np.nonzero(pc == c)[0]
+            ins = ins[ins != drv[0]]
+            if len(ins) == 1 and pnet[ins[0]] < k and pnet[ins[0]] not in {n for _, n in _ports(d)}:
+                break
+        else:
+            self.fail('no such port')
+        near = int(pnet[ins[0]])
+        with d.edit() as e:
+            e.move([int(on[on != drv[0]][0])], near)
+            e.remove_cell(int(c))
+        self.assertEqual(net_names(d)[near], port)
+        layer = d.names['layers'][1]
+        with tempfile.TemporaryDirectory() as t:
+            with open(t + '/r.segs', 'w') as f:
+                f.write('%s\n(\n0 0 %s 100 0 %s\n)\n' % (port, layer, layer))
+            self.assertEqual(read_segments(d, t + '/r.segs', min_layer=1).seg_net.tolist(), [near])
+
     def test_a_source_net_not_named_as_its_port_keeps_its_name(self):
         # riscv32i: two ports on one net, and the net has one of the names; jpeg: a port on a net of another name
         for design in ('after_fp/orfs_asap7/riscv32i', 'after_fp/orfs_asap7/jpeg'):

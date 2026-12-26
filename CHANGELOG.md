@@ -22,7 +22,7 @@ Fixes
 - the GPU timer waits for its last run before it frees that run's CUDA graph and memory (a precaution: no failure was
   traced to it).
 - Tests: `tests/test_ccs.py`, `test_every_pin_against_its_shortest_paths` and `test_hold_endpoints`
-  (`tests/test_reports.py`), three on port nets and `test_removed_cells_use_no_power` (`tests/test_netlist.py`),
+  (`tests/test_reports.py`), four on port nets and `test_removed_cells_use_no_power` (`tests/test_netlist.py`),
   `test_the_last_replay_ends_before_its_graph_is_freed` (`tests/test_incremental.py`).
 
 ## 1.2.3
