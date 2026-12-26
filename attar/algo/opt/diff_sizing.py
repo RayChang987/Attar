@@ -138,7 +138,6 @@ class DiffSizer(Sizer):
                 v = self._hard_gain(c)
                 if v > best:
                     best, choice = v, c
-        self.expected = best
         return choice
 
     def _moves(self, choice):

@@ -327,6 +327,11 @@ class RepairDrvTest(unittest.TestCase):
         self.assertEqual(r['restored'], back)
         self.assertTrue(0 < back < len(moves) // 2)
         self.assertEqual(broken(d), {})
+        # masters that are ruled out are not restored
+        d = need(DES)
+        d.resize(*zip(*moves))
+        r = repair_drv(d, start=start, exclude={d.names['masters'][start[c]] for c, _ in moves}, trials=3)
+        self.assertEqual(r['restored'], 0)
 
     def test_upsizes(self):
         """Without masters to go back to, and pins that are left alone."""
@@ -347,6 +352,15 @@ class RepairDrvTest(unittest.TestCase):
         self.assertEqual(broken(d), {})
         r = repair_drv(load(), known=bad)
         self.assertEqual((r['before'], r['trials']), ((0, 0.0), 0))
+        # a cell that is widened twice counts once
+        d, kept = need(DES), []
+        limits = d.timing_settings()['limits']
+        limits['max_transition']['design'] = 60.0
+        d.set_timing(limits=limits)
+        start = d.raw['c_master'].copy()
+        r = repair_drv(d, log=lambda m: kept.append(int(m.split()[1])) if m.endswith('kept') else None)
+        self.assertEqual(int((d.raw['c_master'] != start).sum()), r['upsized'])
+        self.assertGreater(sum(kept), r['upsized'])
 
 
 if __name__ == '__main__':

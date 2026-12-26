@@ -13,7 +13,8 @@ def repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=Non
     The worst pins first, one resize each: with start, a cell that was resized since goes back to its master there (the net's
     driver or the pin's own cell, and when the pin comes up again any cell of the net); else the net's driver takes the next
     wider master of its class that fits. A refused batch is undone and its halves are tried.
-    start: the masters before an earlier step, a copy of d.raw['c_master']; known: bool mask of pins whose violations are
+    start: the masters before an earlier step, a copy of d.raw['c_master'] (one that exclude or dont_use rules out is not
+    restored); known: bool mask of pins whose violations are
     left alone, say those of the input design; exclude, dont_use, frozen, log: as GreedySizer (cells of the clock network are
     not resized); trials: at most so many timings.
     Returns {'before', 'after': (violating pins, their excess over the limits in sum, relative), 'restored', 'upsized': how
@@ -58,7 +59,7 @@ def repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=Non
         return next(((c, m, w, False) for w, m in wider if fits(c, m, w)), None)
 
     pins, state = violations(res)
-    before, count, todo, n = state, [0, 0], [], 0
+    before, done, todo, n = state, (set(), set()), [], 0
     while n < trials:
         if not todo:
             batch = {}
@@ -78,7 +79,7 @@ def repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=Non
             pins, state, todo = new_pins, new, []
             for c, _m, w, back in moves:
                 s.space.resize(c, w)
-                count[not back] += 1
+                done[not back].add(c)
         else:
             d.resize([t[0] for t in moves], old, check=False)
             if len(moves) == 1:
@@ -86,4 +87,4 @@ def repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=Non
             else:
                 h = (len(moves) + 1) // 2
                 todo += [moves[h:], moves[:h]]
-    return {'before': before, 'after': state, 'restored': count[0], 'upsized': count[1], 'trials': n}
+    return {'before': before, 'after': state, 'restored': len(done[0]), 'upsized': len(done[1]), 'trials': n}
