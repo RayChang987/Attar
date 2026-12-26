@@ -261,6 +261,8 @@ design rules and the power model of `attar.eval`; hold slack is not looked at.
 | `GreedySizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, slew_weight=0.3, drv_weight=2.7, max_paths=200000, log=None)` | gate sizing by batches of moves within the equivalence classes; a batch stays only when the objective rises and slew plus capacitance violations do not increase. `objective(metrics, base)` replaces the weighted sum; `exclude`: masters never chosen; `frozen`: bool mask of cells |
 | `.run(iters=200, batch=None, time_limit=None, slack_margin=None, min_gain=1e-6, phases=('timing', 'power', 'timing'), base=None)` | returns `{'base', 'final', 'gain', 'seconds', 'history', 'changes'}`; `base`: the metrics improvements are relative to (default: at the start) |
 | `.changes()` | `[(instance, new master)]`; the design has them already |
+| `LRSizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, tau=3.0, sigma=1.5, margin=3.0, tau_up=3.0, margin_up=5.0, trust=0.25, trust_abs=5.0, log=None)` | gate sizing by Lagrangian relaxation: every cell rates all masters of its class at once by what they cost in TNS and power, and many cells change together; kept, `.changes()` and arguments as `GreedySizer`. `.run(iters=60, batch=None, time_limit=None, eps=1e-3, patience=6, base=None)` |
+| `tns_multipliers(res, tau=3.0, sigma=1.5, margin=3.0, split=True)` | what a ps of delay costs in TNS, from a timing result: `Multipliers(pin, cell_arc, launch_arc)`, by pin and by arc of `res.graph()` |
 | `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations), `hpwl` (um), `power`, `leakage` (W) |
 | `improvement(m, base, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0)` | the default objective: the weighted sum of the relative improvements |
 | `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
@@ -297,19 +299,45 @@ on ICCAD 2025 designs (ASAP7) by the best sum or mean of `improvement()`, and ar
 | `slew_weight=0.3`, `drv_weight=2.7` | aes, des, des3, mc_top, tv80s | 0, 0.15, 0.6; 1 (as good), 5 (worse). 2.7 is a fit to single moves on aes, mc_top and tv80s |
 | `margin=150`, `min_fanout=16` | those, ac97_top, aes_cipher_top, fpu, pci_bridge32 | 20 to 300 ps; 4 to 32 sinks. fpu gains 0.43, the others 0 to -0.02 |
 | `group=40` | the same nine with their buffers removed | 10, 20 (as good), 80 |
+| `tau_up=3` | aes, des, des3, fpu, mc_top, tv80s, orfs_asap7/aes | 1.5, 6 |
+| `tau=3`, `sigma=1.5`, `margin=3`, `margin_up=5`, `trust=0.25` | aes, des, des3, orfs_asap7/aes | half and twice, margins 0 and twice: all within 3 % of the sum |
 
-`slack_margin` was not tuned. `min_load` and `master` have no default, since they depend on the library.
+`slack_margin`, `trust_abs` and the `iters` and `patience` of `LRSizer.run` were not tuned. `min_load` and `master` have no default, since they depend on the library.
 
 **Cost.** `GreedySizer` times the whole design for every batch it tries, and computes its power for every batch that may
-stay, so the time is the number of trials (a few hundred) times a time that grows with the cells. On a CPU with 2 threads:
+stay, so the time is the number of trials (200 to 1,100) times a time that grows with the cells. On a CPU with 2 threads:
 43 s for iccad2025/des (2.5k cells, gain 0.07), 6.3 min for iccad2025/aes (4.8k, 0.21), 19 min for orfs_asap7/aes (12.8k,
 1.23, of which 1.15 after 4 min), and about 6 s a trial for iccad2025/ariane (106k). It is not for millions of cells;
 `time_limit` ends it early with the best design so far. The buffer functions time the design once a round:
 `isolate_noncritical` takes 2.7 s on ariane and 0.6 s on iccad2025/fpu (22k), `buffer_heavy_nets` 14 s for 2402 buffers on
 ariane (`min_load=30`). Clustering also grows with the square of the sinks of one net.
 
+**Which sizer.** `LRSizer` first, then `GreedySizer` with a `time_limit`. Gain (`improvement()`, higher is better) and time,
+default arguments, on a CPU with 2 threads:
+
+| design | cells | `LRSizer` | `GreedySizer` | `LRSizer`, then `GreedySizer` for at most 120 s |
+| --- | ---: | ---: | ---: | ---: |
+| iccad2025/des3 | 2.5k | 0.107, 24 s | 0.131, 81 s | 0.120, 106 s |
+| iccad2025/des | 2.5k | 0.053, 7 s | 0.073, 43 s | 0.073, 48 s |
+| iccad2025/tv80s | 3.8k | 0.173, 101 s | 0.156, 547 s | 0.207, 226 s |
+| iccad2025/aes | 4.8k | 0.299, 29 s | 0.209, 379 s | 0.363, 151 s |
+| iccad2025/mc_top | 5.7k | 0.430, 30 s | 0.067, 273 s | 0.451, 153 s |
+| orfs_asap7/aes | 12.8k | 0.998, 11 s | 1.231, 1127 s | 1.141, 135 s |
+| orfs_nangate45/ibex | 14.8k | 0, 3 s | 0.010, 54 s | |
+| iccad2025/fpu | 22k | 0.776, 216 s | 0.741, 811 s | 0.823, 341 s |
+
+`LRSizer` is 3 to 100 times faster and moves timing and power together, but gives up earlier: on orfs_asap7/aes it ends when
+TNS is met, with no power saved, and on ibex, which meets timing, it finds nothing. On iccad2025/ariane (106k) it gains 0.86
+in 7.1 min, 16 s a trial: each trial times the design and computes its power, and after an accepted one every cell is rated,
+so its time too grows with cells x trials (5 to 60).
+
+```python
+lr = LRSizer(d).run()
+stats = GreedySizer(d).run(base=lr['base'], time_limit=120)      # gain over the design as it was before both
+```
+
 **Determinism.** On the CPU two runs give the same netlist and positions, bit for bit (not with `time_limit`). On a GPU
-the sizer's power estimate is a float sum in no fixed order, so two moves rated equal may change places; the
+the sizers' estimates are float sums in no fixed order, so two moves rated equal may change places; the
 measurements that decide are exact on both.
 
 ## Errors
@@ -358,5 +386,5 @@ Two things to check besides the imports:
 | `attar/eval/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/eval/rules/` | routing capacity, rail parity, PDN blockages, pin access |
 | `attar/algo/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
-| `attar/algo/opt/` | timing optimization: `rowspace.py` (free sites), `sizing.py` (`GreedySizer`, the measurements), `buffering.py` |
+| `attar/algo/opt/` | timing optimization: `rowspace.py` (free sites), `sizing.py` (`GreedySizer`, the measurements), `lr_sizing.py` (`LRSizer`), `buffering.py` |
 | `attar/naive/`, `timing/`, `route/`, `rules/`, `evaluator.py`, `metrics.py` | the 1.1 import paths (`_alias.py`): deprecated, removed in 1.3 |

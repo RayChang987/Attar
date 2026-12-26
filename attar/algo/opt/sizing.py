@@ -42,10 +42,10 @@ def measure(d, power=True):
     s, v = res.summary(), res.drv().summary()
     m = {'tns': float(s['tns']), 'wns': float(s['wns']), 'hpwl': float(d.hpwl(weighted=False)),
          'drv': int(v['max_slew_violations']) + int(v['max_capacitance_violations'])}
-    return res, _add_power(res, m) if power else None, m
+    return res, add_power(res, m) if power else None, m
 
 
-def _add_power(res, m):
+def add_power(res, m):
     """The PowerResult of the timing just made, its totals added to the metrics m."""
     pw = res._power()
     s = pw.summary()
@@ -105,7 +105,63 @@ class LibraryTables:
         return self._class[master]
 
 
-class GreedySizer:
+class Sizer:
+    """What the sizers share: the design's arrays, the library tables, the rows' free space, the objective, the record of
+    a run. See GreedySizer for the arguments."""
+
+    def __init__(self, d, tns_weight, power_weight, hpwl_weight, objective, exclude, dont_use, frozen, log):
+        d.require('sta')
+        d.require('resize')
+        self.d, self.tns_weight, self.power_weight = d, tns_weight, power_weight
+        self.score = objective or (lambda m, base: improvement(m, base, tns_weight, power_weight, hpwl_weight))
+        self.log = log or (lambda *a: None)
+        self.space = RowSpace(d)
+        self.lib = LibraryTables(d, exclude, dont_use)
+        a = d.raw
+        self.N = len(a['c_master'])
+        self.frozen = np.zeros(self.N, bool) if frozen is None else np.array(frozen, bool)
+        self.p_cell = a['p_cell'].astype(np.int64)
+        self.p_dir = a['p_dir']
+        self.p_net = d.p_net.cpu().numpy()
+        self.n_ptr = a['n_ptr'].astype(np.int64)
+        self.start = a['c_master'].copy()
+
+    def master(self, c):
+        """Cell c's master name; None for an IO pin."""
+        m = int(self.d.raw['c_master'][c])
+        return self.d.names['masters'][m] if m >= 0 else None
+
+    def changes(self):
+        """[(instance name, master)] of the cells whose master differs from when the sizer was made."""
+        cm = self.d.raw['c_master']
+        return [(self.d.names['cells'][c], self.master(c)) for c in np.nonzero(cm != self.start)[0].tolist()]
+
+    def _start(self, base):
+        """Measure the design and begin a record; the cells that stay as they are: frozen ones, the clock network's."""
+        self.t0, self.history = time.time(), []
+        res, pw, m = measure(self.d)
+        self.base = dict(base or m)
+        clock = (res.graph().clock_of.cpu().numpy() >= 0) & (self.p_dir == D_OUT)
+        self.fixed = self.frozen.copy()
+        self.fixed[self.p_cell[clock]] = True
+        return res, pw, m
+
+    def _note(self, phase, n, value, m, good):
+        """One trial of n moves into the record and the log; value: its objective (None: refused before)."""
+        t = time.time() - self.t0
+        self.history.append({'phase': phase, 'moves': n, 'gain': value, 'tns': m['tns'], 'power': m.get('power'),
+                             'drv': m['drv'], 'accepted': good, 't': t})
+        self.log('%-6s %5d moves  gain %s  TNS %.1f  WNS %.1f  DRV %d  %s  %.1f s' % (
+            phase, n, '   -   ' if value is None else '%+.4f' % value, m['tns'], m['wns'], m['drv'],
+            'kept' if good else 'undone', t))
+
+    def _result(self):
+        m = measure(self.d)[2]
+        return {'base': self.base, 'final': m, 'gain': self.score(m, self.base), 'seconds': time.time() - self.t0,
+                'history': self.history, 'changes': len(self.changes())}
+
+
+class GreedySizer(Sizer):
     """See the module doc. tns_weight, power_weight, hpwl_weight: the weights of improvement(). objective: a function
     (metrics, base metrics) -> float to judge batches by instead (higher is better; metrics as measure() gives them);
     the weights then still say what the moves are picked for. exclude: masters never chosen; dont_use: allow the
@@ -124,33 +180,15 @@ class GreedySizer:
 
     def __init__(self, d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False,
                  frozen=None, slew_weight=0.3, drv_weight=2.7, max_paths=200000, log=None):
-        d.require('sta')
-        d.require('resize')
-        self.d, self.tns_weight, self.power_weight = d, tns_weight, power_weight
-        self.score = objective or (lambda m, base: improvement(m, base, tns_weight, power_weight, hpwl_weight))
+        super().__init__(d, tns_weight, power_weight, hpwl_weight, objective, exclude, dont_use, frozen, log)
         self.slew_weight, self.drv_weight, self.max_paths = slew_weight, drv_weight, max_paths
-        self.log = log or (lambda *a: None)
-        self.space = RowSpace(d)
-        self.lib = LibraryTables(d, exclude, dont_use)
-        a = d.raw
-        self.N = len(a['c_master'])
-        self.frozen = np.zeros(self.N, bool) if frozen is None else np.array(frozen, bool)
-        self.p_cell = a['p_cell'].astype(np.int64)
-        self.p_dir = a['p_dir']
-        self.p_net = d.p_net.cpu().numpy()
         self.by_cell = np.argsort(self.p_cell, kind='stable')
         self.c_ptr = np.searchsorted(self.p_cell[self.by_cell], np.arange(self.N + 1))
-        self.net_driver = np.full(len(a['n_ptr']) - 1, -1, np.int64)
+        self.net_driver = np.full(len(self.n_ptr) - 1, -1, np.int64)
         outp = np.nonzero(self.p_dir == D_OUT)[0]
         self.net_driver[self.p_net[outp]] = outp
-        self.start = a['c_master'].copy()
 
     # -- the design ---------------------------------------------------------------------------------------------------
-    def master(self, c):
-        """Cell c's master name; None for an IO pin."""
-        m = int(self.d.raw['c_master'][c])
-        return self.d.names['masters'][m] if m >= 0 else None
-
     def _pins(self, c, direction):
         ps = self.by_cell[self.c_ptr[c]:self.c_ptr[c + 1]]
         return ps[(self.p_dir[ps] == direction) & (self.d.raw['p_mpin'][ps] >= 0)]
@@ -299,14 +337,10 @@ class GreedySizer:
         res, pw, m = measure(d, power=False)
         value, good = None, False
         if m['drv'] <= self.cur['drv'] and (phase != 'timing' or m['tns'] > self.cur['tns'] + 1e-3):
-            pw = _add_power(res, m)                      # (its cost is spent only on a batch that may stay)
+            pw = add_power(res, m)                       # (its cost is spent only on a batch that may stay)
             value = self.score(m, self.base)
             good = value > self.value + self.min_gain
-        self.history.append({'phase': phase, 'moves': len(moves), 'gain': value, 'tns': m['tns'], 'power': m.get('power'),
-                             'drv': m['drv'], 'accepted': good, 't': time.time() - self.t0})
-        self.log('%-6s %5d moves  gain %s  TNS %.1f  WNS %.1f  DRV %d  %s  %.1f s' % (
-            phase, len(moves), '   -   ' if value is None else '%+.4f' % value, m['tns'], m['wns'], m['drv'],
-            'kept' if good else 'undone', time.time() - self.t0))
+        self._note(phase, len(moves), value, m, good)
         if good:
             for c, _m, _g, w in moves:
                 self.space.resize(c, w)
@@ -339,20 +373,14 @@ class GreedySizer:
         the design before an earlier step; default: at the start.
         Returns {'base', 'final': metrics, 'gain': the objective, 'seconds', 'history': one entry per trial, 'changes':
         how many cells have another master than when the sizer was made}."""
-        self.t0 = t0 = time.time()
-        self.min_gain, self.history = min_gain, []
-        res, pw, m = measure(self.d)
-        self.base = dict(base or m)
-        self._keep(res, pw, m)
+        self.min_gain = min_gain
+        self._keep(*self._start(base))
         self._state()
-        clock = (res.graph().clock_of.cpu().numpy() >= 0) & (self.p_dir == D_OUT)
-        self.fixed = self.frozen.copy()
-        self.fixed[self.p_cell[clock]] = True
         for phase in phases:
             n, idle = batch or max(8, self.N // 500), 0
             self.tabu = np.zeros(self.N, bool)
             for _ in range(iters):
-                if time_limit and time.time() - t0 > time_limit:
+                if time_limit and time.time() - self.t0 > time_limit:
                     break
                 if phase == 'timing':
                     moves = self._timing_moves(n) if self.cur['tns'] < 0 else []
@@ -369,11 +397,4 @@ class GreedySizer:
                 idle = idle + 1 if kept == 0 else 0
                 if idle >= 6:
                     break
-        m = measure(self.d)[2]
-        return {'base': self.base, 'final': m, 'gain': self.score(m, self.base), 'seconds': time.time() - t0,
-                'history': self.history, 'changes': len(self.changes())}
-
-    def changes(self):
-        """[(instance name, master)] of the cells whose master differs from when the sizer was made."""
-        cm = self.d.raw['c_master']
-        return [(self.d.names['cells'][c], self.master(c)) for c in np.nonzero(cm != self.start)[0].tolist()]
+        return self._result()
