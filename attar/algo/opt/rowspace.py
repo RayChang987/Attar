@@ -27,7 +27,8 @@ class RowSpace:
     skip: cells left out (the ones about to be placed). The rows used are those of the smallest height and site width.
     As algo.legalize, it knows rows, sites and overlaps; the rules legality() lists as unchecked (fence regions,
     placement blockages) and the power grid's metal over a cell's pins are not looked at. One die only (ValueError).
-    Time: in proportion to the cells, on the CPU; 0.01 s on ICCAD 2025 des (2.5k cells), 0.08 s on ariane (106k)."""
+    Time, on the CPU: in proportion to the cells, plus the rows for each fixed or taller cell; 0.01 s on ICCAD 2025 des (2.5k
+    cells), 0.08 s on ariane (106k), 0.8 s on ICCAD 2015 superblue18 (772k cells, 27k of them fixed, 1788 rows)."""
 
     def __init__(self, d, skip=()):
         d.require('legalize')
@@ -179,7 +180,8 @@ def place_cells(d, cells, targets=None, max_rows=40):
     the spot nearest to its target (lower-left, um; default its present position), in the row's orientation. d.pos and
     d.orient change in place. Returns [(cell, x, y)]. RuntimeError, before anything moves, when a cell finds no room
     within max_rows rows; ValueError for a taller cell. algo.legalize(d, cells=...) handles taller cells and the
-    power grid, and may move others. Time: a RowSpace, then one search of the rows near each cell."""
+    power grid, and may move others. Time: a RowSpace, then a search of the rows near each
+    cell: 0.02 s for 48 cells on ICCAD 2025 fpu (22k cells), 0.16 s for 15 on ariane (106k)."""
     cells = [int(c) for c in cells]
     space = RowSpace(d, skip=cells)
     pos = d.pos.detach().double().cpu().numpy()
