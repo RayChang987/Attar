@@ -154,7 +154,7 @@ class DiffSizer(Sizer):
         return [(int(c[i]), name, w, i, j) for i, j, (name, _cid, w) in cand]
 
     # -- the search -----------------------------------------------------------------------------------------------------
-    def _accept(self, res, moves, m, value, min_gain):
+    def _accept(self, moves, m, value, min_gain):
         """Apply the moves, or as many of them as the measurement lets stay. -> (moves, res, pw, m, value) or None."""
         d, trial = self.d, 0
         while moves and trial < TRIALS:
@@ -202,7 +202,7 @@ class DiffSizer(Sizer):
             if choice is None:
                 break
             self.violating, self.tabu = self._violations(res), np.zeros(self.N, bool)
-            kept = self._accept(res, self._moves(choice), m, value, min_gain)
+            kept = self._accept(self._moves(choice), m, value, min_gain)
             if kept is None:
                 break
             before = float(pw.summary()['internal'])
