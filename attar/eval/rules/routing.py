@@ -235,11 +235,12 @@ def with_added_masters(d, t):
     sh = getattr(d, 'master_shapes', None) or {}
     n, a = d.names, d.raw
     bare = np.nonzero(np.bincount(t['rm_master'], minlength=len(n['masters'])) == 0)[0]      # masters the fact has no shapes of
-    bare = [m for m in bare.tolist() if n['master_pins'][m]]
-    if not getattr(d, '_shapeless_told', False) and any(n['masters'][m] not in sh for m in bare):
+    bare = bare.tolist()
+    lost = [m for m in bare if n['master_pins'][m] and n['masters'][m] not in sh]
+    if lost and not getattr(d, '_shapeless_told', False):
         cm = np.asarray(a['c_master'])
         used = np.bincount(cm[cm >= 0], minlength=len(n['masters']))
-        gone = [n['masters'][m] for m in bare if used[m] and n['masters'][m] not in sh]
+        gone = [n['masters'][m] for m in lost if used[m]]
         if gone:
             d._shapeless_told = True
             warnings.warn('%d masters in use have no pin shapes for routing (%s%s): their pins are routed from the centers of '
