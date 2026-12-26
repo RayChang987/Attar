@@ -90,14 +90,16 @@ def insert_plans(d, plans, master):
     if not plans:
         return []
     space = RowSpace(d)
-    out = []
+    out, taken = [], set()
     with d.edit() as e:
         w, h = (float(v) for v in e._master_size(master))
         for plan in plans:
             loads = [e.pin(p) for p in plan.loads]
             nets = {e._pin_net(p) for p in loads}
-            if len(nets) != 1 or nets & e.clock_nets() or any(e._pin_dir(p) == D_OUT for p in loads):
+            if (len(nets) != 1 or nets & e.clock_nets() or not taken.isdisjoint(loads)
+                    or any(e._pin_dir(p) == D_OUT for p in loads)):
                 raise ValueError('not the loads of one signal net, or taken by another plan: %s' % plan.loads[:5])
+            taken.update(loads)
             spot = space.find(plan.xy[0] - w / 2, plan.xy[1] - h / 2, w)
             if spot is None:
                 continue

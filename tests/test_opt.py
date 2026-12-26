@@ -174,7 +174,7 @@ class BufferingTest(unittest.TestCase):
         out = driver[nets[a]]
         name = lambda *p: d.pin_names([int(x) for x in p])  # noqa: E731
         plan = lambda *p: Plan(name(*p), (1.0, 1.0))  # noqa: E731
-        for plans in ([plan(a, b)], [plan(c)], [plan(a, out)], [plan(a), plan(a, b)]):
+        for plans in ([plan(a, b)], [plan(c)], [plan(a, out)], [plan(a), plan(a, b)], [plan(a), plan(a)]):
             with self.assertRaises(ValueError):
                 insert_plans(d, plans, BUF)
         for m in ('INVx1_ASAP7_75t_SL', 'no_such_cell'):
