@@ -73,7 +73,7 @@ and the vias are those of plain links from there on.
 | | InstantGR 2.0 | instantgr |
 | --- | --- | --- |
 | Stages | pattern routing, one rip-up and DAG routing pass | the same |
-| Cost model | the ISPD 2024 contest's exponential overflow cost | CUGR 2.0's logistic cost with CUGR 2.0's weights by default; the ISPD 2024 cost as `cost='ispd24'` |
+| Cost model | the ISPD 2024 contest's score (wirelength, vias, exponential overflow cost) | CUGR 2.0's logistic cost by default (`cost='cugr'`, less overflow); the paper's as `cost='ispd24'`, its weights scaled to the design's pitch and gcell |
 | Grid, pins, trees | the contest's gcell graph; FLUTE trees | Attar's gcell grid, capacities and pins (OpenROAD's model); grt's Prim-Dijkstra trees |
 | Subnets | nets of more than 12 pins split into small subnets | trees cut at pin gcells into pieces of about 12 pins |
 | Segments | wires, and the wire demand of vias (the ISPD 2024 via model) | wires only: vias add no demand in Attar's model |
@@ -101,15 +101,72 @@ length, via 4, short 500 per M2 pitch squared of area), normalized to one gcell 
 - `short_l = 500 * pitch_l / p2` for layer `l` (CUGR 2.0: `1000 * width_l / p2`; here half the layer's pitch stands
   for its width).
 
-Numbers can be given instead (`via_cost=1.5, short_cost=5.0`, or `'default'` for those two values). The short weight
-sets the trade-off between vias and overflow: a large weight prices wires on nearly full edges, which avoids overflow
-but also makes the layer DP change layers more often, so easy designs get more vias.
+Numbers can be given instead (`via_cost=1.5, short_cost=5.0`, or `'default'` for those two values).
 
-**`cost='ispd24'`.** InstantGR's own cost (the ISPD 2024 contest's, `attar.algo.instantgr.cost`): a gcell edge with
-capacity `c` and demand `d` has overflow cost `short_l * f(c, d)`, `f = exp(0.5 (d - c))` (or `exp(1.5 d)` when `c`
-is about 0); a wire costs `wl` plus the overflow cost one more wire adds; a via costs `via_cost` plus the overflow
-cost half a wire adds on each of its layer's two edges at the gcell. The default weights are the ISPD 2024
-benchmarks' (via 0.8, short 1.0 gcells of wire); `slope` and `via_area` are unused.
+**`cost='ispd24'`.** InstantGR 2.0's cost (`attar.algo.instantgr.cost`, after InstantGR's
+`update_cost_ispd24`). InstantGR 2.0 defines no routing cost of its own: it minimizes the ISPD 2024 contest's score
+(the paper's equations 1 and 2),
+
+    score = 0.5 / (M2 pitch) * wirelength + 4 * vias + sum over gcell edges of OFWeight_l * exp(s (d - c)),
+
+with `s = 0.5` when the capacity `c > 0` and `s = 1.5` when `c = 0`. As costs:
+
+- a gcell edge on layer `l` with capacity `c` and demand `d`: `wl` plus the overflow cost one more wire adds,
+  `short_l * (f(c, d + 1) - f(c, d))`, where `f = exp(0.5 (d - c))`, or `exp(1.5 d)` when `c` is about 0;
+- a via from layer `l` to `l + 1` at a gcell: `via_cost` plus the overflow cost half a wire adds on each of layer
+  `l`'s two edges at the gcell (a whole wire on the one edge at the die's border).
+
+With `via_cost=None` and `short_cost=None` (the defaults), the weights are the score's, divided by the score of one
+gcell of wire, `0.5 * tile / p2` (`p2`, `tile` as above):
+
+- `via_cost = 4 / (0.5 * tile / p2) = 8 * p2 / tile`;
+- `short_l = 5 / (0.5 * tile / p2) = 10 * p2 / tile` (the ISPD 2024 benchmarks' unit overflow weight, 5, on every
+  layer).
+
+On the ISPD 2024 benchmarks (gcells of 10 pitches) these are 0.8 and 1.0. `'default'` gives those two values on any
+design. `slope` and `via_area` are unused.
+
+**Which to use.** The short weight sets the trade-off between vias and overflow. The ISPD 2024 score prices one
+more wire on a full edge at `5 (e^0.5 - 1)`, about 3.2, less than one gcell of wire (`0.5 * tile / p2`, 5 to 7.5 on
+gcells of 10 to 15 pitches): with `cost='ispd24'` the router overflows an edge rather than detour by a gcell, and the
+exponential stays near 0 until an edge is full, so the pattern stage does not spread wires ahead of congestion. CUGR
+2.0's short weight is tens to hundreds of times larger, and its logistic rises before an edge is full. On the 93
+designs of the results below, `cost='ispd24'` left 2,926,904 overflow in all (3 designs at 0) against 978,022 (38 at
+0), with 75.4 million vias against 90.1 million and 0.6% less wire. On nine of them:
+
+| design | overflow 3D: ispd24 / cugr | vias: ispd24 / cugr |
+| --- | --- | --- |
+| ispd2015 mgc_des_perf_a | 32,303 / 27,272 | 424,062 / 450,825 |
+| ispd2015 mgc_fft_b | 29,624 / 24,933 | 134,419 / 149,529 |
+| ispd2018 test10 | 49,189 / 9 | 1,461,031 / 1,779,089 |
+| ispd2019 test4 | 225,792 / 154,523 | 223,707 / 391,371 |
+| iccad2025 ariane | 28,221 / 2,997 | 769,512 / 1,016,478 |
+| ispd2024 nvdla | 11,288 / 9,707 | 1,002,433 / 1,054,708 |
+| ispd2024 bsg_chip | 11,394 / 3,303 | 4,246,879 / 4,396,807 |
+| orfs_asap7 aes | 1,332 / 0 | 66,118 / 82,645 |
+| orfs_nangate45 jpeg | 5,611 / 134 | 229,119 / 294,443 |
+
+Hence the default is `cost='cugr'`; `cost='ispd24'` is the paper's trade-off, for its fewer vias and less wire.
+
+Neither cost adds demand for vias: a via's cost reads the congestion of the edges beside it (`cost='cugr'`: their
+logistic term, weighted by `via_area`; `cost='ispd24'`: the overflow cost of half a wire on each), but only wires use
+capacity, as in Attar's model and in the overflow reported.
+
+**Against the paper.** With `cost='ispd24'`, on the four ISPD 2024 designs of the zoo that are in the paper's Table I,
+scored with its equation 1 (each term in the score's units; the paper: InstantGR 2.0 in its Tables III and IV):
+
+| design (the paper's) | wirelength: instantgr / paper | vias: instantgr / paper | overflow: instantgr / paper | seconds: instantgr / paper |
+| --- | --- | --- | --- | --- |
+| ariane133_51 (Ariane) | 9,393,772 / 9,337,717 (+0.6%) | 2,633,324 / 2,757,792 (-4.5%) | 2,056,093 / 7,559,556 | 2.6 / 1.53 |
+| mempool_tile (MemPool-Tile) | 8,500,440 / 8,332,314 (+2.0%) | 2,909,560 / 3,241,368 (-10.2%) | 696,755 / 3,521,025 | 3.5 / 1.36 |
+| nvdla (NVDLA) | 21,514,162 / 21,248,818 (+1.2%) | 4,009,732 / 4,292,424 (-6.6%) | 4,610,357 / 22,396,977 | 7.5 / 2.75 |
+| bsg_chip (BlackParrot) | 58,838,760 / 57,957,368 (+1.5%) | 16,987,516 / 18,901,508 (-10.1%) | 7,105,324 / 35,291,106 | 23.2 / 6.23 |
+
+The wirelength is within 2% of the paper's and the vias within 5% to 10%. The overflow terms (and so the totals) do
+not compare: the contest's gcells and capacities are its own (Ariane: 844 x 1144 gcells against Attar's 561 x 561),
+and its vias use wire capacity. The overflow is a large part of the paper's own scores (23% to 47%): InstantGR leaves
+overflow by design. The paper's times are CUDA C++ on an A800; ours include Attar's capacities and trees (RTX PRO
+6000 Blackwell).
 
 ## Parameters
 
@@ -119,12 +176,12 @@ defaults to the design's.
 
 | parameter | default | meaning |
 | --- | --- | --- |
-| `cost` | `'cugr'` | `'cugr'`: the logistic cost; `'ispd24'`: InstantGR's exponential cost |
+| `cost` | `'cugr'` | `'cugr'`: CUGR 2.0's logistic cost; `'ispd24'`: InstantGR 2.0's cost (the ISPD 2024 score) |
 | `wl` | `1.0` | cost of one gcell of wire |
-| `via_cost` | `None` | per via; `None`: CUGR 2.0's (`8 * p2 / tile`), `'default'`: 1.5 |
-| `short_cost` | `None` | per layer short weight (a number or one per layer); `None`: CUGR 2.0's (`500 * pitch_l / p2`), `'default'`: 5.0 |
-| `slope` | `1.0` | the logistic's slope |
-| `via_area` | `0.1` | weight of the congestion term in a via's cost |
+| `via_cost` | `None` | per via; `None`: the cost's own (`8 * p2 / tile` for both), `'default'`: 0.8 (`ispd24`) or 1.5 (`cugr`) |
+| `short_cost` | `None` | per layer short weight (a number or one per layer); `None`: `10 * p2 / tile` (`ispd24`) or `500 * pitch_l / p2` (`cugr`); `'default'`: 1.0 (`ispd24`) or 5.0 (`cugr`) |
+| `slope` | `1.0` | the logistic's slope (`cugr` only) |
+| `via_area` | `0.1` | weight of the congestion term in a via's cost (`cugr` only) |
 | `alpha` | `None` | the trees' Prim-Dijkstra trade-off (default: grt's) |
 | `split` | `12` | pins per subnet (nets of more pins are cut); `0` or `None`: no subnets |
 | `dag` | `True` | run the DAG stage |
@@ -134,13 +191,16 @@ defaults to the design's.
 | `flt` | `True` | flexible layer transitions in the DAG stage |
 | `max_batches` | `1 << 20` | conflict-free batches per stage at most (the last takes the rest) |
 | `chunk` | `1 << 24` | work per launch in the torch DAG DP (memory) |
+| `hotspot`, `hotspot_params` | `False`, `None` | when overflow remains, the hotspot repair afterwards (`attar.algo.hotspot`, as with `cugr` and `pattern`: never more overflow); its parameters |
 
 ## Stats
 
 As `d.global_route()`'s (`wirelength_um`, `vias`, `nets_routed`, `overflow_2d`, `overflow_3d`, `tile`, `grid`,
 `seconds`, `seconds_capacity`, `seconds_tree`, ...), with:
 
-- `overflow_initial`: the 3D overflow after the pattern routing; `overflow_dag`: after the DAG routing (the end);
+- `overflow_initial`: the 3D overflow after the pattern routing; `overflow_dag`: after the DAG routing (the end;
+  with `hotspot=True`, `overflow_3d`, `overflow_2d`, `vias` and `wirelength_um` are after the repair, and `hotspot`
+  holds its own stats);
 - `seconds_2d`: the pattern routing; `seconds_rrr`: the DAG routing;
 - `subnets`: the routed pieces of nets; `batches_pattern`, `batches_dag`; `nets_ripped` (`[subnets]`);
 - `dag_regions`, `dag_shifts`, `dag_nets_shifted`; `flt_changes` (legs that change their layer); `tree_nodes`;
@@ -148,30 +208,81 @@ As `d.global_route()`'s (`wirelength_um`, `vias`, `nets_routed`, `overflow_2d`, 
 
 ## Results
 
-`engine='instantgr'` with default arguments on 93 zoo designs (`after_fp`). The placement is the design's own where it
-has one (ICCAD 2025, ISPD 2018 / 2019 / 2024), the ORFS reference placement (ORFS asap7, nangate45), else
-`d.place()` with its defaults (ISPD 2015, NS3K). NVIDIA RTX PRO 6000 Blackwell; time is the whole `global_route` call
-(capacities and trees included), the second of two runs for designs under 400k nets; in parentheses its pattern and
-DAG stages. Overflow is the 3D overflow after the pattern routing and at the end (after the DAG routing).
+`engine='instantgr'` with default arguments on 93 zoo designs (`after_fp`), and `cugr` and `pattern` on the same
+placements. The placement is the design's own where it has one (ICCAD 2025, ISPD 2018 / 2019 / 2024), the ORFS
+reference placement (ORFS asap7, nangate45), else `d.place()` with its defaults (ISPD 2015, NS3K). NVIDIA RTX PRO
+6000 Blackwell; time is the whole `global_route` call (capacities and trees included), the second of two runs for
+designs under 400k nets; in parentheses instantgr's pattern and DAG stages. Overflow is the 3D overflow after the
+pattern routing and at the end (after the DAG routing).
 
 | suite | designs | nets | overflow 0 | overflow 3D, after pattern -> end | vias | WL um | time total s (pattern / DAG) |
 |---|---|---|---|---|---|---|---|
-| ispd2015 | 18 | 3,260,531 | 0 | 1,841,630 -> 600,220 (-67.4%) | 19,393,854 | 117,597,950 | 125.6 (27.0 / 78.7) |
-| iccad2025 | 13 | 844,773 | 8 | 224,716 -> 32,419 (-85.6%) | 7,576,337 | 9,858,792 | 29.1 (8.0 / 14.7) |
-| ispd2018 | 10 | 1,049,772 | 8 | 57,697 -> 10 (-99.9%) | 9,568,721 | 45,913,354 | 34.5 (9.5 / 7.8) |
-| ispd2019 | 10 | 3,132,209 | 5 | 436,737 -> 240,548 (-44.9%) | 26,667,844 | 124,562,450 | 85.3 (23.2 / 11.3) |
-| ispd2024 | 5 | 1,336,622 | 1 | 284,666 -> 13,059 (-95.4%) | 7,622,503 | 51,139,557 | 18.4 (6.0 / 4.7) |
-| ns3k | 14 | 1,059,554 | 5 | 29,583 -> 2,364 (-92.0%) | 5,774,428 | 13,888,560 | 20.1 (7.2 / 8.7) |
-| orfs_asap7 | 15 | 1,699,220 | 9 | 146,098 -> 70,779 (-51.6%) | 11,259,140 | 13,282,480 | 45.5 (5.4 / 32.8) |
-| orfs_nangate45 | 8 | 421,995 | 2 | 27,770 -> 18,623 (-32.9%) | 2,272,001 | 7,603,056 | 8.0 (2.6 / 4.2) |
-| **all** | 93 | 12,804,676 | 38 | 3,048,897 -> 978,022 (-67.9%) | 90,134,828 | 383,846,199 | 366.5 (88.9 / 162.9) |
+| ispd2015 | 18 | 3,260,531 | 0 | 1,841,630 -> 600,220 (-67.4%) | 19,393,854 | 117,597,950 | 90.2 (13.2 / 55.4) |
+| iccad2025 | 13 | 844,773 | 8 | 224,716 -> 32,419 (-85.6%) | 7,576,337 | 9,858,792 | 20.4 (3.7 / 10.7) |
+| ispd2018 | 10 | 1,049,772 | 8 | 57,697 -> 10 (-99.9%) | 9,568,721 | 45,913,354 | 26.9 (6.2 / 5.0) |
+| ispd2019 | 10 | 3,132,209 | 5 | 436,737 -> 240,548 (-44.9%) | 26,667,844 | 124,562,450 | 73.1 (11.2 / 7.8) |
+| ispd2024 | 5 | 1,336,622 | 1 | 284,666 -> 13,059 (-95.4%) | 7,622,503 | 51,139,557 | 15.5 (3.2 / 2.6) |
+| ns3k | 14 | 1,059,554 | 5 | 29,583 -> 2,364 (-92.0%) | 5,774,428 | 13,888,560 | 15.0 (4.7 / 5.9) |
+| orfs_asap7 | 15 | 1,699,220 | 9 | 146,098 -> 70,779 (-51.6%) | 11,259,140 | 13,282,480 | 41.0 (4.3 / 16.5) |
+| orfs_nangate45 | 8 | 421,995 | 2 | 27,770 -> 18,623 (-32.9%) | 2,272,001 | 7,603,056 | 6.0 (1.5 / 3.0) |
+| **all** | 93 | 12,804,676 | 38 | 3,048,897 -> 978,022 (-67.9%) | 90,134,828 | 383,846,199 | 288.0 (48.0 / 106.8) |
 
 - **Overflow.** The DAG stage lowers the overflow after pattern routing by 68% in total and raises it on no design;
   21 designs have none after pattern routing, 38 end at 0. With one pass and no maze stage, overflow is left on the
   congested designs, above all ISPD 2015 and ISPD 2019.
-- **Time.** 367 s for the 93 designs (12.8M nets): the DAG stage 44%, the pattern stage 24%, the rest the
-  capacities, the trees and the routes' output.
+- **Time.** 288 s for the 93 designs (12.8M nets): the DAG stage 37%, the pattern stage 17%, the rest the
+  capacities, the trees and the routes' output. Over the 68 designs of more than 20k nets the time grows about as
+  nets^1.1 (a least squares fit of log time on log nets). Single designs, and the CPU: [Time](#time).
 - **Layer changes.** The DAG stage's flexible layer transitions change the layer of 884,634 legs in all.
+
+### Time
+
+instantgr with default arguments on four designs of growing size, on the GPU above (the second of two runs) and on
+the CPU (an AMD Ryzen 9 7950X, 16 torch threads, one run); in parentheses the pattern and DAG stages:
+
+| design | nets | GPU s (pattern / DAG) | CPU s (pattern / DAG) | CPU / GPU |
+| --- | --- | --- | --- | --- |
+| ispd2018 test1 | 3,153 | 0.17 (0.11 / 0.00) | 0.53 (0.46 / 0.00) | 3x |
+| ispd2018 test5 | 72,394 | 1.89 (0.51 / 0.16) | 17.1 (10.8 / 5.0) | 9x |
+| ispd2018 test10 | 182,000 | 3.43 (0.87 / 1.11) | 48.8 (19.7 / 25.9) | 14x |
+| ispd2024 bsg_chip | 768,239 | 6.15 (1.29 / 0.95) | 268.9 (150.2 / 105.6) | 44x |
+
+From test5 to bsg_chip (10.6x the nets) the time grows 3.2x on the GPU and 15.8x on the CPU. test1 and test5 have no
+overflow after the pattern stage, so their DAG stage has little or nothing to do. The CPU runs the torch path (no
+Triton): on test10 it ends at 11 overflow and 1,779,029 vias against the GPU's 9 and 1,779,089 (see
+[Implementation](#implementation)).
+
+### Against the other engines
+
+The same runs, per suite: instantgr / `cugr` / `pattern`.
+
+| suite | overflow 3D: instantgr / cugr / pattern | designs at 0 | vias (M) | WL (M um) | time s |
+|---|---|---|---|---|---|
+| ispd2015 | 600,220 / 121,859 / 373,619 | 0 / 8 / 0 | 19.39 / 16.96 / 20.11 | 117.6 / 121.1 / 120.1 | 90.2 / 408.3 / 48.9 |
+| iccad2025 | 32,419 / 21 / 21,251 | 8 / 11 / 0 | 7.58 / 5.95 / 6.88 | 9.9 / 9.9 / 10.0 | 20.4 / 55.7 / 11.2 |
+| ispd2018 | 10 / 0 / 5,073 | 8 / 10 / 0 | 9.57 / 8.40 / 9.18 | 45.9 / 45.9 / 46.2 | 26.9 / 22.6 / 17.4 |
+| ispd2019 | 240,548 / 553 / 166,791 | 5 / 7 / 1 | 26.67 / 25.07 / 27.01 | 124.6 / 125.2 / 125.4 | 73.1 / 103.4 / 52.4 |
+| ispd2024 | 13,059 / 0 / 10,560 | 1 / 5 / 0 | 7.62 / 7.33 / 7.81 | 51.1 / 51.1 / 51.4 | 15.5 / 15.3 / 15.2 |
+| ns3k | 2,364 / 0 / 7,514 | 5 / 14 / 2 | 5.77 / 5.19 / 5.66 | 13.9 / 14.0 / 14.0 | 15.0 / 17.1 / 8.8 |
+| orfs_asap7 | 70,779 / 0 / 21,481 | 9 / 15 / 2 | 11.26 / 9.08 / 9.96 | 13.3 / 13.5 / 13.4 | 41.0 / 78.1 / 25.2 |
+| orfs_nangate45 | 18,623 / 0 / 2,925 | 2 / 8 / 1 | 2.27 / 1.82 / 1.97 | 7.6 / 7.6 / 7.6 | 6.0 / 11.0 / 4.4 |
+| **all** | 978,022 / 122,433 / 609,214 | 38 / 78 / 6 | 90.13 / 79.80 / 88.59 | 383.8 / 388.4 / 388.1 | 288.0 / 711.5 / 183.6 |
+
+Per design:
+
+- **Overflow.** instantgr never leaves less than `cugr`: more on 55 designs, the same on 38 (all at 0). Against
+  `pattern` it leaves less on 53 designs, the same on 6 and more on 34, but more in all (978,022 against 609,214):
+  it is ahead on ISPD 2018 (10 of 10), ICCAD 2025 (11 of 13), NS3K (11 of 14), ISPD 2024 (4 of 5) and ORFS asap7 (9
+  of 15), behind on ISPD 2015 (17 of 18) and ORFS nangate45 (6 of 8).
+- **Vias.** More than `cugr` on 91 designs, more than `pattern` on 67.
+- **Time.** Faster than `cugr` on 73 designs (geometric mean of the ratio 0.55; 0.65 over the 43 designs of 100k
+  nets or more), slower than `pattern` on 53 (1.18; 1.80 on the large ones).
+
+**When to use it.** `cugr` routes best and `pattern` (the default, OpenROAD's model) fastest. instantgr sits
+between them: in about half `cugr`'s time it leaves no overflow on 38 designs to `pattern`'s 6, and less overflow
+than `pattern` on most designs that are not heavily congested. It suits fast routing on 3D layers when `cugr` is
+too slow and `pattern`'s overflow too high, and InstantGR 2.0's flow itself (its batches, subnets and flexible layer
+transitions) for study or as a base for other GPU routers. For the least overflow, use `cugr`.
 
 ## Implementation
 
@@ -186,8 +297,10 @@ The engine is the package `attar.algo.instantgr` (`attar/algo/instantgr/`); its 
 | `attar/algo/instantgr/cost.py` | the ISPD 2024 cost (`cost='ispd24'`) |
 
 The trees, the pattern stage's layer DP and the cost prefix sums are `attar.algo.cugr`'s (`cugr.py`,
-`cugr_triton.py`). On a GPU with Triton, the costs and the DPs run as Triton kernels; elsewhere in torch, with the same
-routes. Tests: `tests/test_instantgr_dag.py`:
+`cugr_triton.py`). On a GPU with Triton, the costs and the DPs run as Triton kernels; elsewhere in torch. The two paths
+run the same algorithm, but their floating point arithmetic differs, so near ties can go either way and the routes
+can differ a little: on ispd2018 test1, 22,892 vias with Triton and 22,900 in torch (on the CPU and on CUDA alike),
+from the pattern stage, which has no overflow there. Tests: `tests/test_instantgr_dag.py`:
 - the DAG DP against a brute force over the trees its DAG holds;
 - the flexible layer transitions against a brute force over every way to lay a link;
 - the Triton DP against torch's;

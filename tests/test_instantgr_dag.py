@@ -546,6 +546,30 @@ class InstantGRRouteTest(unittest.TestCase):
         c = components(rt)
         self.assertTrue((c[rt.routed()] == 1).all())
 
+    def test_hotspot(self):
+        """hotspot=True (as cugr's): with overflow left, the repair lowers it, overflow_dag keeps the router's own and
+        every net stays in one piece; without overflow it changes nothing; hotspot_params need hotspot=True."""
+        from test_cugr import components
+        d = need(GCD)
+        d.load_reference()
+        kw = dict(engine='instantgr', verbose=False, adjustment=0.7)
+        rt0, st0 = d.global_route(**kw)
+        rt1, st1 = d.global_route(hotspot=True, **kw)
+        self.assertGreater(st0['overflow_3d'], 0)
+        self.assertEqual(st1['overflow_dag'], st0['overflow_3d'])
+        self.assertEqual(st1['hotspot']['overflow_3d_before'], st0['overflow_3d'])
+        self.assertLess(st1['overflow_3d'], st0['overflow_3d'])
+        self.assertEqual(st1['vias'], rt1.vias())
+        rt1._n_ptr = d.raw['n_ptr']
+        self.assertTrue((components(rt1)[rt1.routed()] == 1).all())
+        rt2, st2 = d.global_route(engine='instantgr', verbose=False, cost='cugr', hotspot=True)
+        self.assertEqual(st2['overflow_3d'], 0)
+        self.assertNotIn('hotspot', st2)
+        with self.assertRaisesRegex(ValueError, 'hotspot=True'):
+            d.global_route(engine='instantgr', verbose=False, hotspot_params={'rounds': 1})
+        with self.assertRaisesRegex(ValueError, 'capacity'):
+            d.global_route(engine='instantgr', verbose=False, hotspot=True, hotspot_params={'capacity': None})
+
 
 if __name__ == '__main__':
     unittest.main()

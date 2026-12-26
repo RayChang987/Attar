@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+New
+- `d.global_route(engine='instantgr')`, `attar.algo.instantgr.global_route`: a 3D global routing engine after
+  InstantGR 2.0 (Xiao et al., IEEE TCAD 45(1), 2026), on the grid, capacities, pins and trees of the other engines.
+  CUGR 2.0's pattern routing, then one rip-up and DAG routing pass with trunk detours, each on conflict-free batches
+  of nets (made from the segments of the nets' routing graphs), with subnets for nets of more than 12 pins and
+  flexible layer transitions along the DAG's edges; no maze stage. Triton kernels on a GPU, torch elsewhere. Cost:
+  CUGR 2.0's by default, the paper's (the ISPD 2024 score) as `cost='ispd24'`; `hotspot=True` as with the other
+  engines. On 93 zoo designs, overflow 0 on 38 (`cugr` 78, `pattern` 6), in 0.55x `cugr`'s time and 1.18x `pattern`'s
+  (geometric means); `cugr` leaves less overflow on 55 and the same on the others ([instantgr](docs/instantgr.md)).
+  Opt-in: the other engines are unchanged.
+- Tests: `tests/test_instantgr_dag.py` (the DAG DP and the flexible layer transitions against brute force, the batches,
+  the subnets, the cost, `hotspot=True`, routes on a design).
+
 ## 1.2.1
 
 Fixes
