@@ -4,7 +4,7 @@ cell grows only into free sites to its right (rowspace.RowSpace), so the rows st
 
 Each pass rates every master of the candidate cells with the Liberty tables at the cell's present input slew and output
 load, takes the best move of each cell, applies the n best together, and measures the design (d.timing(), d.drv(),
-d.power()). A batch stays only when the measured objective rises and no max slew or capacitance violation is added; a
+d.power()). A batch stays only when the measured objective rises and slew plus capacitance violations do not increase; a
 refused batch is undone and its halves are tried. n follows what was accepted. A timing batch must raise TNS. Hold slack
 is not looked at.
 

@@ -5,7 +5,7 @@
 New: `attar.algo.opt`, timing optimization of a placed design with a cell library. No cell moves; what grows or is
 inserted takes free sites. It is not imported with `attar.algo`.
 - `GreedySizer`: gate sizes and threshold voltages for setup TNS and power, in batches that stay only when the timer and
-  the power model measure a gain and no max slew or capacitance violation is added. `measure` and `improvement`: the
+  the power model measure a gain and slew plus capacitance violations do not increase. `measure` and `improvement`: the
   metrics and the default objective.
 - `buffer_heavy_nets`, `isolate_noncritical`, `insert_plans`: buffers on heavily loaded nets, between a critical driver and
   its sinks with slack to spare, or where a plan says. Clock nets are left alone.

@@ -258,7 +258,7 @@ design rules and the power model of `attar.eval`; hold slack is not looked at.
 
 | function | what |
 | --- | --- |
-| `GreedySizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, slew_weight=0.3, drv_weight=2.7, max_paths=200000, log=None)` | gate sizing by batches of moves within the equivalence classes; a batch stays only when the objective rises and no max slew or capacitance violation is added. `objective(metrics, base)` replaces the weighted sum; `exclude`: masters never chosen; `frozen`: bool mask of cells |
+| `GreedySizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, slew_weight=0.3, drv_weight=2.7, max_paths=200000, log=None)` | gate sizing by batches of moves within the equivalence classes; a batch stays only when the objective rises and slew plus capacitance violations do not increase. `objective(metrics, base)` replaces the weighted sum; `exclude`: masters never chosen; `frozen`: bool mask of cells |
 | `.run(iters=200, batch=None, time_limit=None, slack_margin=None, min_gain=1e-6, phases=('timing', 'power', 'timing'), base=None)` | returns `{'base', 'final', 'gain', 'seconds', 'history', 'changes'}`; `base`: the metrics improvements are relative to (default: at the start) |
 | `.changes()` | `[(instance, new master)]`; the design has them already |
 | `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations), `hpwl` (um), `power`, `leakage` (W) |
