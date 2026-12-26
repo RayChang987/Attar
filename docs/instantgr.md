@@ -130,11 +130,13 @@ design. `slope` and `via_area` are unused.
 more wire on a full edge at `5 (e^0.5 - 1)`, about 3.2, less than one gcell of wire (`0.5 * tile / p2`, 5 to 7.5 on
 gcells of 10 to 15 pitches): with `cost='ispd24'` the router overflows an edge rather than detour by a gcell, and the
 exponential stays near 0 until an edge is full, so the pattern stage does not spread wires ahead of congestion. CUGR
-2.0's short weight is tens to hundreds of times larger, and its logistic rises before an edge is full. On the 93
-designs of the results below, `cost='ispd24'` left 2,926,904 overflow in all (3 designs at 0) against 978,022 (38 at
-0), with 75.4 million vias against 90.1 million and 0.6% less wire. On nine of them:
+2.0's short weight is tens to hundreds of times larger, and its logistic rises before an edge is full. The two costs
+compared here are both instantgr's (the same engine, `cost='ispd24'` against `cost='cugr'`), not the `cugr` engine;
+for the engines, see [Against the other engines](#against-the-other-engines). On the 93 designs of the results below,
+instantgr with `cost='ispd24'` left 2,926,904 overflow in all (3 designs at 0) against 978,022 (38 at 0) with
+`cost='cugr'`, with 75.4 million vias against 90.1 million and 0.6% less wire. On nine of them:
 
-| design | overflow 3D: ispd24 / cugr | vias: ispd24 / cugr |
+| design | instantgr overflow 3D: `cost='ispd24'` / `cost='cugr'` | instantgr vias: `cost='ispd24'` / `cost='cugr'` |
 | --- | --- | --- |
 | ispd2015 mgc_des_perf_a | 32,303 / 27,272 | 424,062 / 450,825 |
 | ispd2015 mgc_fft_b | 29,624 / 24,933 | 134,419 / 149,529 |
