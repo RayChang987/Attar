@@ -76,7 +76,7 @@ class Dag:
         dh = diag & ~dv & (hcon(y[p]) | hcon(y[c]))
         link = [sh & ~sv & hcon(y[p]), sv & ~sh & vcon(x[p])]
         seed = [dh, dv]
-        self.reg = []                       # per direction: per node its region (-1: none), regions numbered
+        reg = []                            # per direction: per node its region (-1: none), regions numbered
         R = []
         for d in range(2):
             mem = torch.zeros(n, dtype=torch.bool, device=dev)
@@ -90,18 +90,15 @@ class Dag:
             tops = torch.unique(top[mem])
             rid = torch.full((n,), -1, dtype=torch.long, device=dev)
             rid[mem] = torch.searchsorted(tops, top[mem])
-            self.reg.append(rid)
+            reg.append(rid)
             R.append(tops)
         nH = len(R[0])
         self.nR = nR = nH + len(R[1])
-        greg = [self.reg[0], torch.where(self.reg[1] >= 0, self.reg[1] + nH, -1)]
-        self.greg = greg
+        greg = [reg[0], torch.where(reg[1] >= 0, reg[1] + nH, -1)]
         rdir = torch.cat([torch.zeros(nH, dtype=torch.long, device=dev),
                           torch.ones(nR - nH, dtype=torch.long, device=dev)])
         rtop = torch.cat(R)
-        self.rdir, self.rtop = rdir, rtop
         if not nR:
-            self.ncopy = 0
             self._build(n, x, y, fl, fh, parent, nx, ny)
             return
         # stems and trunk ranges
@@ -154,7 +151,6 @@ class Dag:
         nlo, nhi = A // step, B // step
         valid = ((offs[None] < 0) & (-offs[None] <= nlo[:, None])) | ((offs[None] > 0) & (offs[None] <= nhi[:, None]))
         pos = p0[:, None] + offs[None] * step[:, None]
-        self.rlo, self.rhi, self.rp0 = lo, hi, p0
         # copies: per (region, shift) its members
         rr, kk_ = torch.nonzero(valid, as_tuple=True)              # (region, shift slot) pairs
         nshift = len(rr)
@@ -173,7 +169,7 @@ class Dag:
         cv = mem_v[mptr[rr[cs]] + j]                                # copy -> original node
         cr = rr[cs]
         cp = pos[rr, kk_][cs]
-        self.ncopy = nc = len(cv)
+        nc = len(cv)
         # copy index lookup: (shift pair, original node) -> copy, by sorting keys
         ck = cs * n + cv
         co = torch.argsort(ck)
@@ -222,7 +218,7 @@ class Dag:
         self.N, self.n = N, n
         self.X, self.Y, self.FL, self.FH = X, Y, FL, FH
         self.roots = torch.nonzero(root).flatten()
-        self.nshift, self.ndup = nshift, nd
+        self.nshift = nshift
         self._heights()
 
     def _build(self, n, x, y, fl, fh, parent, nx, ny):
@@ -235,7 +231,7 @@ class Dag:
         self.N, self.n = n, n
         self.X, self.Y, self.FL, self.FH = x, y, fl, fh
         self.roots = torch.nonzero(parent < 0).flatten()
-        self.nshift = self.ndup = 0
+        self.nshift = 0
         self._heights()
 
     def _heights(self):

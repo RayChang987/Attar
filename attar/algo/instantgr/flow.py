@@ -3,11 +3,10 @@ E. F. Y. Young, "InstantGR: Scalable GPU parallelization for 3-D global routing"
 version: S. Lin, L. Xiao, J. Liu, E. F. Y. Young, ICCAD 2024): CUGR 2.0's first two stages, each run once, on
 conflict-free batches of nets: d.global_route(engine='instantgr').
 
-The same inputs, trees and layer DP as attar.algo.cugr (whose building blocks it uses); the cost model cugr's with CUGR
-2.0's weights by default (via 8 x the lowest pitch / the tile, short 500 x the layer's pitch / the lowest's: 100x
-cugr's 5; the best on the ISPD 2015 suite), the two then differing only in their flow, cugr's
-negotiated rip-up and reroute and maze rounds against InstantGR's single passes; or InstantGR's own (cost='ispd24':
-the ISPD 2024 contest's exponential overflow cost, attar.algo.instantgr.cost).
+The same inputs, trees and layer DP as attar.algo.cugr (whose building blocks it uses). The cost model by default
+cugr's with CUGR 2.0's weights (cost='cugr': less overflow); or InstantGR 2.0's (cost='ispd24',
+attar.algo.instantgr.cost): the ISPD 2024 contest's score, which the paper minimizes (0.5 / M2 pitch x wirelength + 4 x
+vias + the exponential overflow cost, unit overflow weight 5), in units of one gcell of wire.
 
 0. Nets of more than 12 pins split into subnets (InstantGR 2.0's): each net's tree cut at pin gcells into pieces of
    about 12 pins, a cut pin in both pieces (the root of one, a leaf of the other); the pieces are routed as nets of
@@ -158,7 +157,8 @@ def _split(T, E, k):
 
 def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose=True, cost='cugr', wl=1.0,
                  via_cost=None, short_cost=None, slope=1.0, via_area=0.1, alpha=None, dag=True, detour=True, ratio=0.15,
-                 tracks=9, flt=True, split=12, max_batches=1 << 20, chunk=1 << 24):
+                 tracks=9, flt=True, split=12, max_batches=1 << 20, chunk=1 << 24, hotspot=False,
+                 hotspot_params=None):
     """Route every net of d at pos (default: its placement) with InstantGR's flow (see the module docstring). Returns
     (GlobalRoutes, stats) as attar.algo.cugr's: overflow_initial the 3D overflow after the pattern routing,
     overflow_dag (= overflow_3d) after the DAG routing, seconds_2d the pattern routing, seconds_rrr the DAG routing;
@@ -166,15 +166,23 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     dag_shifts / dag_nets_shifted, flt_changes (legs changing a layer).
     split: the pins per subnet (nets of more than split pins cut into pieces; 0 or None: off; InstantGR 2.0's 12).
     flt: InstantGR 2.0's flexible layer transition in the DAG routing.
-    cost: 'cugr' (cugr's: wl, via_cost, short_cost, slope, via_area as cugr's; 'default': cugr's defaults, 1.5 / 5.0;
-    None: CUGR 2.0's, 8 x the lowest pitch / the tile / 500 x the layer's pitch / the lowest's; by default CUGR 2.0's
-    both) or 'ispd24' (InstantGR's: attar.algo.instantgr.cost; via_cost / short_cost
-    'default' or None: the ISPD 2024 benchmarks' weights, 0.8 / 1.0 gcells of wire; slope and via_area unused).
+    cost: 'cugr' (the default; cugr's: wl, via_cost, short_cost, slope, via_area as cugr's; 'default': cugr's
+    defaults, 1.5 / 5.0; None: CUGR 2.0's, 8 x p2 / the tile / 500 x the layer's pitch / p2, p2 the lowest layer's
+    pitch) or 'ispd24' (InstantGR 2.0's: attar.algo.instantgr.cost; slope and via_area unused; via_cost / short_cost
+    None: the ISPD 2024 score's in units of one gcell of wire (one gcell 0.5 x tile / p2): 4 / that = 8 x p2 / the
+    tile, and 5 / that = 10 x p2 / the tile; 'default': the ISPD 2024 benchmarks' values, 0.8 / 1.0, as on their
+    gcells of 10 pitches).
     alpha: as cugr's.
     detour: the DAG
     routing's trunk detours (False: the ripped up nets on their trees again); ratio / tracks: InstantGR's (the stems'
     growth at most ratio x the trunk's length; about `tracks` shifts per region); dag: the DAG routing stage at all.
-    max_batches: batches per stage at most (the last takes the nets left)."""
+    max_batches: batches per stage at most (the last takes the nets left).
+    hotspot: when overflow remains, repair its hotspots afterwards (attar.algo.hotspot.after_routing, as cugr's
+    hotspot=True: never more overflow; overflow_3d / overflow_2d / vias / wirelength_um then after it, overflow_dag
+    before it, stats['hotspot'] its own); hotspot_params: its parameters (as cugr's)."""
+    if hotspot_params:
+        from ..hotspot import check_params
+        check_params(hotspot_params, 'instantgr', hotspot)
     t0 = time.time()
     dev = torch.device(device) if device is not None else d.device
     g, h3, v3, pt, gp, play, p_net, deg, ok, E = _setup(d, pos, adjustment, layers)
@@ -186,8 +194,10 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     p2 = float(pitch[lo0]) if pitch[lo0] > 0 else 1.0
     if cost == 'ispd24':
         from . import cost as icost
-        via_cost = icost.ISPD24_VIA if via_cost in (None, 'default') else via_cost
-        short_cost = icost.ISPD24_SHORT if short_cost in (None, 'default') else short_cost
+        gw = 0.5 * tile / p2                            # one gcell of wire in the score's units
+        via_cost = icost.ISPD24_VIA if via_cost == 'default' else icost.VIA / gw if via_cost is None else via_cost
+        short_cost = (icost.ISPD24_SHORT if short_cost == 'default' else icost.SHORT / gw if short_cost is None
+                      else short_cost)
     elif cost == 'cugr':
         via_cost = 1.5 if via_cost == 'default' else via_cost
         short_cost = 5.0 if short_cost == 'default' else short_cost
@@ -531,4 +541,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
               % (stats['nets_routed'], len(nets), len(bl), stats_dag['batches'], ov0, o3, stats_dag['ripped'],
                  stats_dag['regions'], stats_dag['shifted'], stats_dag['changes'], stats['wirelength_um'],
                  stats['vias'], stats['seconds'], t_2d - t_tree, t_dag))
+    if hotspot:
+        from ..hotspot import after_routing
+        rt, stats = after_routing(d, rt, stats, hotspot_params, pos=pos, adjustment=adjustment, layers=layers,
+                                  verbose=verbose, capacity=(g, h3, v3))
     return rt, stats

@@ -5,15 +5,17 @@ Overflow cost of a gcell edge of layer l with capacity c and demand d: short_l x
 c > 0.001, else exp(1.5 d) (d > 0) or 0. A wire's cost per gcell edge: wl (one gcell of wire) + the overflow cost one
 more wire adds, short_l x (f(c, d + 1) - f(c, d)) (at most 1e12). A via from layer l to l + 1 at a gcell: via_cost +
 the overflow cost half a wire adds on each of layer l's two edges at the gcell (a whole one on the one edge at the
-die's border). The weights in units of one gcell of wire: the ISPD 2024 benchmarks' (unit wire cost 0.00131579 per
-DBU x 3800 DBU per gcell = 5; unit via cost 4: 0.8; unit short costs 5: 1.0).
+die's border). The weights in units of one gcell of wire: the score's (0.5 / M2 pitch per unit of wirelength, 4 per via,
+unit overflow weight 5) over one gcell's wire cost, 0.5 x tile / p2 (flow.global_route); on the ISPD 2024 benchmarks
+(0.00131579 per DBU x 3800 DBU per gcell = 5): 0.8 and 1.0.
 """
 import torch
 
 from ..cugr import _Grid3D
 
-ISPD24_VIA = 4.0 / (0.00131579 * 3800)          # 0.8 gcells of wire
-ISPD24_SHORT = 5.0 / (0.00131579 * 3800)        # 1.0
+VIA, SHORT = 4.0, 5.0                           # the score's unit via cost and unit overflow weight
+ISPD24_VIA = VIA / (0.00131579 * 3800)          # 0.8 gcells of wire (0.5 / M2 pitch per DBU, gcells of 10 pitches)
+ISPD24_SHORT = SHORT / (0.00131579 * 3800)      # 1.0
 
 
 def _f(c, d):
@@ -56,16 +58,3 @@ class Grid(_Grid3D):
         step = self.via_cost + side[:-1]                       # (from layer l to l + 1: layer l's edges)
         self.VC = torch.cat([torch.zeros(1, ny, nx, dtype=torch.float64, device=dev), step.cumsum(0)], 0)
         self.full_costs = False
-
-
-def wire_cost_view(G):
-    """The maze's 2D view in InstantGR's costs, as CUGR 2.0's (capacity and demand of a direction's layers summed):
-    horizontal [ny][nx - 1], vertical [ny - 1][nx], per gcell edge wl + the least short weight of the direction's
-    layers x the overflow cost one more wire adds."""
-    out = []
-    for ok, c, dm in ((G.okh, G.ch, G.dh), (G.okv, G.cv, G.dv)):
-        cap = (c * ok[:, None, None]).sum(0, keepdim=True)
-        dem = (dm * ok[:, None, None]).sum(0, keepdim=True)
-        sh = G.short[ok].min().double().reshape(1) if bool(ok.any()) else torch.zeros(1, dtype=torch.float64, device=G.dev)
-        out.append(G.wl + _inc(cap, dem, 1.0, sh)[0])
-    return out
