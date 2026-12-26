@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.4
+
+New
+- `TimingResult.pin_hold_slack()`: the hold slack of every pin, not only of the endpoints (`Timer.required_hold`).
+
+Fixes
+- a CCS Liberty (`output_current_*`, `receiver_capacitance*` groups) is timed from its NLDM tables, and nothing said so
+  (#2). It is now a limitation: warned, listed in `TimingResult.limitations`, `summary()['exact']` False. The numbers do
+  not change. Designs whose timing was attached before 1.2.4 are recognized by `_ccs_` in the library's file name.
+- `d.export` after an edit that moved a port to a new net (a buffer in front of an output port): the port's old net kept
+  the port's name, and a flow that goes through Verilog, where a port is the net of its name, merged the two. The new
+  net is now written with the port's name and the old one with the new net's; `d.names` does not change, and
+  `route.read_segments` reads routes of the written DEF by its names. Designs without such an edit are written as before.
+- propagated clocks: the lists that the clock reconvergence credit keeps between timing runs are cut to their length, and
+  the last run's go before the next: 535 instead of 915 MB kept on ORFS asap7 swerv, a peak of 5.5 instead of 6.6 GB
+  over two runs on the CPU; ariane's peak does not change (5.8 GB). Same results.
+- power: cells that an edit removed (`d.debuffer()`, `e.remove_cell`) still counted with their leakage: 10 % too much
+  leakage on ICCAD 2025 aes after `debuffer`, 13 % on des, 0.03 to 0.05 % of the total power. Designs without removed
+  cells: the same power, bit for bit.
+- the GPU timer waits for its last run before it frees that run's CUDA graph and memory (a precaution: no failure was
+  traced to it).
+- Tests: `tests/test_ccs.py`, `test_every_pin_against_its_shortest_paths` and `test_hold_endpoints`
+  (`tests/test_reports.py`), four on port nets and `test_removed_cells_use_no_power` (`tests/test_netlist.py`),
+  `test_the_last_replay_ends_before_its_graph_is_freed` (`tests/test_incremental.py`).
+
 ## 1.2.3
 
 New in `attar.algo.opt`:

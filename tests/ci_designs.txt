@@ -17,6 +17,8 @@ after_fp/orfs_asap7/aes
 after_fp/orfs_asap7/coralnpu
 after_fp/orfs_asap7/cva6
 after_fp/orfs_asap7/gcd
+after_fp/orfs_asap7/gcd-ccs
+after_fp/orfs_asap7/jpeg
 after_fp/orfs_asap7/riscv32i
 after_fp/orfs_asap7/riscv32i-mock-sram
 after_fp/orfs_nangate45/ibex

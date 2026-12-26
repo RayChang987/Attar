@@ -186,8 +186,10 @@ class Crpr:
         A = T.amax.reshape(self.R, self.NT); B = T.amin.reshape(self.R, self.NT)
         d = (A - B).abs()
         self.D = torch.where(torch.isfinite(d), d, torch.zeros_like(d))  # late - early, per clock pin and tag
-        self.S = self._propagate(A, B)
-        self.entries = self.S.n
+        self.S = None                                                    # (the last run's go first)
+        self.S = S = self._propagate(A, B)
+        S.val, S.id = S.val[:S.n].clone(), S.id[:S.n].clone()            # kept between runs: without the room to grow
+        self.entries = S.n
         return self
 
     def _propagate(self, A, B):

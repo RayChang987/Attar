@@ -28,7 +28,7 @@ environment variables.
 | `place(target_density=None, macro_halo=0, **kw)` | global placement + legalization (default density: the source's own, else 0.9) |
 | `floorplan(utilization=None, aspect_ratio=1.0, packing=False, **kw)`, `floorplan_legal(pos=None)` | `before_fp`: die, IO pins, macros; `(legal, problems)` of a floorplan |
 | `plot(path=None, dpi=150, nets=None, tiles=None, bins=None, **kw)` | the floorplan and cells; `tiles=` draws a map instead: `'gr_overflow'`, `'pin_access'` (dpl's PDN rule), `'unreachable_pins'` (`Evaluator.pin_access`), `'density'` |
-| `export(out_def)` | write a DEF: the source frame verbatim, cells and signal nets from the IR |
+| `export(out_def)` | write a DEF: the source frame verbatim, cells and signal nets from the IR; a net an edit moved a port to is written with the port's name |
 | `hpwl(pos=None, per_net=False, exclude_clock=False, weighted=True)`, `wa_wirelength(pos=None, gamma=1.0)` | exact HPWL (net weights `d.n_weight`); differentiable weighted-average wirelength |
 | `pin_pos(pos=None)`, `utilization()` | (P, 2) pin locations; per-die standard-cell utilization |
 | `snapshot(name)`, `restore(name)`, `load_reference()`, `unplace()`, `reset_orient(cells=None)` | solution state; the source's reference placement; orientations back to the distilled ones |
@@ -67,7 +67,7 @@ when nothing violates), `worst_slack` (the signed worst setup slack), `violation
 `summary()`, `report(endpoints=10, path=True, file=None)`, `path(endpoint=None)`, `endpoint_slacks()`,
 `pin_names(pins)`; `pin_slack()`, `net_slack()` (every pin's and net's setup
 slack; with propagated clocks without the per-path clock reconvergence credit, so a pin's can be below OpenSTA's by up to
-that credit; none for a latch's enable pin); `critical_paths(endpoints=None, violating=True, max_paths=None)` (the worst path into many endpoints at
+that credit; none for a latch's enable pin); `pin_hold_slack()` (every pin's hold slack, with the same credit left out); `critical_paths(endpoints=None, violating=True, max_paths=None)` (the worst path into many endpoints at
 once); `clock_arrivals()`; `limitations` (known gaps that affect this timing; `summary()['exact']` is False when
 there is one).
 

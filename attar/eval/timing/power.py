@@ -36,7 +36,7 @@ combinational. Units: W. Not modeled: clock gating cells (gated clock activity),
 import numpy as np
 import torch
 
-from ...io.distill import D_INOUT, D_OUT
+from ...io.distill import D_INOUT, D_OUT, REMOVED
 from .ir import S_NEG, T_CLEAR, T_COMB, T_FALL_EDGE, T_HOLD_F, T_HOLD_R, T_PRESET, T_RISE_EDGE, T_SETUP_F, T_SETUP_R, \
     T_TRISTATE
 
@@ -234,7 +234,7 @@ class Power:
         p_mpin = a['p_mpin'].astype(np.int64)
         p_net = d.p_net.cpu().numpy()
         pdir = a['p_dir'].astype(np.int64) if 'p_dir' in a else np.full(P, 3)
-        c_master = a['c_master'].astype(np.int64)
+        c_master = np.where(a['c_flags'] & REMOVED, -1, a['c_master'].astype(np.int64))   # (removed cells: no power)
         m_ptr = a['m_pin_ptr'].astype(np.int64)
         names = d.names
         mpn = [x for ps in names['master_pins'] for x in ps]

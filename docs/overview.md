@@ -85,7 +85,7 @@ On small designs (a few thousand cells) the GPU's fixed costs dominate: OpenSTA'
 
 - Detailed routing, DRC, PDN synthesis, sign-off extraction: left to your P&R tool.
 - Timing: no generated clocks, path exceptions other than `set_max_delay -from -to`, derates, case analysis,
-  clock-gating checks, or CCS / AOCV; a design that needs them says so (`TimingResult.limitations`,
+  clock-gating checks, or CCS / AOCV (CCS libraries are timed from their NLDM tables); a design that needs them says so (`TimingResult.limitations`,
   `summary()['exact']`).
 - Global routing (`d.global_route()`): the pins and trees are OpenROAD's, the routing after them is not (no maze
   stage, no FastRoute layer assignment): overflow can remain where OpenROAD has none, and up to 10% more vias. The
