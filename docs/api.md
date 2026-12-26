@@ -403,7 +403,8 @@ starts with a TNS of -9 ps, so 0.9 is 8 ps there.
 
 **Determinism.** Two runs on one machine give the same netlist and positions, bit for bit, on the CPU and on a GPU (not
 with `time_limit`): the sizers' and `DiffSTA`'s float sums run in a fixed order (`attar.kernels.Rows`). The CPU and the GPU,
-or two kinds of GPU, may round differently and end at different designs. `DiffSTA` with an `f` of your own repeats as far
+or two kinds of GPU, may round differently and end at different designs. `useful_skew`, `relocate_critical` and
+`choose_isolation` repeat on the CPU; on a GPU that is not tested. `DiffSTA` with an `f` of your own repeats as far
 as `f` does: `index_add_` in it does not on a GPU.
 
 ## Errors

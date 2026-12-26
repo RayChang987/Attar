@@ -1,14 +1,17 @@
 """attar.algo.opt's engines that delay clocks and move cells: useful_skew and relocate_critical, on the CI designs. Results
 are built again, by hand, in a design loaded anew, so they are measured by a new timer and power model."""
+import tempfile
 import unittest
 
 import numpy as np
 import torch
 
-from common import BOOKSHELF, DEV, attar, need
-from attar import netlist
-from attar.algo.opt import RowSpace, measure, relocate_critical, schedule_skew, useful_skew
+from common import BOOKSHELF, DEV, SMALL, attar, need
+from attar import algo, netlist
+from attar.algo.opt import Plan, RowSpace, insert_plans, measure, relocate_critical, schedule_skew, useful_skew
 from attar.facts import MissingFacts
+from attar.io.deffile import read_def
+from attar.io.distill import REMOVED
 
 DES, DES3 = 'after_fp/iccad2025/des', 'after_fp/iccad2025/des3'      # placed, with clock trees
 MASTERS = ['BUFx2_ASAP7_75t_SL', 'HB1xp67_ASAP7_75t_SL', 'HB4xp67_ASAP7_75t_SL']      # three widths
@@ -100,6 +103,34 @@ class SkewTest(unittest.TestCase):
         self.assertEqual(measure(d)[2], m)
         self.assertEqual(netlist.check(d), [])
         self.assertEqual(attar.Evaluator(d).legality()['cells'], attar.Evaluator(need(DES)).legality()['cells'])
+
+    def test_nets_of_a_marked_tree_are_marked(self):
+        # algo.cts marks its nets USE CLOCK: the delayed ones too, for the timer, d.export and later edits
+        d = need(SMALL).restore('reference')
+        algo.legalize(d, verbose=False)
+        algo.cts(d, verbose=False)
+        algo.legalize(d, verbose=False)
+        clocks = d.timing_settings()['clocks']
+        for c in clocks.values():
+            c['period'] *= 0.7
+        d.set_timing(clocks=clocks)
+        made, st = useful_skew(d, hold_loss=None, rounds=1, objective=lambda m, base: (m['tns'] - base['tns']) / 100)
+        self.assertGreater(len(made), 0)
+        nets = [d.names['nets'].index(b.net) for b in made]
+        self.assertTrue(set(nets) <= d.edit().clock_nets())
+        with self.assertRaises(ValueError):
+            insert_plans(d, [Plan(made[0].loads, (1.0, 1.0))], made[0].master)
+        with tempfile.TemporaryDirectory() as t:
+            d.export(t + '/skew.def')
+            attrs = {n: a for n, _, a in read_def(t + '/skew.def')['nets']}
+        for b in made:
+            self.assertEqual(attrs[b.net], 'CLOCK')
+        self.assertEqual(measure(d)[2], st['final'])
+        d._netlist_changed('test')                                           # a timer built anew
+        self.assertAlmostEqual(measure(d)[2]['tns'], st['final']['tns'], delta=1e-3 * abs(st['final']['tns']))
+        d.debuffer()
+        self.assertEqual(len(d.cell_index([b.cell for b in made])), len(made))
+        self.assertFalse(bool((d.raw['c_flags'][d.cell_index([b.cell for b in made]).cpu().numpy()] & REMOVED).any()))
 
     def test_ideal_clock(self):
         d = need(DES)

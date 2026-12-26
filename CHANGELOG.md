@@ -10,6 +10,7 @@ New in `attar.algo.opt`:
   cells and macros stay.
 - `choose_isolation`: tries settings of `isolate_noncritical` and picks among them, for the design or net by net, by
   measured effect. A `Plan` can name its master; `insert_plans(d, plans)` then needs none.
+- `netlist.mark_clock_nets`: nets marked USE CLOCK; `algo.cts` and `useful_skew` (behind marked nets) use it.
 - `RowSpace`: `spots()`, `release()`, and `occupy()` for a cell of the design.
 - Tests: `tests/test_skew_relocate.py`, `ChooseIsolationTest` (`tests/test_opt.py`).
 

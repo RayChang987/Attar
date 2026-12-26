@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from ...io.distill import D_IN, D_OUT, N_CLOCK
-from ...netlist import _single_input
+from ...netlist import _single_input, mark_clock_nets
 from .rowspace import RowSpace
 
 
@@ -83,12 +83,12 @@ def _kmeans(xy, k, seed=0, iters=25):
 
 def insert(d, plans, master=None, space=None, clock=False):
     """insert_plans, for the engines: (the applied Edit, [(cell, net, plan)] by index). space: the design's RowSpace,
-    which follows; clock: clock nets are allowed."""
+    which follows; clock: clock nets are allowed, and the net behind a buffer on one marked USE CLOCK is marked too."""
     d.require('netlist_edit')
     if not plans:
         return None, []
     space = space or RowSpace(d)
-    made, kinds, taken = [], {}, set()
+    made, on, kinds, taken = [], [], {}, set()
     with d.edit() as e:
         for plan in plans:
             m = plan.master or master
@@ -111,10 +111,14 @@ def insert(d, plans, master=None, space=None, clock=False):
             c = e.add_cell(m, (x, y), orient=int(d.row_orient[r]), name=e._unique('attar_buf', e._names))
             space.occupy(r, x, w, c)
             net = e.add_net()
-            e.connect(c, a, nets.pop())
+            source = nets.pop()
+            e.connect(c, a, source)
             e.connect(c, z, net)
             e.move(loads, net)
             made.append((c, net, plan))
+            on.append(source)
+    if clock:
+        mark_clock_nets(d, [n for (_, n, _), k in zip(made, on) if d.raw['n_flags'][k] & N_CLOCK])
     return e, made
 
 

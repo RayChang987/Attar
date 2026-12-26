@@ -224,17 +224,19 @@ def useful_skew(d, masters=None, tns_weight=1.0, power_weight=1.0, hpwl_weight=1
     returns [].
 
     masters: the delay buffers to try (default: the library's buffers up to twice as wide as its narrowest).
-    tns_weight, power_weight, hpwl_weight, objective, base: as GreedySizer and its run(); hold_loss (ps): the module's rule; hold slack is what this method spends, so look at 'ths' and
-    'whs' of the stats before allowing more than 0. bound (ps): the largest shift; min_shift (ps): smaller ones get no
-    buffer; bin_width (ps) and group: registers of one net whose shifts fall into the same bin share a buffer, about
-    `group` each. rounds: targets again after the buffers, until a round keeps none. time_limit (s): no new buffer after it.
+    tns_weight, power_weight, hpwl_weight, objective, base: as GreedySizer and its run(); hold_loss (ps): the module's rule;
+    hold slack is what this method spends, so look at 'ths' and 'whs' of the stats before allowing more than 0. bound (ps):
+    the largest shift; min_shift (ps): smaller ones get no buffer; bin_width (ps) and group: registers of one net whose
+    shifts fall into the same bin share a buffer, about `group` each. rounds: targets again after the buffers, until a round
+    keeps none. time_limit (s): no new buffer after it.
 
     stats: 'base' and 'final' metrics (measure), 'gain', 'seconds', 'ths' and 'whs' (before, after), 'rounds': per round
     the stats of schedule_skew, the buffers 'tried' and 'kept'.
 
     bound, min_shift, bin_width, group and rounds were set by hand for ICCAD 2025 designs (ASAP7, picosecond delays of 10
     to 30 per buffer) and not varied. Make new sizers after it (the netlist changes). Deterministic on the CPU unless
-    time_limit ends it. Time: one timing per buffer and master, and at most 3 power computations a buffer."""
+    time_limit ends it. Time: per buffer one timing for each master and 3 or 4 more (40 with the 36 default masters of ICCAD 2025
+    des), 3 or 4 of them with power; before that, up to 2 x 150 timings a round for the shifts."""
     d.require('netlist_edit')
     t0, log = time.time(), log or (lambda *a: None)
     score = objective or (lambda m, b: improvement(m, b, tns_weight, power_weight, hpwl_weight))
