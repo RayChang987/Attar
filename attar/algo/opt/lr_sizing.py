@@ -96,7 +96,7 @@ def tns_multipliers(res, tau=3.0, sigma=1.5, margin=3.0, split=True, graph=None,
 class LRSizer(Sizer):
     """See the module doc. tns_weight, power_weight, hpwl_weight, objective, exclude, dont_use, frozen, log: as
     GreedySizer. An iteration takes the moves with the best gains, no two of them on neighboring cells, applies them and
-    measures: they stay when the objective rises and no max slew or capacitance violation is added (first the moves next
+    measures: they stay when the objective rises and slew plus capacitance violations do not increase (first the moves next
     to a new violation are undone); then the batch grows by half, else it halves.
 
     Tuned defaults, kept for all designs, in ps: tau, sigma, margin as tns_multipliers(); tau_up and margin + margin_up:
