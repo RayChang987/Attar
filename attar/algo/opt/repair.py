@@ -16,9 +16,12 @@ def repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=Non
     start: the masters before an earlier step, a copy of d.raw['c_master'] (one that exclude or dont_use rules out is not
     restored); known: bool mask of pins whose violations are
     left alone, say those of the input design; exclude, dont_use, frozen, log: as GreedySizer (cells of the clock network are
-    not resized); trials: at most so many timings.
+    not resized); trials: at most so many timings, a cap that was
+    not tuned (des and fpu below ended after 2 and 8).
     Returns {'before', 'after': (violating pins, their excess over the limits in sum, relative), 'restored', 'upsized': how
-    many cells, 'trials'}. What is left needs buffers (buffer_heavy_nets) or other rows. Deterministic."""
+    many cells, 'trials'}. What is left needs buffers (buffer_heavy_nets) or other rows. Deterministic.
+    Time: a timing of the design a trial, and the search of a wider master for each violating net. With max_transition at
+    60 ps, on a CPU with 2 threads: 0.3 s on ICCAD 2025 des (2.5k cells), 7 s on fpu (22k), 5 s a trial on ariane (106k)."""
     s = Sizer(d, 1.0, 1.0, 1.0, None, exclude, dont_use, frozen, log)
     known = torch.zeros(len(s.p_cell), dtype=torch.bool) if known is None else torch.as_tensor(np.asarray(known, bool))
     refused, seen = set(), set()
