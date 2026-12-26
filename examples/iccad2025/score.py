@@ -98,8 +98,8 @@ def _insert(d, e, cmd):
 def apply_changelist(d, cmds):
     """Apply parsed commands to the design as given, in order. Consecutive resizes share one d.resize and consecutive
     inserts one netlist edit; when an insert is illegal, its group is applied again one by one and that one is skipped.
-    Returns {'resized', 'inserted' (cells), 'skipped': [(why, command)]}."""
-    st = {'resized': 0, 'inserted': 0, 'skipped': []}
+    Returns {'resized', 'inserted' (cells), 'inserts': the insert commands applied, 'skipped': [(why, command)]}."""
+    st = {'resized': 0, 'inserted': 0, 'inserts': [], 'skipped': []}
     original = {name: c for c, name in enumerate(d.names['cells'])}
     plain = {name.replace('\\', ''): c for name, c in original.items()}
     classes, sizes, group, fresh = {}, {}, [], set()
@@ -129,6 +129,7 @@ def apply_changelist(d, cmds):
                     clock.update(new)
             mark_clock_nets(d, sorted(clock))
             st['inserted'] += sum(len(cmd[3]) for cmd in cmds)
+            st['inserts'] += cmds
         except (KeyError, ValueError, IndexError) as why:
             if len(cmds) == 1:
                 st['skipped'].append((str(why), cmds[0]))
@@ -167,12 +168,12 @@ def apply_changelist(d, cmds):
 
 
 def read_solution(d, changelist, sol_def):
-    """The design as given, with a solution's files applied: (insert commands, the stats of apply_changelist)."""
+    """The design as given, with a solution's files applied: (the insert commands applied, the stats of apply_changelist)."""
     cmds = parse_changelist(open(changelist).read())
     st = apply_changelist(d, cmds)
     if sol_def:
         d.read_placement(sol_def)
-    return [c for c in cmds if c[0] in ('insert_buffer', 'inverter_pair')], st
+    return st['inserts'], st
 
 
 def write_solution(d, inserts, original, directory, design):
@@ -240,7 +241,8 @@ def evaluate(design, changelist, sol_def, device=None):
     m = metrics(d, start)
     s = score(m, base)
     return {'design': design, 'S30': s['S30'], 'score': s, 'base': base, 'solution': m, 'more_illegal': more_illegal(m, base),
-            'applied': dict(st, skipped=len(st['skipped']), why=sorted({w for w, _ in st['skipped']}))}
+            'applied': {'resized': st['resized'], 'inserted': st['inserted'], 'skipped': len(st['skipped']),
+                        'why': sorted({w for w, _ in st['skipped']})}}
 
 
 def report(r):

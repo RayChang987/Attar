@@ -86,6 +86,14 @@ class ChangelistTest(unittest.TestCase):
             self.assertEqual({k: r['solution'][k] for k in ('tns', 'hpwl', 'illegal', 'D')}, {k: m[k] for k in ('tns', 'hpwl', 'illegal', 'D')})
             self.assertAlmostEqual(r['solution']['power'] / m['power'], 1.0, 6)
             self.assertEqual(r['more_illegal'], {})
+            log, sol_def = S.files(t, 'des')                                # with a command that is skipped: not written again
+            with open(log, 'a') as f:
+                f.write('insert_buffer {nobody/A} %s new6 net6\n' % BUF)
+            again = need(DES)
+            inserts, st = S.read_solution(again, log, sol_def)
+            self.assertEqual(([x[3] for x in inserts], len(st['skipped'])), ([['new1'], ['new2'], ['new3', 'new4']], 1))
+            S.write_solution(again, inserts, first, t, 'des')
+            self.assertEqual(S.evaluate('des', log, sol_def, str(again.device))['applied']['skipped'], 0)
 
     def test_score(self):
         base = {'tns': -100.0, 'power': 2.0, 'hpwl': 10.0, 'D': 0.0}

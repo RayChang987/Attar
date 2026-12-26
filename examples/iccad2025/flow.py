@@ -174,11 +174,15 @@ class Flow:
                     return
             if head:
                 self.anchor[head] = self.steps(HEADS[head], (0.0, None), '-' + head)
-                self.led[head] = self.tail(TAIL, self.anchor[head], '-' + head)
+                best = self.tail(TAIL, self.anchor[head], '-' + head)
+                with self.lock:
+                    self.led[head] = best
             elif k % 2:
-                head = max(self.led, key=lambda h: self.led[h][0])
+                with self.lock:
+                    head = max(self.led, key=lambda h: self.led[h][0])
                 best = self.tail(TAIL, self.anchor[head], '-v%d' % k, args)
-                self.led[head] = max(self.led[head], best, key=lambda b: b[0])
+                with self.lock:
+                    self.led[head] = max(self.led[head], best, key=lambda b: b[0])
             else:
                 self.tail(LOOP, self.best, '-v%d' % k, args)
 

@@ -162,7 +162,7 @@ def main():
     ap.add_argument('--source', help='the directory of the solution to start from (default: the design as given)')
     ap.add_argument('--time-limit', type=float, default=1800.0, help='seconds, for the engines; loading and scoring come on top')
     ap.add_argument('--rounds', type=int, default=2, help='of buffers')
-    ap.add_argument('--clock', action='store_true', help='buffers: the nets of the clock tree too')
+    ap.add_argument('--clock', action='store_true', help='buffers: isolate on the nets of the clock tree too (its heavy nets are buffered in any case)')
     ap.add_argument('--fresh', action='store_true')
     ap.add_argument('--own-base', action='store_true')
     ap.add_argument('--group', type=int, default=8, help='of skew: registers behind one delay buffer, about')
