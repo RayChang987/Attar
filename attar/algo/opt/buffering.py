@@ -115,8 +115,9 @@ def insert_plans(d, plans, master):
 
 
 def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None):
-    """Split the nets whose driver sees more than min_load (fF, wire included), heaviest first: all their sinks go behind
-    buffers, one per cluster of about `group` (k-means on the positions), each at its cluster's centroid. A round times
+    """Split the nets whose driver sees more than min_load (fF, wire included) and that have more than `group` sinks, heaviest
+    first: all their sinks go behind buffers, one per cluster of about `group` (k-means on the positions), each at its
+    cluster's centroid. With fewer sinks there is one cluster, the same load behind one buffer: left as it is. A round times
     the design and starts again on what is still heavy, so a very large net becomes a tree. max_slack (ps): only nets
     whose driver has less slack, or drives more than its max capacitance. max_nets: at most that many a round. Returns
     [Buffer].
