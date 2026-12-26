@@ -11,7 +11,7 @@ weights of DiffSTA, and Adam lowers
   + prox x mean(1 - |w|^2), growing from 0 in the second half: pulls every cell to one master
 
 while the softmax sharpens. Six times on the way each cell's best master makes a snapshot; the best one by the model at hard
-maxima is applied and measured. It stays when the objective rises and no max slew or capacitance violation is added; else the
+maxima is applied and measured. It stays when the objective rises and slew plus capacitance violations do not increase; else the
 moves next to new violations are undone, then the half with the smaller gains, up to 8 trials. The next round starts from there.
 
   s = DiffSizer(d); stats = s.run(); s.changes()       # as GreedySizer"""
