@@ -6,7 +6,7 @@ Every step (stage.py) is a process of its own. It starts from the best solution 
 and these are scored on a fresh load of the design. A step is kept when S30 (score.py) rises by more than --margin and no
 placement rule is broken by more cells than in the design as given; with --hold-loss, also only when hold stays within it.
 
-  two chains    one closes timing by useful skew first, one by sizing first: neither is better on all designs
+  two chains    one closes timing by buffers first, on clock nets too, one by sizing first: neither is better on all designs
                 (HEADS); both go on with TAIL, then with LOOP until a pass gains less than --pass-gain
   then more     with other arguments of DiffSizer each time (variants), until the budget is spent: in turn the TAIL again from
                 the head that led further, and the LOOP from the best solution of all
@@ -34,13 +34,13 @@ from score import DESIGNS, evaluate, files, load, report
 
 STAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stage.py')
 # name: (stage, its arguments, share of the time left that its engines may take)
-STEPS = {'buffers': ('buffers', [], 0.25),
+STEPS = {'buffers': ('buffers', ['--clock'], 0.25),
          'diff': ('diff', [], 0.25), 'diff-fresh': ('diff', ['--fresh'], 0.25),
          'skew': ('skew', [], 0.25), 'skew-coarse': ('skew', ['--group', '64'], 0.25),
          'greedy': ('greedy', [], 0.25), 'greedy-own': ('greedy', ['--own-base'], 0.25),
          'relocate': ('relocate', [], 0.25)}
 # The first skew step delays registers in large groups: most of the gain for a third of the trials. Later ones are finer.
-HEADS = {'skew-first': ['skew-coarse', 'buffers'], 'size-first': ['diff', 'skew-coarse', 'buffers']}
+HEADS = {'buffers-first': ['buffers', 'skew-coarse'], 'size-first': ['diff', 'skew-coarse', 'buffers']}
 TAIL = ['diff', 'greedy', 'diff-fresh', 'greedy', 'skew', 'greedy', 'greedy-own', 'relocate']
 LOOP = ['diff', 'greedy', 'skew', 'greedy-own', 'relocate']
 

@@ -111,11 +111,12 @@ def buffers(design, source, device, work, a, log):
             del made
         shares = (0.1, 0.25, 0.5, 1.0)
         k = max(1, n - n // 3 - len(shares))
-        plans, st = choose_isolation(lambda: build().d, ISOLATE[::-1][:k][::-1], shares=shares, objective=P,
+        settings = [dict(c, clock=a.clock) for c in ISOLATE[::-1][:k][::-1]]
+        plans, st = choose_isolation(lambda: build().d, settings, shares=shares, objective=P,
                                      log=lambda x: log('  ' + x))
         s = build()
         if plans:
-            s.add(insert_plans(s.d, plans))
+            s.add(insert_plans(s.d, plans, clock=a.clock))
         elif rnd:
             break                                                       # (nothing new to size around)
         objective = judge(s, a.hold_loss)
@@ -161,6 +162,7 @@ def main():
     ap.add_argument('--source', help='the directory of the solution to start from (default: the design as given)')
     ap.add_argument('--time-limit', type=float, default=1800.0, help='seconds, for the engines; loading and scoring come on top')
     ap.add_argument('--rounds', type=int, default=2, help='of buffers')
+    ap.add_argument('--clock', action='store_true', help='buffers: the nets of the clock tree too')
     ap.add_argument('--fresh', action='store_true')
     ap.add_argument('--own-base', action='store_true')
     ap.add_argument('--group', type=int, default=8, help='of skew: registers behind one delay buffer, about')

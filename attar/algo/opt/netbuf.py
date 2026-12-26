@@ -85,8 +85,8 @@ def choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1
     Deterministic, bit for bit, on the CPU. Time: loading, timing and power of a design per setting and share;
     20 s for six settings on iccad2025/fpu (22k cells, CPU, 2 threads), where it gains 0.50; on five smaller ICCAD 2025
     designs it gains 0.03 at most (docs/api.md). The default shares were not tuned. Net by net beat the best single setting
-    on aes and pci_bridge32, by 0.013 at most, and lost on fpu (0.18 against 0.43); hence both are measured. Clock nets are
-    left alone (useful_skew)."""
+    on aes and pci_bridge32, by 0.013 at most, and lost on fpu (0.18 against 0.43); hence both are measured. Clock nets
+    are left alone unless a setting has clock=True (isolation_plans)."""
     log = log or (lambda *a: None)
     score = objective or (lambda m, base: improvement(m, base, tns_weight, power_weight, hpwl_weight))
     d = build()
@@ -121,7 +121,7 @@ def choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1
         d = build()
         owner = {id(p): u for u, drv in enumerate(units) for p in by_net.get(drv, ())}
         take = [p for ps in by_net.values() for p in ps]
-        edit, made = insert(d, take)
+        edit, made = insert(d, take, clock=True)                        # (a plan is on a clock net only when asked for)
         res, pw, m = measure(d)
         judge('setting %d' % k, len(by_net), take, m)
         delay, power = stages.measure(res, pw, edit.pin_map)
@@ -140,6 +140,6 @@ def choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1
     for n in sorted({int(round(f * len(order))) for f in shares} - {0}):
         take = [p for u in sorted(order[:n]) for p in plans[best[u]][units[u]]]
         d = build()
-        insert(d, take)
+        insert(d, take, clock=True)
         judge('best nets', n, take, measure(d)[2])
     return answer, stats

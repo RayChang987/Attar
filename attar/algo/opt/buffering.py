@@ -5,7 +5,7 @@ behind one new buffer, and where; insert_plans() puts plans into the netlist.
   isolate_noncritical   nets with a critical driver: only their sinks with slack to spare, so that the critical ones see
                         less load
 
-Clock nets are left alone (algo.cts builds clock trees) unless buffer_heavy_nets is told otherwise, and so are nets with
+Clock nets are left alone (algo.cts builds clock trees) unless clock=True says otherwise, and so are nets with
 several drivers. An output port stays on
 its net. A buffer costs power and delay, and nothing here is undone: measure() before and after."""
 from typing import NamedTuple
@@ -126,14 +126,14 @@ def insert(d, plans, master=None, space=None, clock=False):
     return e, made
 
 
-def insert_plans(d, plans, master=None):
+def insert_plans(d, plans, master=None, clock=False):
     """Insert one buffer per Plan, in order, on the free spot nearest to its point, in one netlist edit; a plan with no
     room near it is left out. master: for the plans that name none (d.buffers() lists the library's). ValueError, and no
-    edit, when the buffer is not one row high, or a plan's loads are not input pins on one net, or that is a clock net; no
-    two plans may share a load. Returns [Buffer].
+    edit, when the buffer is not one row high, or a plan's loads are not input pins on one net, or that is a clock net
+    (clock=True allows those); no two plans may share a load. Returns [Buffer].
     Time: a RowSpace, then a search of the rows near each point: 0.07 s for 48 buffers on ICCAD 2025 fpu (22k cells), 0.2 s
     for 15 on ariane (106k), on a CPU with 2 threads."""
-    return _buffers(d, insert(d, plans, master)[1], master)
+    return _buffers(d, insert(d, plans, master, clock=clock)[1], master)
 
 
 def _buffers(d, made, master):
@@ -174,15 +174,17 @@ def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, m
     return out
 
 
-def isolation_plans(d, res, margin=150.0, group=40, min_fanout=16):
+def isolation_plans(d, res, margin=150.0, group=40, min_fanout=16, clock=False):
     """{driver pin name: [Plan]}, the most critical driver first: on each net of at least min_fanout sinks whose driver
     has negative setup slack in res (d.timing()), the sinks with more than `margin` ps of slack above the driver's, in
     clusters of about `group` and at least two. The other sinks stay on the driver; a net where none would stays as it is.
 
     margin and min_fanout gave the best mean improvement() of margins 20 to 300 ps and fanouts 4 to 32 on nine small
     ICCAD 2025 designs (ASAP7): fpu +0.43, the other eight 0 to -0.02, so measure. At 20 ps and 4 sinks all nine lost: a
-    buffer costs its sinks 25 ps or so. In another technology start from a few buffer delays."""
-    N = _Nets(d, res)
+    buffer costs its sinks 25 ps or so. In another technology start from a few buffer delays.
+    clock: clock nets too. There it is useful skew in one step: the registers that launch paths with slack to spare get their
+    clock later, by whatever the buffer takes. It spends hold slack, which is not looked at."""
+    N = _Nets(d, res, clock)
     drv = np.nonzero(N.drives & (N.slack < 0))[0]
     out = {}
     for p in drv[np.argsort(N.slack[drv], kind='stable')]:
@@ -196,9 +198,9 @@ def isolation_plans(d, res, margin=150.0, group=40, min_fanout=16):
     return out
 
 
-def isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None):
+def isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None, clock=False):
     """Put the isolation_plans of the design as it stands into the netlist, those of the max_nets most critical drivers
     (default: all), as the simplest form of OpenROAD's rebuffering. Returns [Buffer]."""
     d.require('netlist_edit')
-    plans = list(isolation_plans(d, d.timing(), margin, group, min_fanout).values())[:max_nets]
-    return insert_plans(d, [p for ps in plans for p in ps], master)
+    plans = list(isolation_plans(d, d.timing(), margin, group, min_fanout, clock).values())[:max_nets]
+    return insert_plans(d, [p for ps in plans for p in ps], master, clock)

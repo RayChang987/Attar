@@ -157,6 +157,24 @@ class BufferingTest(unittest.TestCase):
         self.assertEqual([b.loads for b in made], [pl.loads for ps in list(plans.values())[:5] for pl in ps])
         self.check(d, made, n0, before)
 
+    def test_isolation_of_clock_nets(self):
+        """clock=True: buffers on the clock nets, and only then; every register is still timed."""
+        d = need(DES)
+        before, n0 = attar.Evaluator(d).legality(), len(d.pos)
+        clock = {d.names['nets'][k] for k in d.edit().clock_nets()}
+        nets, p_net = list(d.names['nets']), d.p_net.cpu().numpy()
+        setting = dict(margin=20.0, group=12, min_fanout=4)
+        on = lambda c: {nets[p_net[int(d.pin_index([p])[0])]] for p in isolation_plans(d, d.timing(), clock=c, **setting)}  # noqa: E731
+        self.assertFalse(on(False) & clock)
+        self.assertTrue(on(True) & clock)
+        timed = {k for k, (setup, _) in d.timing().endpoint_slacks().items() if np.isfinite(setup)}
+        plans, stats = choose_isolation(lambda: need(DES), [dict(master=BUF, clock=True, **setting)])
+        self.assertGreater(stats['gain'], 0)
+        with self.assertRaises(ValueError):
+            insert_plans(d, plans)
+        self.check(d, insert_plans(d, plans, clock=True), n0, before)
+        self.assertEqual({k for k, (setup, _) in d.timing().endpoint_slacks().items() if np.isfinite(setup)}, timed)
+
     def test_heavy_nets_by_slack(self):
         d = need(DES)
         res = d.timing()

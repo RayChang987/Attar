@@ -270,8 +270,8 @@ looked at by `useful_skew` and `schedule_skew` only.
 | `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`, the second `None` with `power=False`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations: the engines let no step raise this sum, but one kind can be traded for the other), `hpwl` (um), `power`, `leakage` (W) |
 | `improvement(m, base, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0)` | the default objective: the weighted sum of the relative improvements |
 | `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None, clock=False)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
-| `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
-| `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16)`, `insert_plans(d, plans, master=None)` | the plans of the latter, `{driver pin: [Plan(loads, xy, master)]}`; any plans put into the netlist, one buffer each; `master`: for plans that name none |
+| `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None, clock=False)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
+| `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16, clock=False)`, `insert_plans(d, plans, master=None, clock=False)` | the plans of the latter, `{driver pin: [Plan(loads, xy, master)]}`; any plans put into the netlist, one buffer each; `master`: for plans that name none |
 | `choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, log=None)` | tries settings of `isolate_noncritical` on designs from `build()`, each on all its nets and then net by net, and returns `(plans, stats)` of what measured best; `[]` when nothing helps |
 | `useful_skew(d, masters=None, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, hold_loss=0.0, bound=100.0, min_shift=3.0, bin_width=6.0, group=8, rounds=2, base=None, time_limit=None, log=None)` | delay buffers on the clock pins of late registers, on a clock tree timed as built; `([Buffer], stats)`. Each stays only when it is measured to pay; hold gets at most `hold_loss` ps worse (`None`: hold is not looked at) |
 | `schedule_skew(d, bound=100.0, step=5.0, iters=150, min_step=0.5, hold_loss=0.0, log=None)` | how much later each register's clock should come: `(clock pins, shifts in ps, stats)`; the design does not change |
@@ -336,6 +336,24 @@ iccad2025/netcard_fast, where one driver has 84,025 registers and nearly every p
 violations from 84,028 to 191. Total negative hold slack goes from -1,513 us to -0.79 us and the worst from -36.5 to -0.44 ns:
 better, but 13,746 of 84,733 endpoints still fail hold. It balances nothing, so measure hold on your design; `algo.cts` builds a
 tree.
+
+`isolate_noncritical(clock=True)`, or `clock=True` in a setting of `choose_isolation`, does the same for isolation. On a clock net
+it is useful skew in one step: registers that launch paths with slack to spare get their clock later. It is fast, and it spends
+hold slack without looking at it, where `useful_skew` has a limit. Below, the `buffers` stage of
+[examples/iccad2025](../examples/iccad2025/) on the designs as given (settings by trial, then sizing, at most 15 min), with and
+without clock nets; total negative hold slack in ns:
+
+| design | gain, data nets only | hold | gain, clock nets too | hold |
+| --- | --- | --- | --- | --- |
+| des | 0.073 | -1.7 -> -2.6 | 0.727 | -1.7 -> -6.9 |
+| des3 | 0.120 | 0.0 -> 0.0 | 0.138 | 0.0 -> -2.1 |
+| aes | 0.917 | -6.6 -> -2.2 | 1.111 | -6.6 -> -8.7 |
+| mc_top | 0.668 | -32.6 -> -10.0 | 1.020 | -32.6 -> -36.5 |
+| ac97_top | 1.202 | -138.6 -> -11.9 | 1.398 | -138.6 -> -35.7 |
+| pci_bridge32 | 1.696 | -911.3 -> -32.4 | 1.713 | -911.3 -> -60.0 |
+| aes_cipher_top | 0.828 | -19.2 -> -8.6 | 0.854 | -19.2 -> -14.6 |
+| fpu | 0.751 | 0.0 -> 0.0 | 0.835 | 0.0 -> 0.0 |
+| tv80s | 0.237 | -0.3 -> -0.5 | 0.237 | -0.3 -> -0.5 |
 
 `DiffSizer` takes 100 steps a round, up to 8 rounds, and at most 8 timings after each. A step is one pass forward and one back
 over the timing stages: its time grows with cells x candidates, and on a GPU with the number of stages too. On a DGX Spark
