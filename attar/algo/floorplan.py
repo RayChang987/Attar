@@ -277,7 +277,9 @@ def place_macros(d, halo=None, target_density=0.9, legalizer='auto', packing=Fal
     'lp' never leaves overlaps; it fits the macros into the core when it can, and otherwise lets them stick out by as
     little as it found (res['fits_outline'], res['outside_core']). Its time grows about as the square of the
     macros where nothing fits (GSRC n100 at 0.90, n200 and n300 at 0.93 utilization: 3.7, 11 and 30 s on the CPU) and is
-    below that where they do (n100 at 0.85: 0.5 s). sweep and push stay in the core and may leave
+    below that where they do (n100 at 0.85: 0.5 s). The search's limits (30 moves in a row that do not help, 3000 tried in
+    all, no new start after 6000) were chosen on GSRC n30, n50 and n100 at 0.80 and 0.85: most runs that fit, the time where
+    nothing fits bounded. sweep and push stay in the core and may leave
     overlaps (res['overlapping_pairs']).
     packing=True: no GP; the macros are packed by a B*-tree and simulated annealing (attar/algo/bstar.py): into the
     core first, then for HPWL. Only for block-level designs (no rows, nothing movable but the macros). Never

@@ -103,6 +103,56 @@ class SlackTest(unittest.TestCase):
         d.pos = d.pos + 0.0                                        # a new run: its own slacks
         self.assertIsNot(d.timing().pin_slack(), s)
 
+    def test_every_pin_against_its_longest_paths(self):
+        """Every pin's slack is that of the longest path through it, searched one edge at a time in double precision over
+        all arcs of the last run. riscv32i has half adders, whose paths to SN pass CON (an arc from output to output)."""
+        import numpy as np
+        d = need('after_fp/orfs_asap7/riscv32i').restore('reference')
+        r = d.timing()
+        g, st, rq = r.graph(), r.stages(), r.endpoint_required()
+        self.assertEqual(len(g.latch_arcs), 0)                      # (time borrowing: another rule)
+        node = lambda p, rf: (p * 2 + rf).tolist()  # noqa: E731
+        edge = {}                                                   # (from, to) -> the largest delay
+        for s in st.stages:
+            wires = zip(node(s.to_pin[s.load_entry], s.to_rf[s.load_entry]), node(s.sink, s.to_rf[s.load_entry]),
+                        s.wire_max.double().tolist())
+            cells = () if s.launch else (
+                x[:3] for x in zip(node(s.from_pin, s.from_rf), node(s.to_pin, s.to_rf), s.delay_max.double().tolist(),
+                                   s.searched.tolist()) if x[3])
+            for a, b, x in (*wires, *cells):
+                edge[a, b] = max(x, edge.get((a, b), -np.inf))
+        fanout = {}
+        for (a, b), x in edge.items():
+            fanout.setdefault(a, []).append((b, x))
+        ends = {}                                                   # endpoint -> the required time per launch tag
+        for a, q in zip(node(rq.pin, rq.rf), rq.required.double().cpu().numpy()):
+            ends[a] = np.minimum(np.where(np.isnan(q), np.inf, q), ends.get(a, np.inf))
+        arrival = r.arrivals(per_tag=True).max.double().cpu().numpy().reshape(len(d.p_net) * 2, -1)
+        need_by = {}
+
+        def required(a):                                            # depth first from a, without recursion
+            stack = [a]
+            while stack:
+                k = stack[-1]
+                todo = [b for b, _ in fanout.get(k, ()) if b not in need_by]
+                if todo:
+                    stack += todo
+                    continue
+                need_by[k] = np.min([ends.get(k, np.full(arrival.shape[1], np.inf))]
+                                    + [need_by[b] - x for b, x in fanout.get(k, ())], axis=0)
+                stack.pop()
+            return need_by[a]
+        ref = np.array([(required(a) - arrival[a]).min() for a in range(len(arrival))]).reshape(-1, 2).min(1)
+        ours = r.pin_slack().double().cpu().numpy()
+        ports = {int(p) for p in g.n_from[st.port_net_arcs]}        # (their wires are in no stage)
+        some = np.array([p not in ports for p in range(len(ours))])
+        self.assertTrue(np.array_equal(np.isfinite(ref[some]), np.isfinite(ours[some])))
+        fin = some & np.isfinite(ref)
+        self.assertLess(np.abs(ref[fin] - ours[fin]).max(), 0.01)
+        out = d.pin_dir == 1
+        inner = out[g.c_from] & out[g.c_to] & g.c_searched
+        self.assertGreater(int(inner.sum()), 100)                   # (the case is there)
+
 
 class DelayCalcTest(unittest.TestCase):
     def test_extrapolated_negative_slew_clips_to_zero(self):

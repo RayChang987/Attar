@@ -43,6 +43,7 @@ class TimingResult:
     def __init__(self, timer, setup, hold):
         self._timer = timer
         self._gen = timer.__dict__.get('_gen', 0)
+        self._run = timer._run_no
         self.setup, self.hold = setup, hold
         self._pin_slack = None
         ep = torch.isfinite(setup)
@@ -68,12 +69,14 @@ class TimingResult:
 
     def pin_slack(self):
         """Setup slack of every pin (P,), ps; inf where no constrained path passes: the worst path through the pin,
-        required time less arrival, as OpenSTA's pin slack (max analysis). An endpoint's is its setup slack (a latch
-        D pin: also the paths through it); the pins of the worst path have the WNS. With propagated clocks these do
-        not remove the clock reconvergence pessimism (the endpoints' setup slacks do: attar.eval.timing.crpr), so a pin's
-        can be below its endpoints' by up to the credit. Computed on the first call
-        (Timer.required: one batched delay evaluation, then index reductions back through the levels); valid for the
-        last run of this result's timer, as path()."""
+        required time less arrival. An endpoint's is its setup slack (a latch D pin: also the paths through it) and
+        the pins of the worst path have the WNS, with propagated clocks both before the clock reconvergence credit.
+        Known differences from OpenSTA's pin slack (max analysis): with propagated clocks OpenSTA credits each path
+        with its clock reconvergence pessimism, here only the endpoints' setup slacks have the credit
+        (attar.eval.timing.crpr), so a pin's slack can be below OpenSTA's, and below its endpoints', by up to the
+        credit; a latch's enable pin has no slack here (inf); with ideal clocks no register clock pin has one.
+        Computed on the first call (Timer.required: one batched delay evaluation, then index reductions back through
+        the levels); valid for the last run of this result's timer, as path()."""
         if self._pin_slack is None:
             T = self.timer
             r, through = T.required()
@@ -93,6 +96,17 @@ class TimingResult:
         report_check_types (attar.eval.timing.drv.DrvResult)."""
         from .drv import check
         return check(self)
+
+    def _power(self):
+        """The PowerResult of this run (Design.power without timing the design again): at the placement it was timed at.
+        RuntimeError when the timer has gone on since: another run, a resize or a netlist edit."""
+        T = self.timer
+        if T._run_no != self._run:
+            raise RuntimeError('this timing result is stale: the design was resized or timed since')
+        if getattr(T, '_power', None) is None:
+            from .power import Power
+            T._power = Power(T)
+        return T._power.run(self)
 
     @property
     def limitations(self):

@@ -212,6 +212,7 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         self._inc_full = True                           # replaceEquivCellAfter -> Power::powerInvalid); the arcs'
         self._inc = None                                # tables changed: the next run is a full one, and the
         self._cpu = None                                # incremental indices (copies of the arcs) are made again
+        self._run_no += 1                               # (the last run's result: stale, TimingResult._power)
         return True
 
     def __getattr__(self, name):
@@ -231,7 +232,7 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         hold it stay valid: same netlist), and run it in full at the last placement (run: the state then matches
         the CPU engine's bit for bit)."""
         d, args = self.d, self._init_args
-        keep = {k: self.__dict__[k] for k in ('_gen', '_state_ver', '_inc_t', '_prefer_full') if k in self.__dict__}
+        keep = {k: self.__dict__[k] for k in ('_gen', '_run_no', '_state_ver', '_inc_t', '_prefer_full') if k in self.__dict__}
         pos, timed = self.__dict__.get('_last_pos'), self.__dict__.get('_timed', False)
         if pos is not None and len(pos) < len(d.pos):      # (a netlist edit since added cells: theirs from the design)
             pos = torch.cat([pos, d.pos[len(pos):].to(pos)])
@@ -241,6 +242,7 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         self._state_ver = keep.get('_state_ver', 0) + 1
         if run and timed:
             self.run(pos)
+            self._run_no = keep.get('_run_no', 0)       # (the same run again: its result stays valid)
 
     def __init__(self, d, parasitics='placement', exact_trees=True, precision='double', routes=None, via_res=None):
         """parasitics: 'placement' (estimate_parasitics -placement: Steiner trees at the placement) or
@@ -636,7 +638,10 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
             return None
         return self._result(*self._checks(), crpr=crpr)
 
+    _run_no = 0                 # counts the runs and the resizes in place: is a TimingResult the last run's?
+
     def _result(self, setup, hold, crpr=True):
+        self._run_no += 1
         cr = None
         if crpr and bool(self.prop_clk.any()) and len(self.k_lib):
             if getattr(self, '_crpr', None) is None:

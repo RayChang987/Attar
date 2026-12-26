@@ -6,7 +6,7 @@ import warnings
 
 import numpy as np
 
-from common import MEDIUM, need
+from common import MEDIUM, need, source_lefs
 from attar.io import st
 from attar.eval.route import router
 from attar.eval.rules import routing as R
@@ -62,6 +62,23 @@ class AddedMasters(unittest.TestCase):
             warnings.simplefilter('error', UserWarning)
             self.assertTrue(same(ref, inputs()))
         self.assertIs(R.with_added_masters(d, t), t)               # (nothing added: the fact as it is)
+        m = next(m for m in drop if any(p is None for _l, _r, p in sh[n['masters'][m]]))
+        own, n['master_pins'][m] = n['master_pins'][m], []         # a master without pins blocks its tracks too
+        self.addCleanup(n['master_pins'].__setitem__, m, own)
+        got = R.with_added_masters(d, cut)
+        self.assertEqual(int(got['rm_obs'][got['rm_master'] == m].sum()), int(t['rm_obs'][t['rm_master'] == m].sum()))
+
+    def test_shapes_read_from_the_libraries_are_those_of_the_fact(self):
+        d = need(MEDIUM)
+        t, _ = st.load(os.path.join(d.path, 'routing.safetensors'))
+        if 'rm_pin' not in t:
+            self.skipTest('routing fact without pin shapes')
+        d.add_master_shapes(source_lefs(d))                        # (skips where the source files are not here)
+        none = {k: v[:0] if k.startswith('rm_') else v for k, v in t.items()}
+        got = R.with_added_masters(d, none)
+        for k in ('rm_master', 'rm_layer', 'rm_rect', 'rm_obs', 'rm_pin'):
+            self.assertEqual(got[k].dtype, t[k].dtype, k)
+            self.assertTrue(np.array_equal(got[k], t[k]), k)
 
 
 if __name__ == '__main__':

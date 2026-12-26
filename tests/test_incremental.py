@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 import torch
 
-from common import MEDIUM, attar
+from common import MEDIUM, SMALL, attar, need
 from attar.eval.timing.sta import Timer
 
 
@@ -123,6 +123,54 @@ def _data_net(d, e, rng):
     raise unittest.SkipTest('no data net')
 
 
+class PowerOfTheRunTest(unittest.TestCase):
+    """TimingResult._power: the power of a run without timing the design again."""
+
+    def _values(self, p):
+        return [getattr(p, k) for k in ('internal', 'switching', 'leakage', 'total_per_instance')]
+
+    def test_same_as_timing_again(self):
+        d = need(SMALL).restore('reference')
+        rng = np.random.default_rng(0)
+
+        def check():
+            _same(self, self._values(d.timing()._power()), self._values(d.power()))
+            _same(self, self._values(d.timing()._power()), self._values(Timer(d).run()._power()))
+        check()
+        d.pos = d.pos + (torch.as_tensor(rng.uniform(-1, 1, d.pos.shape), dtype=d.pos.dtype, device=d.pos.device)
+                         * d.movable[:, None])                               # a move
+        check()
+        c = next(c for c in range(len(d.pos)) if d.raw['c_master'][c] >= 0 and len(d.equivalents(c)) > 1)
+        d.resize([c], [d.equivalents(c)[-1]])
+        check()
+        with d.edit() as e:
+            e.insert_buffer(_data_net(d, e, rng))
+        check()
+
+    def test_a_stale_result_is_refused(self):
+        d = need(SMALL).restore('reference')
+        c = next(c for c in range(len(d.pos)) if d.raw['c_master'][c] >= 0 and len(d.equivalents(c)) > 1)
+        old = d.names['masters'][d.raw['c_master'][c]]
+        new = next(m for m in d.equivalents(c) if m != old)
+        d.resize([c], [new]); d.resize([c], [old])          # (both masters in the timer's tables: resized in place)
+
+        def edit():
+            with d.edit() as e:
+                e.insert_buffer(_data_net(d, e, np.random.default_rng(0)))
+        for change in (lambda: d.resize([c], [new]), lambda: d.timing(d.pos + 1.0), edit, lambda: d.set_timing(load={})):
+            r = d.timing()
+            r._power()
+            change()
+            with self.assertRaisesRegex(RuntimeError, 'stale'):
+                r._power()
+        # a move leaves a result as it is, the power of the placement it was timed at; d.power() sees the move
+        r = d.timing()
+        before = float(r._power().summary()['total'])
+        d.pos = d.pos * 1.5
+        self.assertEqual(float(r._power().summary()['total']), before)
+        self.assertNotEqual(float(d.power().summary()['total']), before)
+
+
 class InPlaceEditTest(unittest.TestCase):
     """insert_buffer, clone, and a buffer removed: the timer is not rebuilt, and its timing is a new timer's: on the
     GPU the CPU engine follows the edit (the levels and stages dropped: attar.eval.timing.inplace.update_light) and
@@ -184,6 +232,28 @@ class InPlaceEditTest(unittest.TestCase):
         if not torch.cuda.is_available():
             self.skipTest('no GPU')
         self._edits('cuda')
+
+    def test_an_edit_that_only_removes_cells(self):
+        """It adds no pins; with a set_load on a port the update looks loads up per pin."""
+        for dev in ('cpu', 'cuda') if torch.cuda.is_available() else ('cpu', ):
+            try:
+                d = attar.load(SMALL, dev, download=False).restore('reference')
+            except FileNotFoundError as e:
+                raise unittest.SkipTest(str(e)) from None
+            port = d.timing_settings()['output_delay'][0]['port']
+            d.set_timing(load={int(d.cell_index([port])[0]): 2.0})
+            d.timing()
+            with d.edit() as e:
+                b = e.insert_buffer(_data_net(d, e, np.random.default_rng(3)))
+            name = d.names['cells'][b if isinstance(b, int) else len(d.names['cells']) - 1]
+            d.timing(); d.timing()
+            with d.edit() as e:                              # the buffer's loads back to its input net
+                ps = e.cell_pins(int(d.cell_index([name])[0]))
+                pn = d.p_net.cpu().numpy()
+                i, o = (int(pn[next(p for p in ps if (d.raw['p_dir'][p] == 1) == out)]) for out in (False, True))
+                e.remove_cell(name)
+                e.move([p for p in e._net_pins(o) if p not in set(ps.tolist())], i)
+            self._check(d)
 
     def test_a_chain_of_new_cells(self):
         """One edit inserting each buffer before the one it inserted last (a chain of new cells, each driven by a

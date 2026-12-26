@@ -647,7 +647,7 @@ class Design:
         router (CUGR-style 3D routing: much less overflow and fewer vias, routes of its own; no previous=).
         timing=True: timing-driven global routing on the cugr engine (attar.algo.tdgr; it implies engine='cugr'): plain
         cugr, timing on its routes, then the critical nets routed again with wires and vias also costing their sinks'
-        weighted Elmore delay (about 2.3x cugr's time)."""
+        weighted Elmore delay (about 3x cugr's time)."""
         self.require('global_route', ignore=('placement',) if pos is not None else ())
         from .eval.route import global_route
         return global_route(self, pos=pos, verbose=verbose, **kw)
@@ -676,12 +676,7 @@ class Design:
         """Power at pos (default: the current placement), as OpenSTA's report_power: per instance internal,
         switching and leakage power (W) from propagated activities, the timer's slews and estimated parasitics
         (attar.eval.timing.power.PowerResult: .summary(), .report(), .instances()). Times the design first."""
-        res = self.timing(pos)
-        T = res.timer
-        if getattr(T, '_power', None) is None:
-            from .eval.timing.power import Power
-            T._power = Power(T)
-        return T._power.run(res)
+        return self.timing(pos)._power()
 
     def timing_report(self, pos=None, endpoints=10, path=True, file=None):
         """Print (and return) a timing summary: WNS, TNS, violations, hold, the worst endpoints and the worst path
