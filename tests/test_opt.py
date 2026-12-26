@@ -7,13 +7,13 @@ import unittest
 import numpy as np
 import torch
 
-from common import BOOKSHELF, DEV, MACRO_DESIGNS, SMALL, attar, need
+from common import BOOKSHELF, DEV, MACRO_DESIGNS, SMALL, attar, broken, need
 from attar import algo, netlist
 from attar.algo.opt import (GreedySizer, LRSizer, Plan, RowSpace, buffer_heavy_nets, improvement,
                             insert_plans, isolate_noncritical, isolation_plans, measure, place_cells, tns_multipliers)
 from attar.facts import MissingFacts
 
-DES = 'after_fp/iccad2025/des'                                # placed, legal, with a clock tree
+DES = 'after_fp/iccad2025/des'                                # placed, legal
 BUF = 'BUFx2_ASAP7_75t_SL'
 
 
@@ -21,12 +21,6 @@ def legal(name):
     d = need(name).restore('reference')
     algo.legalize(d, verbose=False)
     return d
-
-
-def broken(d):
-    """The counts of the legality rules that fail."""
-    r = attar.Evaluator(d).legality()
-    return {k: v for k, v in r.items() if isinstance(v, int) and not isinstance(v, bool) and k != 'cells' and v}
 
 
 def same(a, b):
@@ -241,10 +235,9 @@ class LRSizerTest(unittest.TestCase):
         d2 = need(DES)
         d2.resize([c for c, _ in ch], [m for _, m in ch])                               # (check: in their classes)
         self.assertTrue(same(measure(d2)[2], st['final']))
-        if DEV == 'cpu':
-            s2 = LRSizer(need(DES))
-            s2.run(iters=8)
-            self.assertEqual(ch, s2.changes())
+        s2 = LRSizer(need(DES))
+        s2.run(iters=8)
+        self.assertEqual(ch, s2.changes())
 
     def test_frozen_and_excluded(self):
         d = need(DES)
@@ -283,10 +276,9 @@ class GreedySizerTest(unittest.TestCase):
         self.assertTrue(same(m0, st['base']))
         self.assertTrue(same(m, st['final']))
         self.assertEqual(improvement(m, m0), st['gain'])
-        if DEV == 'cpu':                                                               # the contract is the CPU's
-            s2 = GreedySizer(need(DES))
-            s2.run(**self.RUN)
-            self.assertEqual(ch, s2.changes())
+        s2 = GreedySizer(need(DES))
+        s2.run(**self.RUN)
+        self.assertEqual(ch, s2.changes())
 
     def test_frozen_and_excluded(self):
         d = need(DES)

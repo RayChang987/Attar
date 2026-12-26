@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.5
+
+New in `attar.algo.opt`:
+- `DiffSizer`: gate sizing by the gradient of a smooth timing and power model, all cells together, with the arguments and the
+  acceptance of `GreedySizer`. The highest gain of the sizers on seven of eight designs, the eighth about even; best run
+  before `GreedySizer` (docs/api.md compares them). `clock=True` sizes clock buffers too, for setup.
+- `DiffSTA`: the smooth timing below it, for objectives of your own: arrivals, slews, endpoint slacks and TNS over weights of
+  the masters each cell may take, with gradients. It equals the timer at the present masters.
+- `repair_drv`: max slew and capacitance violations repaired by gate sizes, back to earlier masters or to wider drivers.
+- `GreedySizer`, `LRSizer`: two runs on a GPU give the same netlist, as on the CPU before. Results on the CPU are unchanged.
+- `d.power()` keeps the parsed functions and the library's data for the next call: 2 to 20 %
+  less time for the power after a resize. Same values.
+- Tests: `tests/test_diff_sizing.py`, `test_caches_change_nothing` (`tests/test_drv_power.py`).
+
 ## 1.2.4
 
 New

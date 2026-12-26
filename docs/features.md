@@ -29,6 +29,8 @@ function arguments with chosen defaults. Each checks the facts it needs and writ
 | **Buffering and cloning** | `after_fp` | `d.edit()` | `insert_buffer`, `clone`, `add_cell`, `add_net`, `connect`, `move`, `remove_cell`, applied as one batch |
 | **Greedy sizing** | `after_fp` | `algo.opt.GreedySizer` | sizes and threshold voltages for setup TNS and power, in batches kept only when the timer and the power model measure a gain; cells stay where they are and grow into free sites only ([API](api.md#attaralgoopt)) |
 | **LR sizing** | `after_fp` | `algo.opt.LRSizer` | Lagrangian-relaxation gate sizing: each cell weighs all its masters at once by the TNS cost of every delay they change; kept and measured as greedy sizing ([API](api.md#attaralgoopt)) |
+| **Differentiable sizing** | `after_fp` | `algo.opt.DiffSizer`, `algo.opt.DiffSTA` | all cells choose their masters together, by the gradient of a smooth timing and power model through the whole design; kept and measured as greedy sizing. The timing model alone takes objectives of your own ([API](api.md#attaralgoopt)) |
+| **DRV repair by sizes** | `after_fp` | `algo.opt.repair_drv` | max slew and capacitance violations: resized cells back to their masters, or wider drivers, in batches the timer confirms |
 | **Buffers on free sites** | `after_fp` | `algo.opt.buffer_heavy_nets`, `algo.opt.isolate_noncritical` | splits heavily loaded nets, or takes the sinks with slack to spare off a critical driver; each buffer goes to the nearest free site, no other cell moves |
 | **Debuffering** | `after_fp` | `d.debuffer()` | removes buffers and double inversions, as OpenROAD's `remove_buffers` |
 
