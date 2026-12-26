@@ -4,8 +4,8 @@ pull it or near where it stands. No other cell moves, and none changes.
 The cells are taken one by one, the least slack first. Every free spot around three points (the mean of its nets' other pins,
 weighted by how negative the nets' slacks are; half the way there; its place) is timed. For the ranking the pessimism of
 common clock paths stays in, since taking it out is a large part of a timing run; the best few spots are then measured in
-full. A move stays only when the objective rises and no max slew or
-capacitance violation is added.
+full. A move stays only when the objective rises and slew plus
+capacitance violations do not increase.
 
   stats = relocate_critical(d)          # the moves are in d.pos and d.orient already"""
 import time

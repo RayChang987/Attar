@@ -6,7 +6,7 @@ their clock later, by delay buffers in front of their clock pins.
                    violating endpoint whose worst path it launches; the step halves when TNS does not rise.
 2. useful_skew     registers of one clock net with similar shifts, close to each other, share a buffer on free sites. Each
                    buffer is tried with every master, measured by the timer on the real clock tree, and stays only when the
-                   objective rises, no max slew or capacitance violation is added, and hold stays within hold_loss.
+                   objective rises, slew plus capacitance violations do not increase, and hold stays within hold_loss.
 
 Hold. A later capture clock costs hold slack, picosecond for picosecond. The rule: neither the total negative hold slack nor
 the worst hold slack may ever be more than hold_loss ps worse than when the call began. 0, the default: hold gets no worse;
