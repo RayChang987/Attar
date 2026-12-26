@@ -276,6 +276,7 @@ looked at by `useful_skew` only.
 | `useful_skew(d, masters=None, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, hold_loss=0.0, bound=100.0, min_shift=3.0, bin_width=6.0, group=8, rounds=2, base=None, time_limit=None, log=None)` | delay buffers on the clock pins of late registers, on a clock tree timed as built; `([Buffer], stats)`. Each stays only when it is measured to pay; hold gets at most `hold_loss` ps worse (`None`: hold is not looked at) |
 | `schedule_skew(d, bound=100.0, step=5.0, iters=150, min_step=0.5, hold_loss=0.0, log=None)` | how much later each register's clock should come: `(clock pins, shifts in ps, stats)`; the design does not change |
 | `relocate_critical(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, displacement_weight=0.0, origin=None, frozen=None, max_cells=200, rounds=2, max_rows=2, verify=2, base=None, time_limit=None, log=None)` | critical cells one by one to the free spot that is measured best; clock network, registers, fixed cells and macros stay |
+| `attar.netlist.mark_clock_nets(d, nets)` | mark nets USE CLOCK, as `useful_skew` and `algo.cts` do with theirs: edits leave them alone, `d.export` writes it; the next `timing()` builds the timer again |
 | `RowSpace(d, skip=())` | the rows' free space: `room`, `fits(cell, width)`, `resize(cell, width)`, `find(x, y, width)`, `spots(x, y, width)`, `occupy(row, x, width, cell=-1)`, `release(cell)` |
 | `place_cells(d, cells, targets=None, max_rows=40)` | cells one row high onto the nearest free sites; no other cell moves |
 

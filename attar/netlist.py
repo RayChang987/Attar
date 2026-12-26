@@ -728,6 +728,7 @@ def mark_clock_nets(d, nets):
     gives those without a register clock RC (OpenROAD's estimate_parasitics)."""
     if not len(nets):
         return
+    d._netlist_changed('nets were marked as clock nets')
     attrs = d.names.setdefault('net_attrs', {'default': '', 'except': {}})['except']
     for n in nets:
         d.raw['n_flags'][n] |= N_CLOCK

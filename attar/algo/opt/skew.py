@@ -74,7 +74,9 @@ def schedule_skew(d, bound=100.0, step=5.0, iters=150, min_step=0.5, hold_loss=0
     stats). The design does not change. stats: 'registers', 'tns' with every clock arrival held where it is, 'tns_shifted'
     with the shifts, 'runs' of the timer. hold_loss: the module's rule, against the hold slacks at no shift. Clocks held
     by pin latencies have no pessimism removal, so these slacks are lower than d.timing()'s.
-    bound, step, iters and min_step (ps) were not tuned."""
+    bound, step, iters and min_step (ps) were not tuned.
+    Time: a timing of the design a run, 2 x iters runs at most: 1.6 s for 11 on ICCAD 2025 des (2.5k cells), 9 s for 32 on
+    aes (4.8k), 22 s for 22 on fpu (22k), on a CPU with 2 threads."""
     d.require('sta')
     res = d.timing()
     T = res.timer
@@ -148,8 +150,8 @@ def _groups(d, pins, shift, min_shift, bin_width, group):
     xy = d.pin_pos().detach().double().cpu().numpy()[pins]
     keys = np.stack([net[sel], np.round(shift[sel] / bin_width).astype(np.int64)], 1)
     out = []
-    for key in np.unique(keys, axis=0):
-        m = sel[(keys == key).all(1)]
+    _, inv, count = np.unique(keys, axis=0, return_inverse=True, return_counts=True)
+    for m in np.split(sel[np.argsort(inv.ravel(), kind='stable')], np.cumsum(count)[:-1]) if len(sel) else ():
         lab = _kmeans(xy[m], int(np.ceil(len(m) / group)))
         for j in np.unique(lab):
             g = m[lab == j]
