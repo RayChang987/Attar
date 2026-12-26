@@ -92,6 +92,30 @@ class ChangelistTest(unittest.TestCase):
         s = S.score({'tns': -50.0, 'power': 1.5, 'hpwl': 11.0, 'D': 0.2}, base)
         self.assertAlmostEqual(s['S30'], 1000 * (0.5 + 0.25 - 0.1) - 50 * 0.2)
 
+    def test_a_marked_clock_net(self):
+        """A buffer on a net marked USE CLOCK: read from the files, the design times as the one that was edited."""
+        from attar.algo.opt import buffer_heavy_nets
+        from attar.io.distill import N_CLOCK
+        from attar.netlist import mark_clock_nets
+        need(DES)
+
+        def load():
+            d = need(DES)
+            mark_clock_nets(d, [int(k) for k in d.edit().clock_nets()])
+            return d
+        d, d2 = load(), load()
+        first = S.masters(d)
+        made = buffer_heavy_nets(d, BUF, min_load=5.0, group=8, clock=True)
+        inserts = [('insert_buffer', b.loads, b.master, [b.cell], [b.net]) for b in made]
+        with tempfile.TemporaryDirectory() as out:
+            S.write_solution(d, inserts, first, out, 'des')
+            S.read_solution(d2, *S.files(out, 'des'))
+        marked = [int(((x.raw['n_flags'] & N_CLOCK) != 0).sum()) for x in (d, d2)]
+        self.assertGreater(marked[0], 1)
+        self.assertEqual(marked[0], marked[1])
+        a, b = S.metrics(d), S.metrics(d2)
+        self.assertEqual({k: a[k] for k in ('tns', 'ths', 'hpwl')}, {k: b[k] for k in ('tns', 'ths', 'hpwl')})
+
     def test_displacement_and_an_overlap(self):
         """One cell moved onto its neighbour: D by hand, and the solution counts as illegal."""
         d = need(DES)

@@ -29,7 +29,8 @@ import torch
 
 import attar
 from attar.algo.opt import measure
-from attar.netlist import D_OUT, _single_input
+from attar.io.distill import N_CLOCK
+from attar.netlist import D_OUT, _single_input, mark_clock_nets
 
 DESIGNS = ['ac97_top', 'aes', 'aes_cipher_top', 'ariane', 'des', 'des3', 'fpu', 'mc_top', 'mempool_tile_wrap',
            'netcard_fast', 'NV_NVDLA_partition_c', 'pci_bridge32', 'tv80s']
@@ -70,7 +71,8 @@ def parse_changelist(text):
 
 
 def _insert(d, e, cmd):
-    """One insert command into the edit e; ValueError, KeyError or IndexError when it is illegal."""
+    """One insert command into the edit e: (the net it splits, its new nets). ValueError, KeyError or IndexError when it is
+    illegal."""
     kind, loads, master, cells, nets = cmd
     pins, pair = _single_input(d, master), kind == 'inverter_pair'
     if pins is None or bool(pins[2]) != pair or len(cells) != 1 + pair or len(nets) not in ((0, 2) if pair else (1, )):
@@ -79,15 +81,18 @@ def _insert(d, e, cmd):
     on = {e._pin_net(p) for p in at}
     if len(on) != 1 or any(e._pin_dir(p) == D_OUT for p in at):
         raise ValueError('not the loads of one net')
-    net = on.pop()
+    source = net = on.pop()
+    made = []
     xy = (d.pin_pos()[torch.as_tensor(at, device=d.device)].mean(0) - e._master_size(master) / 2).tolist()
     for k, name in enumerate(cells):                                    # (the DEF places it later)
         c = e.add_cell(master, xy, name=name)
         new = e.add_net(nets[k] if nets else None)
         e.connect(c, pins[0], net)
         e.connect(c, pins[1], new)
+        made.append(new)
         net = new
     e.move(at, net)
+    return source, made
 
 
 def apply_changelist(d, cmds):
@@ -116,8 +121,13 @@ def apply_changelist(d, cmds):
     def insert(cmds):
         try:
             with d.edit() as e:
-                for cmd in cmds:
-                    _insert(d, e, cmd)
+                split = [_insert(d, e, cmd) for cmd in cmds]
+            # behind a buffer on a net marked USE CLOCK the new net is marked too, as the engines do: the timer looks at it
+            clock = set()
+            for net, new in split:
+                if net in clock or d.raw['n_flags'][net] & N_CLOCK:
+                    clock.update(new)
+            mark_clock_nets(d, sorted(clock))
             st['inserted'] += sum(len(cmd[3]) for cmd in cmds)
         except (KeyError, ValueError, IndexError) as why:
             if len(cmds) == 1:
