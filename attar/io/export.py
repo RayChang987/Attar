@@ -130,9 +130,10 @@ def net_names(d, frame=None):
         path = os.path.join(d.path, 'frame.def.gz')
         if not os.path.exists(path):
             return names
-        with gzip.open(path, 'rt') as f:
-            frame = f.read()
-    source = {p: n for _, p, n in _port_lines(frame.splitlines())}
+        with gzip.open(path, 'rt') as f:                        # (read up to the end of its PINS)
+            source = {p: n for _, p, n in _port_lines(f)}
+    else:
+        source = {p: n for _, p, n in _port_lines(frame.splitlines())}
     moved = [(p, k) for p, k in ports if p != names[k] and source.get(p, names[k]) != names[k]]
     if not moved:
         return names
