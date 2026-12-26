@@ -253,9 +253,9 @@ Each engine checks its facts first and writes its answer back into the design (`
 ## attar.algo.opt
 
 Timing optimization of a placed design with a cell library: `from attar.algo.opt import GreedySizer, ...`. Only
-`relocate_critical` moves cells; what it moves, what grows or is inserted takes free sites, so rows stay free of
+`relocate_critical` and `place_cells` move cells; what they move, what grows or is inserted takes free sites, so rows stay free of
 overlaps. The engines are judged by the timer, the design rules and the power model of `attar.eval`; hold slack is
-looked at by `useful_skew` only.
+looked at by `useful_skew` and `schedule_skew` only.
 
 | function | what |
 | --- | --- |
@@ -265,9 +265,9 @@ looked at by `useful_skew` only.
 | `LRSizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, tau=3.0, sigma=1.5, margin=3.0, tau_up=3.0, margin_up=5.0, trust=0.25, trust_abs=5.0, log=None)` | gate sizing by Lagrangian relaxation: every cell rates all masters of its class at once by what they cost in TNS and power, and many cells change together; kept, `.changes()` and arguments as `GreedySizer`. `.run(iters=60, batch=None, time_limit=None, eps=1e-3, patience=6, base=None)` |
 | `DiffSizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, clock=False, steps=100, lr=0.3, t0=1.0, t1=0.05, keep=0.9, prox=2.0, tau=2.0, tau_tns=2.0, limit_weight=1.0, internal=0.5, log=None)` | differentiable gate sizing: every cell holds a softmax over its masters, and Adam lowers a smooth model of TNS, power and the limits for all cells together; kept, `.changes()` and arguments as `GreedySizer`. `clock=True` sizes clock buffers too, for setup only. `.run(rounds=8, time_limit=None, min_gain=1e-5, base=None)` |
 | `DiffSTA(d, res=None, exclude=(), dont_use=False, frozen=None, clock=False, tables=None, space=None)` | the smooth timing model below it, for objectives of your own: `.start` (cells, candidates) one-hot weights of the present masters, `.allowed`; `.forward(W, tau=0)` -> arrival, slew, change of load; `.slack(arrival, slew)`, `.tns(arrival, slew, tau=0)`; `.value_and_grad(W, f, tau=0)` with `f(W, arrival, slew, load)` in torch; `.one_hot(choice)`. It equals the timer at the present masters and predicts the change elsewhere |
-| `repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=None, trials=60, log=None)` | max slew and capacitance violations repaired by gate sizes: a cell goes back to its master in `start` (a copy of `d.raw['c_master']`) or the driver takes a wider one; a batch stays only when the violations get fewer. Does not look at slack or power. Returns `{'before', 'after', 'restored', 'upsized', 'trials'}` |
-| `tns_multipliers(res, tau=3.0, sigma=1.5, margin=3.0, split=True)` | what a ps of delay costs in TNS, from a timing result: `Multipliers(pin, cell_arc, launch_arc)`, by pin and by arc of `res.graph()` |
-| `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations), `hpwl` (um), `power`, `leakage` (W) |
+| `repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=None, trials=60, log=None)` | max slew and capacitance violations repaired by gate sizes: a cell goes back to its master in `start` (a copy of `d.raw['c_master']`) or the driver takes a wider one; a batch stays only when the violations get fewer, or as many with less excess. Does not look at slack or power. Returns `{'before', 'after', 'restored', 'upsized', 'trials'}` |
+| `tns_multipliers(res, tau=3.0, sigma=1.5, margin=3.0, split=True, graph=None, delay=None)` | what a ps of delay costs in TNS, from a timing result: `Multipliers(pin, cell_arc, launch_arc)`, by pin and by arc of `res.graph()` |
+| `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`, the second `None` with `power=False`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations), `hpwl` (um), `power`, `leakage` (W) |
 | `improvement(m, base, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0)` | the default objective: the weighted sum of the relative improvements |
 | `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
 | `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
@@ -277,7 +277,7 @@ looked at by `useful_skew` only.
 | `schedule_skew(d, bound=100.0, step=5.0, iters=150, min_step=0.5, hold_loss=0.0, log=None)` | how much later each register's clock should come: `(clock pins, shifts in ps, stats)`; the design does not change |
 | `relocate_critical(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, displacement_weight=0.0, origin=None, frozen=None, max_cells=200, rounds=2, max_rows=2, verify=2, base=None, time_limit=None, log=None)` | critical cells one by one to the free spot that is measured best; clock network, registers, fixed cells and macros stay |
 | `attar.netlist.mark_clock_nets(d, nets)` | mark nets USE CLOCK, as `useful_skew` and `algo.cts` do with theirs: edits leave them alone, `d.export` writes it; the next `timing()` builds the timer again |
-| `RowSpace(d, skip=())` | the rows' free space: `room`, `fits(cell, width)`, `resize(cell, width)`, `find(x, y, width)`, `spots(x, y, width)`, `occupy(row, x, width, cell=-1)`, `release(cell)` |
+| `RowSpace(d, skip=())` | the rows' free space: `room`, `fits(c, w)`, `resize(c, w)`, `find(x, y, w, max_rows=40)`, `spots(x, y, w, max_rows=2, per_row=2)`, `occupy(r, x, w, cell=-1)`, `release(cell)`; `c`: a cell, `w`: a width, `r`: a row |
 | `place_cells(d, cells, targets=None, max_rows=40)` | cells one row high onto the nearest free sites; no other cell moves |
 
 ```python

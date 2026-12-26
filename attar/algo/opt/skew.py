@@ -72,8 +72,10 @@ def _launching(paths, launch):
 def schedule_skew(d, bound=100.0, step=5.0, iters=150, min_step=0.5, hold_loss=0.0, log=None):
     """How much later each register's clock should arrive (module doc): (clock pins (n,), shift (n,) in ps, 0 .. bound,
     stats). The design does not change. stats: 'registers', 'tns' with every clock arrival held where it is, 'tns_shifted'
-    with the shifts, 'runs' of the timer. hold_loss: the module's rule, against the hold slacks at no shift. Clocks held
-    by pin latencies have no pessimism removal, so these slacks are lower than d.timing()'s.
+    with the shifts, 'runs' of the timer. hold_loss: the module's rule, against the hold slacks at no shift; unless it is
+    None, a register also moves by no more than the hold slack at its data pins, however large hold_loss is: room of
+    hold_loss there gave more on des at 300 and 1000 ps and less at 100. Clocks held by pin latencies have no pessimism
+    removal, so these slacks are lower than d.timing()'s.
     bound, step, iters and min_step (ps) were not tuned.
     Time: a timing of the design a run, 2 x iters runs at most: 1.6 s for 11 on ICCAD 2025 des (2.5k cells), 9 s for 32 on
     aes (4.8k), 22 s for 22 on fpu (22k), on a CPU with 2 threads."""
@@ -223,7 +225,7 @@ def useful_skew(d, masters=None, tns_weight=1.0, power_weight=1.0, hpwl_weight=1
     """Delay buffers on the clock pins of late registers (module doc), as long as each one pays: ([Buffer], stats); the
     buffers are in the design. No other cell moves, and no buffer that is there changes. This is the only engine here that
     edits clock nets, and it needs a clock tree that is timed as built: with an ideal clock it finds no register and
-    returns [].
+    inserts nothing.
 
     masters: the delay buffers to try (default: the library's buffers up to twice as wide as its narrowest).
     tns_weight, power_weight, hpwl_weight, objective, base: as GreedySizer and its run(); hold_loss (ps): the module's rule;

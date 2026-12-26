@@ -114,6 +114,15 @@ class SkewTest(unittest.TestCase):
         for c in clocks.values():
             c['period'] *= 0.7
         d.set_timing(clocks=clocks)
+        with tempfile.TemporaryDirectory() as t:                             # refused buffers: the same nets are written
+            nets = []
+            for k in range(2):
+                d.export(t + '/%d.def' % k)
+                nets.append({n: (sorted(p), a) for n, p, a in read_def(t + '/%d.def' % k)['nets']})
+                if not k:
+                    made, st = useful_skew(d, hold_loss=None, rounds=1, objective=lambda m, base: 0.0)
+        self.assertGreater(st['rounds'][0]['tried'], 0)
+        self.assertEqual((made, nets[0]), ([], nets[1]))
         made, st = useful_skew(d, hold_loss=None, rounds=1, objective=lambda m, base: (m['tns'] - base['tns']) / 100)
         self.assertGreater(len(made), 0)
         nets = [d.names['nets'].index(b.net) for b in made]
