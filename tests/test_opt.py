@@ -3,13 +3,14 @@ on a design loaded anew, so by a new timer and power model."""
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 import torch
 
 from common import BOOKSHELF, DEV, MACRO_DESIGNS, SMALL, attar, broken, need
 from attar import algo, netlist
-from attar.algo.opt import (GreedySizer, LRSizer, Plan, RowSpace, buffer_heavy_nets, improvement,
+from attar.algo.opt import (GreedySizer, LRSizer, Plan, RowSpace, buffer_heavy_nets, choose_isolation, improvement,
                             insert_plans, isolate_noncritical, isolation_plans, measure, place_cells, tns_multipliers)
 from attar.facts import MissingFacts
 
@@ -174,7 +175,55 @@ class BufferingTest(unittest.TestCase):
         for m in ('INVx1_ASAP7_75t_SL', 'no_such_cell'):
             with self.assertRaises(ValueError):
                 insert_plans(d, [plan(a)], m)
+        tall = d.edit()._master_size(BUF) * torch.tensor([1.0, 2.0], device=d.device)
+        with mock.patch.object(netlist.Edit, '_master_size', return_value=tall), self.assertRaisesRegex(ValueError, 'one row'):
+            insert_plans(d, [plan(a)], BUF)                      # two rows high: it would lie on the cells of the next row
         self.assertEqual(len(d.pos), len(need(DES).pos))
+
+
+class ChooseIsolationTest(unittest.TestCase):
+    SETTINGS = [dict(master=BUF, margin=30.0, min_fanout=4), dict(master=BUF, margin=80.0, group=20, min_fanout=4)]
+
+    def test_plans_are_what_was_measured(self):
+        """The plans of the best share give its metrics again, legally; plans of two settings go into one edit."""
+        plans, st = choose_isolation(lambda: need(DES), self.SETTINGS, objective=lambda m, base: m['hpwl'] - base['hpwl'])
+        self.assertGreater(len(plans), 0)                        # (an objective that any buffer raises)
+        self.assertEqual(st['gain'], max(g for _, g, _ in st['trials']))
+        d = need(DES)
+        n0 = len(d.pos)
+        made = insert_plans(d, plans)
+        self.assertEqual([b.master for b in made], [p.master for p in plans][:len(made)])
+        self.assertEqual(len(d.pos), n0 + len(made))
+        self.assertTrue(same(measure(d)[2], st['final']))
+        self.assertEqual(netlist.check(d), [])
+        self.assertEqual(broken(d), {})
+        again, st2 = choose_isolation(lambda: need(DES), self.SETTINGS, objective=lambda m, base: m['hpwl'] - base['hpwl'])
+        if DEV == 'cpu':
+            self.assertEqual((plans, st), (again, st2))
+
+    def test_nothing_when_nothing_helps(self):
+        plans, st = choose_isolation(lambda: need(DES), self.SETTINGS[:1], shares=(1.0, ), objective=lambda m, base: 0.0)
+        self.assertEqual((plans, st['gain'], st['final']), ([], 0.0, st['base']))
+        self.assertEqual(choose_isolation(lambda: need(DES), [dict(master=BUF, margin=1e6)])[0], [])
+
+    def test_a_setting_without_nets_or_room(self):
+        """A setting that finds no net leaves the others as they are; so does one whose buffers find no free spot."""
+        score = lambda m, base: m['hpwl'] - base['hpwl']  # noqa: E731
+        none = dict(master=BUF, margin=1e6)
+        plans, st = choose_isolation(lambda: need(DES), [self.SETTINGS[0]], objective=score)
+        more, st2 = choose_isolation(lambda: need(DES), [none, self.SETTINGS[0]], objective=score)
+        self.assertEqual(st2['trials'][0], (0, 0.0, st2['base']))
+        if DEV == 'cpu':
+            self.assertEqual((plans, st['trials']), (more, st2['trials'][1:]))
+        with mock.patch.object(RowSpace, 'find', return_value=None):
+            plans, st = choose_isolation(lambda: need(DES), self.SETTINGS, objective=score)
+        self.assertEqual((plans, st['gain']), ([], 0.0))
+
+    def test_a_plan_needs_a_master(self):
+        d = need(DES)
+        drv = isolation_plans(d, d.timing(), margin=30.0, min_fanout=4)
+        with self.assertRaises(ValueError):
+            insert_plans(d, next(iter(drv.values())))
 
 
 class LRSizerTest(unittest.TestCase):

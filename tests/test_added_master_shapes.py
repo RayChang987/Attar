@@ -62,6 +62,11 @@ class AddedMasters(unittest.TestCase):
             warnings.simplefilter('error', UserWarning)
             self.assertTrue(same(ref, inputs()))
         self.assertIs(R.with_added_masters(d, t), t)               # (nothing added: the fact as it is)
+        m = next(m for m in drop if any(p is None for _l, _r, p in sh[n['masters'][m]]))
+        own, n['master_pins'][m] = n['master_pins'][m], []         # a master without pins blocks its tracks too
+        self.addCleanup(n['master_pins'].__setitem__, m, own)
+        got = R.with_added_masters(d, cut)
+        self.assertEqual(int(got['rm_obs'][got['rm_master'] == m].sum()), int(t['rm_obs'][t['rm_master'] == m].sum()))
 
     def test_shapes_read_from_the_libraries_are_those_of_the_fact(self):
         d = need(MEDIUM)

@@ -472,6 +472,8 @@ both runs. Critical nets still climb, and the others keep fewer vias. On 30 desi
 | 1 | +2.62% / +0.53% | x0.813 / x0.816 | x0.759 / x0.767 | +0.04% / +0.50% |
 | 2 | +2.59% / +0.53% | x0.817 / x0.820 | x0.758 / x0.766 | +0.04% / +0.46% |
 
+Means over the three seeds at 2.5: vias +0.5%, wirelength +0.5%, WNS x0.82, TNS x0.77 (the figures of the feature list).
+
 Code 1.2.2. WNS and TNS are geometric means over 29 of the 30: asap7 riscv32i closes timing (WNS -10 ps to 0), so it has no
 ratio. (Up to 1.2.1 this page and the feature list counted it as 0.001, which gave x0.66 and x0.61.)
 

@@ -294,7 +294,8 @@ class GreedySizer(Sizer):
     """See the module doc. tns_weight, power_weight, hpwl_weight: the weights of improvement(). objective: a function
     (metrics, base metrics) -> float to judge batches by instead (higher is better; metrics as measure() gives them);
     the weights then still say what the moves are picked for. exclude: masters never chosen; dont_use: allow the
-    library's dont_use cells; frozen: bool mask of cells never resized. Cells of the clock network are not resized.
+    library's dont_use cells; frozen: bool mask of cells never resized. Cells of the clock network are not resized;
+    a cell with a fixed location is, to masters no wider than its own (frozen keeps it as it is).
 
     Tuned defaults, kept for all designs. slew_weight: the share of a cell's output slew change charged as delay.
     drv_weight: the factor on the fanin driver's delay change, fitted to the measured TNS change of single moves on ICCAD

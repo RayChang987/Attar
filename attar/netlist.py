@@ -723,6 +723,19 @@ def check(d):
     return out
 
 
+def mark_clock_nets(d, nets):
+    """Mark nets as clock nets, as the source does with USE CLOCK: edits leave them alone, d.export writes it, and the timer
+    gives those without a register clock RC (OpenROAD's estimate_parasitics)."""
+    if not len(nets):
+        return
+    d._netlist_changed('nets were marked as clock nets')
+    attrs = d.names.setdefault('net_attrs', {'default': '', 'except': {}})['except']
+    for n in nets:
+        d.raw['n_flags'][n] |= N_CLOCK
+        attrs[str(n)] = ' + USE CLOCK'
+    d.n_flags[torch.as_tensor(nets, device=d.device)] |= N_CLOCK
+
+
 def debuffer(d, buffers=True, inverters=True):
     """Remove the netlist's buffers and double inversions, as OpenROAD's remove_buffers does for buffers (rsz): a
     buffer's output net joins its input net and the buffer goes; an inverter whose input an inverter drives has its
