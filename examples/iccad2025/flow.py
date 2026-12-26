@@ -34,8 +34,10 @@ from score import DESIGNS, evaluate, files, load, report
 
 STAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stage.py')
 # name: (stage, its arguments, share of the time left that its engines may take)
-STEPS = {'buffers': ('buffers', [], 0.25), 'diff': ('diff', [], 0.25), 'diff-fresh': ('diff', ['--fresh'], 0.25),
-         'skew': ('skew', [], 0.25), 'skew-coarse': ('skew', ['--group', '64'], 0.25), 'greedy': ('greedy', [], 0.25), 'greedy-own': ('greedy', ['--own-base'], 0.25),
+STEPS = {'buffers': ('buffers', [], 0.25),
+         'diff': ('diff', [], 0.25), 'diff-fresh': ('diff', ['--fresh'], 0.25),
+         'skew': ('skew', [], 0.25), 'skew-coarse': ('skew', ['--group', '64'], 0.25),
+         'greedy': ('greedy', [], 0.25), 'greedy-own': ('greedy', ['--own-base'], 0.25),
          'relocate': ('relocate', [], 0.25)}
 # The first skew step delays registers in large groups: most of the gain for a third of the trials. Later ones are finer.
 HEADS = {'skew-first': ['skew-coarse', 'buffers'], 'size-first': ['diff', 'skew-coarse', 'buffers']}
