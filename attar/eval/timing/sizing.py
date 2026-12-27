@@ -81,6 +81,8 @@ def resize(d, cells, masters, check=True):
     masters = [masters] * len(idx) if isinstance(masters, str) else list(masters)
     if len(masters) != len(idx):
         raise ValueError('%d cells but %d masters' % (len(idx), len(masters)))
+    if not idx:
+        return []
     a, n = d.raw, d.names
     a['c_master'] = a['c_master'].copy(); a['p_mpin'] = a['p_mpin'].copy()
     mid = {m: i for i, m in enumerate(n['masters'])}
