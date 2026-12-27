@@ -272,7 +272,7 @@ looked at by `useful_skew` and `schedule_skew` only.
 | `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None, clock=False)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
 | `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None, clock=False)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
 | `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16, clock=False)`, `insert_plans(d, plans, master=None, clock=False)` | the plans of the latter, `{driver pin: [Plan(loads, xy, master)]}`; any plans put into the netlist, one buffer each; `master`: for plans that name none |
-| `choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, log=None)` | tries settings of `isolate_noncritical` on designs from `build()`, each on all its nets and then net by net, and returns `(plans, stats)` of what measured best; `[]` when nothing helps |
+| `choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, log=None)` | tries settings of `isolate_noncritical` on designs from `build()`, each on all its nets and then net by net, and returns `(plans, stats)` of what measured best; `[]` when nothing helps. Insert them with `insert_plans(d, plans)`, and with `clock=True` there too when a setting has it |
 | `useful_skew(d, masters=None, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, hold_loss=0.0, bound=100.0, min_shift=3.0, bin_width=6.0, group=8, rounds=2, base=None, time_limit=None, log=None)` | delay buffers on the clock pins of late registers, on a clock tree timed as built; `([Buffer], stats)`. Each stays only when it is measured to pay; hold gets at most `hold_loss` ps worse (`None`: hold is not looked at) |
 | `schedule_skew(d, bound=100.0, step=5.0, iters=150, min_step=0.5, hold_loss=0.0, log=None)` | how much later each register's clock should come: `(clock pins, shifts in ps, stats)`; the design does not change |
 | `relocate_critical(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, displacement_weight=0.0, origin=None, frozen=None, max_cells=200, rounds=2, max_rows=2, verify=2, base=None, time_limit=None, log=None)` | critical cells one by one to the free spot that is measured best; clock network, registers, fixed cells and macros stay |
@@ -333,7 +333,7 @@ ariane (`min_load=30`). Clustering also grows with the square of the sinks of on
 `buffer_heavy_nets(clock=True)` splits clock nets too. It is for a clock net that has no tree at all, as in
 iccad2025/netcard_fast, where one driver has 84,025 registers and nearly every pin breaks its max slew. There 858 buffers
 (`BUFx4_ASAP7_75t_SL`, `min_load=150`, `group=100`) take TNS from -345.6 us to 0, total power from 1.67 to 0.067 W, and max slew
-violations from 84,028 to 191. Total negative hold slack goes from -1,513 us to -0.79 us and the worst from -36.5 to -0.44 ns:
+violations from 84,028 to 191, in 50 s on a CPU with 2 threads. Total negative hold slack goes from -1,513 us to -0.79 us and the worst from -36.5 to -0.44 ns:
 better, but 13,746 of 84,733 endpoints still fail hold. It balances nothing, so measure hold on your design; `algo.cts` builds a
 tree.
 

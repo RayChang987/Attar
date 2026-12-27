@@ -133,10 +133,7 @@ def insert_plans(d, plans, master=None, clock=False):
     (clock=True allows those); no two plans may share a load. Returns [Buffer].
     Time: a RowSpace, then a search of the rows near each point: 0.07 s for 48 buffers on ICCAD 2025 fpu (22k cells), 0.2 s
     for 15 on ariane (106k), on a CPU with 2 threads."""
-    return _buffers(d, insert(d, plans, master, clock=clock)[1], master)
-
-
-def _buffers(d, made, master):
+    made = insert(d, plans, master, clock=clock)[1]
     return [Buffer(d.names['cells'][c], d.names['nets'][n], p.master or master, p.loads) for c, n, p in made]
 
 
@@ -167,7 +164,7 @@ def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, m
             sinks = N.sinks(p)
             if len(sinks) > group:                                       # (one cluster: the same load behind a buffer)
                 plans += N.plans(sinks, group, seed=rnd)
-        new = _buffers(d, insert(d, plans, master, clock=clock)[1], master)
+        new = insert_plans(d, plans, master, clock=clock)
         if not new:
             break
         out += new

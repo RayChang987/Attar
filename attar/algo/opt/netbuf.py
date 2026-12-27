@@ -78,9 +78,9 @@ def choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1
     1 + len(settings) + len(shares) times at most and none of these is changed for the caller. settings: [dict(master=,
     margin=, group=, min_fanout=)], the arguments of isolate_noncritical (master is needed). The weights and objective:
     as GreedySizer; the nets are rated by the weights, the shares measured by the objective.
-    Returns (plans, stats): plans for insert_plans(d, plans), [] when no trial gains or each adds a max slew or
-    capacitance violation; stats: 'base' and 'final' metrics, 'gain', 'nets' (with a promising setting) and 'trials',
-    [(nets, gain, metrics)] of the settings, then of the shares.
+    Returns (plans, stats): plans for insert_plans(d, plans), with clock=True there too when a setting has it; [] when no
+    trial gains or each adds a max slew or capacitance violation; stats: 'base' and 'final' metrics, 'gain', 'nets' (with
+    a promising setting) and 'trials', [(nets, gain, metrics)] of the settings, then of the shares.
 
     Deterministic, bit for bit, on the CPU. Time: loading, timing and power of a design per setting and share;
     20 s for six settings on iccad2025/fpu (22k cells, CPU, 2 threads), where it gains 0.50; on five smaller ICCAD 2025
