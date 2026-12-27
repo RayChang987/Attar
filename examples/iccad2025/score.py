@@ -179,12 +179,14 @@ def read_solution(d, changelist, sol_def):
 def write_solution(d, inserts, original, directory, design):
     """Write d as a solution. inserts: the insert commands that made its new cells, in order; original: the names of the
     masters of the cells of the design as given (masters(d) before the first change). A new cell gets its present master in
-    its insert command, since size_cell must not name it."""
+    its insert command, since size_cell must not name it; the two inverters of a pair must have the same one."""
     os.makedirs(directory, exist_ok=True)
     changelist, sol_def = files(directory, design)
     now, index = masters(d), {name: c for c, name in enumerate(d.names['cells'])}
     with open(changelist, 'w') as f:
         for kind, loads, _, cells, nets in inserts:
+            if len({now[index[c]] for c in cells}) > 1:
+                raise ValueError('the inverters %s have two masters, their insert command takes one' % ' and '.join(cells))
             wrap = (lambda x: '{%s}' % ' '.join(x)) if kind == 'inverter_pair' else (lambda x: x[0])
             f.write('insert_buffer %s{%s} %s %s %s\n' % ('-inverter_pairs ' if kind == 'inverter_pair' else '', ' '.join(loads),
                                                         now[index[cells[0]]], wrap(cells), wrap(nets)))

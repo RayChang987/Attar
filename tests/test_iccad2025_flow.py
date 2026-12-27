@@ -94,6 +94,10 @@ class ChangelistTest(unittest.TestCase):
             self.assertEqual(([x[3] for x in inserts], len(st['skipped'])), ([['new1'], ['new2'], ['new3', 'new4']], 1))
             S.write_solution(again, inserts, first, t, 'des')
             self.assertEqual(S.evaluate('des', log, sol_def, str(again.device))['applied']['skipped'], 0)
+            cell = int(again.cell_index(['new4'])[0])                       # one inverter of the pair with a master of its own
+            again.resize([cell], [next(m for m in again.equivalents(cell) if m != INV)], check=False)
+            with self.assertRaisesRegex(ValueError, 'new3 and new4'):
+                S.write_solution(again, inserts, first, t, 'des')
 
     def test_score(self):
         base = {'tns': -100.0, 'power': 2.0, 'hpwl': 10.0, 'D': 0.0}
