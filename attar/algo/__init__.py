@@ -17,6 +17,7 @@ Each engine requires facts, works on the tensors, and writes its answer back int
                  over L / Z paths, negotiated rip-up and reroute, a maze stage); much less overflow and fewer vias
                  than the OpenROAD-aligned evaluation router; returns (routes, stats); d.global_route(engine='cugr')
                  (attar/algo/cugr.py); timing-driven with d.global_route(timing=True) (attar/algo/tdgr.py)
+Timing optimization (gate sizing, buffers on free sites) is the subpackage attar.algo.opt.
 """
 from .floorplan import make_die, place_io, place_macros
 from .flow import floorplan, place
@@ -31,7 +32,7 @@ __all__ = ['floorplan', 'make_die', 'place', 'place_io', 'place_macros', 'global
 
 
 def __getattr__(name):                      # the engines' modules named in docs/api.md, loaded on first use
-    if name in ('tdgr', 'hotspot', 'cugr_reselect'):
+    if name in ('tdgr', 'hotspot', 'cugr_reselect', 'opt'):
         import importlib
         return importlib.import_module('attar.algo.' + name)
     raise AttributeError('module %r has no attribute %r' % (__name__, name))

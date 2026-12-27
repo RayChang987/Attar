@@ -126,7 +126,7 @@ class GraphMixin:
         if 'mp_cap_min' in t:
             cap_min[ok] = t['mp_cap_min'][p_mpin[ok]]
         loads = info.get('load', {})
-        if loads:                                 # one lookup per pin (a mask per port was O(ports x pins))
+        if loads and P:                           # one lookup per pin (a mask per port was O(ports x pins))
             lv = np.full((int(p_cell.max()) + 1, 2), np.nan, np.float32)
             for c, v in loads.items():
                 if int(c) < len(lv):

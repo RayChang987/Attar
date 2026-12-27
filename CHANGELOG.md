@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.2
+
+New: `attar.algo.opt`, timing optimization of a placed design with a cell library. No cell moves; what grows or is
+inserted takes free sites. It is not imported with `attar.algo`.
+- `GreedySizer`: gate sizes and threshold voltages for setup TNS and power, in batches that stay only when the timer and
+  the power model measure a gain and slew plus capacitance violations do not increase. `measure` and `improvement`: the
+  metrics and the default objective.
+- `buffer_heavy_nets`, `isolate_noncritical`, `insert_plans`: buffers on heavily loaded nets, between a critical driver and
+  its sinks with slack to spare, or where a plan says. Clock nets are left alone.
+- `RowSpace`, `place_cells`: the rows' free space, and the nearest free sites for a cell.
+- Tests: `tests/test_opt.py`; the power taken from the timing just made: `PowerOfTheRunTest` (`tests/test_incremental.py`).
+
+Fixes
+- `pin_slack()`, `net_slack()`: a cell output that feeds another output of the same cell (a half adder's CON -> SN) did
+  not count the paths through that arc, so it and the pins before it could show too much slack: on ORFS asap7 riscv32i
+  3,948 pins by more than 1 ps, at most 11.8 ps (at the placement it loads with). Endpoint slacks, WNS and TNS were right
+  and do not change. Timing-driven global routing weighs its nets by these slacks, so its routes can change on designs
+  with such cells.
+- a netlist edit that only removes cells stopped with an error where a port has a `set_load`.
+- Tests: `test_every_pin_against_its_longest_paths` (`tests/test_reports.py`), `test_an_edit_that_only_removes_cells`
+  (`tests/test_incremental.py`).
+
+Documentation
+- `global_route(timing=True)`: its tables are measured again with this version. The old ones came from the code before the
+  1.1.1 release, and the means counted asap7 riscv32i, which closes timing, with a ratio of 0.001. Against cugr on 30 designs:
+  WNS x0.82 and TNS x0.77 (was given as x0.66 and x0.61; 29 designs, without riscv32i), 3.0x its time (was 2.3x, measured
+  at a lower via cost than the default). No code change; the `pin_slack` fix above moves these means by 0.001 at most.
+
 ## 1.2.1
 
 Fixes
@@ -22,7 +50,8 @@ Fixes
   | ami33, 0.85 | 0 of 20 | 16 |
 
   It takes longer where nothing fits, by a bounded number of moves: n100 at 0.90 0.7 to 3.7 s, n300 at 0.93 20 to 30 s.
-- Tests: `test_same_inputs_as_with_the_fact`, `test_lp_search_goes_on_where_no_single_move_lowers_the_overflow`; the LP
+- Tests: `test_same_inputs_as_with_the_fact`, `test_shapes_read_from_the_libraries_are_those_of_the_fact`,
+  `test_lp_search_goes_on_where_no_single_move_lowers_the_overflow`; the LP
   legalizer's test on n50 starts from a deterministic GP.
 
 ## 1.2.0

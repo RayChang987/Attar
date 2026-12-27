@@ -1,0 +1,17 @@
+"""Timing optimization of a placed design with a cell library: the engines that size and buffer it, and the measurements
+they judge themselves by. Nothing here is imported with attar.algo.
+
+  RowSpace, place_cells       the rows' free space: how far a cell can grow, the nearest free spot (rowspace.py)
+  GreedySizer                 batched greedy gate sizing, judged by d.timing(), d.drv() and d.power() (sizing.py)
+  measure, improvement        the metrics of a design and the default objective over them (sizing.py)
+  buffer_heavy_nets,          buffers on heavily loaded nets, and between a net's critical driver and its sinks with
+  isolate_noncritical         slack to spare, on free sites (buffering.py)
+  isolation_plans,            the plans of the latter; any plans put into the netlist (buffering.py)
+  insert_plans
+"""
+from .buffering import Buffer, Plan, buffer_heavy_nets, insert_plans, isolate_noncritical, isolation_plans
+from .rowspace import RowSpace, place_cells
+from .sizing import GreedySizer, improvement, measure
+
+__all__ = ['Buffer', 'GreedySizer', 'Plan', 'RowSpace', 'buffer_heavy_nets', 'improvement',
+           'insert_plans', 'isolate_noncritical', 'isolation_plans', 'measure', 'place_cells']

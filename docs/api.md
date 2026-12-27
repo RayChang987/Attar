@@ -66,7 +66,8 @@ when nothing violates), `worst_slack` (the signed worst setup slack), `violation
 
 `summary()`, `report(endpoints=10, path=True, file=None)`, `path(endpoint=None)`, `endpoint_slacks()`,
 `pin_names(pins)`; `pin_slack()`, `net_slack()` (every pin's and net's setup
-slack); `critical_paths(endpoints=None, violating=True, max_paths=None)` (the worst path into many endpoints at
+slack; with propagated clocks without the per-path clock reconvergence credit, so a pin's can be below OpenSTA's by up to
+that credit; none for a latch's enable pin); `critical_paths(endpoints=None, violating=True, max_paths=None)` (the worst path into many endpoints at
 once); `clock_arrivals()`; `limitations` (known gaps that affect this timing; `summary()['exact']` is False when
 there is one).
 
@@ -249,6 +250,68 @@ describe the routing before the repair); the repaired routes carry no incrementa
 
 Each engine checks its facts first and writes its answer back into the design (`global_route`: returns its routes).
 
+## attar.algo.opt
+
+Timing optimization of a placed design with a cell library: `from attar.algo.opt import GreedySizer, ...`. No cell moves;
+what grows or is inserted takes free sites, so rows stay free of overlaps. The engines are judged by the timer, the
+design rules and the power model of `attar.eval`; hold slack is not looked at.
+
+| function | what |
+| --- | --- |
+| `GreedySizer(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, exclude=(), dont_use=False, frozen=None, slew_weight=0.3, drv_weight=2.7, max_paths=200000, log=None)` | gate sizing by batches of moves within the equivalence classes; a batch stays only when the objective rises and slew plus capacitance violations do not increase. `objective(metrics, base)` replaces the weighted sum; `exclude`: masters never chosen; `frozen`: bool mask of cells |
+| `.run(iters=200, batch=None, time_limit=None, slack_margin=None, min_gain=1e-6, phases=('timing', 'power', 'timing'), base=None)` | returns `{'base', 'final', 'gain', 'seconds', 'history', 'changes'}`; `base`: the metrics improvements are relative to (default: at the start) |
+| `.changes()` | `[(instance, new master)]`; the design has them already |
+| `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations), `hpwl` (um), `power`, `leakage` (W) |
+| `improvement(m, base, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0)` | the default objective: the weighted sum of the relative improvements |
+| `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
+| `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
+| `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16)`, `insert_plans(d, plans, master)` | the plans of the latter, `{driver pin: [Plan(loads, xy)]}`; any plans put into the netlist, one buffer each |
+| `RowSpace(d, skip=())` | the rows' free space: `room`, `fits(cell, width)`, `resize(cell, width)`, `find(x, y, width)`, `occupy(row, x, width)` |
+| `place_cells(d, cells, targets=None, max_rows=40)` | cells one row high onto the nearest free sites; no other cell moves |
+
+```python
+import attar
+from attar.algo.opt import GreedySizer, isolate_noncritical, measure
+
+d = attar.load('after_fp/iccad2025/des')
+s = GreedySizer(d)
+stats = s.run()
+print(stats['gain'], stats['base'], stats['final'], len(s.changes()))
+d.export('sized.def')
+
+d = attar.load('after_fp/iccad2025/fpu')
+before = measure(d)[2]
+isolate_noncritical(d, 'BUFx4_ASAP7_75t_SL')              # d.buffers() lists the library's buffers
+print(before, measure(d)[2])                              # TNS -5875 -> -3234 ps, power +0.2 %, 48 buffers
+```
+
+The buffer functions return `[Buffer(cell, net, master, loads)]`. They insert what they are asked for and undo nothing:
+measure before and after. They leave clock nets alone (`algo.cts`), as `d.edit().insert_buffer` does, and the sizer the
+cells of the clock network.
+
+**Defaults.** The weights are neutral: 1 % of TNS, power or HPWL counts the same. The others were chosen
+on ICCAD 2025 designs (ASAP7) by the best sum or mean of `improvement()`, and are used for every design:
+
+| default | designs | compared |
+| --- | --- | --- |
+| `slew_weight=0.3`, `drv_weight=2.7` | aes, des, des3, mc_top, tv80s | 0, 0.15, 0.6; 1 (as good), 5 (worse). 2.7 is a fit to single moves on aes, mc_top and tv80s |
+| `margin=150`, `min_fanout=16` | those, ac97_top, aes_cipher_top, fpu, pci_bridge32 | 20 to 300 ps; 4 to 32 sinks. fpu gains 0.43, the others 0 to -0.02 |
+| `group=40` | the same nine with their buffers removed | 10, 20 (as good), 80 |
+
+`slack_margin` was not tuned. `min_load` and `master` have no default, since they depend on the library.
+
+**Cost.** `GreedySizer` times the whole design for every batch it tries, and computes its power for every batch that may
+stay, so the time is the number of trials (a few hundred) times a time that grows with the cells. On a CPU with 2 threads:
+43 s for iccad2025/des (2.5k cells, gain 0.07), 6.3 min for iccad2025/aes (4.8k, 0.21), 19 min for orfs_asap7/aes (12.8k,
+1.23, of which 1.15 after 4 min), and about 6 s a trial for iccad2025/ariane (106k). It is not for millions of cells;
+`time_limit` ends it early with the best design so far. The buffer functions time the design once a round:
+`isolate_noncritical` takes 2.7 s on ariane and 0.6 s on iccad2025/fpu (22k), `buffer_heavy_nets` 14 s for 2402 buffers on
+ariane (`min_load=30`). Clustering also grows with the square of the sinks of one net.
+
+**Determinism.** On the CPU two runs give the same netlist and positions, bit for bit (not with `time_limit`). On a GPU
+the sizer's power estimate is a float sum in no fixed order, so two moves rated equal may change places; the
+measurements that decide are exact on both.
+
 ## Errors
 
 | error | when |
@@ -295,4 +358,5 @@ Two things to check besides the imports:
 | `attar/eval/route/` | `router.py` (`global_route`), `groutes.py` (`GlobalRoutes`, OpenROAD's pin model, readers) |
 | `attar/eval/rules/` | routing capacity, rail parity, PDN blockages, pin access |
 | `attar/algo/` | engines: floorplan, GP, LG (Abacus in `csrc/`), DP, CTS, global routing (`cugr.py`; `cugr_triton.py`, `cugr_maze.py`: its GPU kernels; `cugr_reselect.py`: its reselect stage; `tdgr.py`: timing-driven; `hotspot.py`: the hotspot repair after routing) |
+| `attar/algo/opt/` | timing optimization: `rowspace.py` (free sites), `sizing.py` (`GreedySizer`, the measurements), `buffering.py` |
 | `attar/naive/`, `timing/`, `route/`, `rules/`, `evaluator.py`, `metrics.py` | the 1.1 import paths (`_alias.py`): deprecated, removed in 1.3 |

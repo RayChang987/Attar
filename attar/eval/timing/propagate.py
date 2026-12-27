@@ -243,7 +243,8 @@ class PropagateMixin:
         """Setup required times of the last run (OpenSTA's, max analysis): (r, through) with r (P * 2, NT) at every
         net sink, cell input and input port (pin * 2 + transition, per launch tag), and through (P * 2,) at every
         driver pin the worst slack of the paths through it (a load's wire delay is the largest over its driver's arcs,
-        as in the forward pass). Lazy: d.timing() only keeps the gate and wire delays it computed
+        as in the forward pass). A driver pin's paths leave over its net and over the arcs from it to another output of
+        its cell (a half adder's CON -> SN). Lazy: d.timing() only keeps the gate and wire delays it computed
         (one float per arc and per load); this goes back through the levels with index reductions only."""
         dev, P, NT = self.dev, self.P, self.NT
         A = self.amax.reshape(P * 2, NT); S = self.smax.reshape(-1)
@@ -276,6 +277,7 @@ class PropagateMixin:
                 d_ = dmax[a0:a1, None]
                 ra = torch.full((a1 - a0, NT), INF, device=dev)     # required at the driver, through each arc
                 ra.index_reduce_(0, ea[l0:l1] - a0, r[si[l0:l1]] - wx[l0:l1, None], 'amin')
+                ra = torch.minimum(ra, r[t_[a0:a1] * 2 + orf[a0:a1]])     # and over its arcs to other outputs (done)
                 if levs[i][8] is not None:                         # slew-only arcs carry no path
                     ra = torch.where(levs[i][8][:, None], ra, torch.full_like(ra, INF))
                 if launch is None:

@@ -234,11 +234,13 @@ def with_added_masters(d, t):
         return t
     sh = getattr(d, 'master_shapes', None) or {}
     n, a = d.names, d.raw
-    done = set(np.unique(t['rm_master']).tolist())
-    if not getattr(d, '_shapeless_told', False):
+    bare = np.nonzero(np.bincount(t['rm_master'], minlength=len(n['masters'])) == 0)[0]      # masters the fact has no shapes of
+    bare = bare.tolist()
+    lost = [m for m in bare if n['master_pins'][m] and n['masters'][m] not in sh]
+    if lost and not getattr(d, '_shapeless_told', False):
         cm = np.asarray(a['c_master'])
-        gone = [n['masters'][m] for m in np.unique(cm[cm >= 0]).tolist()
-                if m not in done and n['master_pins'][m] and n['masters'][m] not in sh]
+        used = np.bincount(cm[cm >= 0], minlength=len(n['masters']))
+        gone = [n['masters'][m] for m in lost if used[m]]
         if gone:
             d._shapeless_told = True
             warnings.warn('%d masters in use have no pin shapes for routing (%s%s): their pins are routed from the centers of '
@@ -246,8 +248,9 @@ def with_added_masters(d, t):
                           % (len(gone), ', '.join(gone[:3]), ', ...' if len(gone) > 3 else ''), stacklevel=3)
     lid = {x: i for i, x in enumerate(n['layers'])}
     new = {k: [] for k in ('rm_master', 'rm_layer', 'rm_rect', 'rm_obs', 'rm_pin')}
-    for mi, mn in enumerate(n['masters']):
-        if mi in done or mn not in sh:
+    for mi in bare:
+        mn = n['masters'][mi]
+        if mn not in sh:
             continue
         pid = {q: int(a['m_pin_ptr'][mi]) + k for k, q in enumerate(n['master_pins'][mi])}
         for lay, r, pin in sh[mn]:
