@@ -338,8 +338,9 @@ better, but 13,746 of 84,733 endpoints still fail hold. It balances nothing, so 
 tree.
 
 `isolate_noncritical(clock=True)`, or `clock=True` in a setting of `choose_isolation`, does the same for isolation. On a clock net
-it is useful skew in one step: registers that launch paths with slack to spare get their clock later. It is fast, and it spends
-hold slack without looking at it, where `useful_skew` has a limit. Below, the `buffers` stage of
+it is useful skew in one step: registers that launch paths with slack to spare get their clock later. It spends hold slack
+without looking at it, where `useful_skew` has a limit. Its time grows with the square of the clock net's sinks: on `netcard_fast`
+(84,025 sinks on one net) 72 s on a CPU with 2 threads, against 14 s without clock nets, and `choose_isolation` pays that for each such setting. Below, the `buffers` stage of
 [examples/iccad2025](../examples/iccad2025/) on the designs as given (settings by trial, then sizing, at most 15 min), with and
 without clock nets; total negative hold slack in ns:
 
