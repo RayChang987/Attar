@@ -320,6 +320,14 @@ def _update_full(T, e, tn, t, functions, arc_when, lmap):
     return ''
 
 
+def _with_pending(T, force):
+    """force (E,), the nets this edit changed, with those of earlier edits that no run has timed yet (nets keep their numbers over edits)."""
+    old = T.__dict__.get('_force_dirty')
+    if old is not None:
+        force[:len(old)] |= old
+    return force
+
+
 def _snapshot(T):
     """What the last run left that the next one reuses: arrivals, slews, wire delays per load, the stages' recorded
     delays with each entry's key and each lane's net arc, the wire model's cache, the port wires."""
@@ -460,7 +468,7 @@ def _carry(T, old, rows, amap, tn, n_fr, n_to, pmo):
             T._w[key] = None if v is None else (rows(v[0], 0.0), grow(v[1]), grow(v[2]))
     force = torch.zeros(T.ev.E, dtype=torch.bool, device=dev)
     force[torch.as_tensor(tn, device=dev)] = True
-    T._force_dirty = force
+    T._force_dirty = _with_pending(T, force)
     T._timed = True
 
 
@@ -634,7 +642,7 @@ def update_light(T, e, tn, t, functions, arc_when, lmap):
             T._w[key] = None if v is None else (rows(v[0], 0.0), grow(v[1]), grow(v[2]))
     force = torch.zeros(E, dtype=torch.bool, device=dev)
     force[torch.as_tensor(tn, device=dev)] = True
-    T._force_dirty = force
+    T._force_dirty = _with_pending(T, force)
     T._timed = True
     T._gen = T.__dict__.get('_gen', 0) + 1
     # -- the CPU engine

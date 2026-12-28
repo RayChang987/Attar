@@ -18,6 +18,9 @@ New in `examples/`:
 - `examples/colab/iccad2025_eco_on_attar.ipynb`: the flow on one small design, step by step.
 - Tests: `tests/test_iccad2025_flow.py`.
 
+Fixed: on a GPU, two netlist edits with no timing between them (say, buffers taken out and others put in) left the nets of the first
+one with their old delays in the next `d.timing()`. Both edits' nets are now timed again.
+
 ## 1.2.6
 
 New in `attar.algo.opt`:

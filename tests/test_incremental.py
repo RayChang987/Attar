@@ -259,6 +259,38 @@ class InPlaceEditTest(unittest.TestCase):
                 e.move([p for p in e._net_pins(o) if p not in set(ps.tolist())], i)
             self._check(d)
 
+    def test_two_edits_with_no_timing_between(self):
+        """The nets of the first edit are timed again too, not only those of the last one."""
+        for dev in ('cpu', 'cuda') if torch.cuda.is_available() else ('cpu', ):
+            try:
+                d = attar.load(SMALL, dev, download=False).restore('reference')
+            except FileNotFoundError as e:
+                raise unittest.SkipTest(str(e)) from None
+            d.timing(); d.timing()
+            rng = np.random.default_rng(3)
+
+            def insert(n):
+                nets = []
+                with d.edit() as e:
+                    while len(nets) < n:
+                        k = _data_net(d, e, rng)
+                        if k not in nets:
+                            nets.append(k)
+                    return [e.insert_buffer(k)[0] for k in nets]
+            made = insert(8)
+            d.timing()
+            pn, ends = d.p_net.cpu().numpy(), []
+            with d.edit() as e:                              # the buffers' loads back to their input nets
+                for b in made:
+                    ps = e.cell_pins(b)
+                    i, o = (int(pn[next(p for p in ps if (d.raw['p_dir'][p] == 1) == out)]) for out in (False, True))
+                    ends.append((b, i, [p for p in e._net_pins(o) if p not in set(ps.tolist())]))
+                for b, i, loads in ends:
+                    e.remove_cell(b)
+                    e.move(loads, i)
+            insert(3)
+            self._check(d)
+
     def test_the_last_replay_ends_before_its_graph_is_freed(self):
         if not torch.cuda.is_available():
             self.skipTest('no GPU')
