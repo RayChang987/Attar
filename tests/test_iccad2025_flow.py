@@ -104,6 +104,36 @@ class ChangelistTest(unittest.TestCase):
         s = S.score({'tns': -50.0, 'power': 1.5, 'hpwl': 11.0, 'D': 0.2}, base)
         self.assertAlmostEqual(s['S30'], 1000 * (0.5 + 0.25 - 0.1) - 50 * 0.2)
 
+    def test_a_port_is_no_cell(self):
+        """names['cells'] has the ports too, without a master: a size_cell that names one is skipped, not resized."""
+        d = need(DES)
+        port = next(c for c, m in enumerate(d.raw['c_master']) if m < 0)
+        cmd = ('size_cell', d.names['cells'][port], d.names['masters'][-1])
+        st = S.apply_changelist(d, [cmd])
+        self.assertEqual((st['resized'], st['skipped']), (0, [('not a cell of the original netlist', cmd)]))
+
+    def test_two_chains_share_a_step(self):
+        """Two threads that come to the same step: it runs once and both get its result."""
+        import threading
+        import time
+
+        import flow as F
+        f, runs = F.Flow.__new__(F.Flow), []
+        f.lock, f.done = threading.Lock(), {}
+
+        def run_step(name, best, tag, args):
+            runs.append(name)
+            time.sleep(0.2)
+            return best[0] + 1.0, 'out'
+        f.run_step = run_step
+        got = []
+        two = [threading.Thread(target=lambda: got.append(f.step('greedy', (1.0, None), '', None))) for _ in range(2)]
+        for t in two:
+            t.start()
+        for t in two:
+            t.join()
+        self.assertEqual((runs, got), (['greedy'], [(2.0, 'out')] * 2))
+
     def test_a_marked_clock_net(self):
         """A buffer on a net marked USE CLOCK: read from the files, the design times as the one that was edited."""
         from attar.algo.opt import buffer_heavy_nets

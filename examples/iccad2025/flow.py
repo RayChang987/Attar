@@ -27,7 +27,7 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import torch
 from score import DESIGNS, evaluate, files, load, report
@@ -79,7 +79,7 @@ class Flow:
         self.cells = len(load(a.design, 'cpu').names['cells'])
         self.log = {'design': a.design, 'arguments': vars(a), 'steps': []}
         self.lock, self.gpu = threading.Lock(), threading.Lock()
-        self.best, self.done = (0.0, None), {}        # done: (step, source, arguments): the best after it
+        self.best, self.done = (0.0, None), {}        # done: (step, source, arguments): a Future of the best after it
 
     def left(self):
         return self.a.budget - self.a.reserve - (time.time() - self.t0)
@@ -103,11 +103,24 @@ class Flow:
 
     def step(self, name, best, tag, args):
         """One step from best = (S30, directory of the solution or None): the best after it, or None when time is up."""
-        a, (stage, extra, share) = self.a, STEPS[name]
+        stage = STEPS[name][0]
         args = args if stage == 'diff' else None
         key = (name, best[1], json.dumps(args))
-        if key in self.done:                                            # (it would do the same again)
-            return self.done[key]
+        with self.lock:
+            first = key not in self.done
+            job = self.done.setdefault(key, Future())
+        if not first:                                                   # (it would do the same again; another chain may be at it)
+            return job.result()
+        try:
+            job.set_result(self.run_step(name, best, tag, args))
+        except BaseException as e:
+            job.set_exception(e)
+            raise
+        return job.result()
+
+    def run_step(self, name, best, tag, args):
+        """step's work: the process, and what it wrote."""
+        a, (stage, extra, share) = self.a, STEPS[name]
         device = self.device(stage)
         with self.gpu if device == 'cuda' else contextlib.nullcontext():
             left = self.left()
@@ -132,7 +145,6 @@ class Flow:
         now = time.time()
         if why is None:
             best = (r['S30'], out)
-        self.done[key] = best
         with self.lock:
             self.best = max(self.best, best, key=lambda b: b[0])
             self.log['steps'].append({'step': name + tag, 'S30': r and r['S30'], 'hold_tns': r and r['solution']['ths'],

@@ -150,7 +150,7 @@ def apply_changelist(d, cmds):
             flush()
             _, name, master = cmd
             c = original.get(name, plain.get(name.replace('\\', '')))
-            if c is None:
+            if c is None or d.raw['c_master'][c] < 0:                   # (a port has a name there too, but no master)
                 st['skipped'].append(('not a cell of the original netlist', cmd))
             elif not same_class(sizes.get(c) or d.names['masters'][int(d.raw['c_master'][c])], master):
                 st['skipped'].append(('not an equivalent master', cmd))
