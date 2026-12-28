@@ -7,6 +7,9 @@ New in `attar.algo.opt`, both off by default:
 - `isolate_noncritical`, `isolation_plans`, `insert_plans` and the settings of `choose_isolation` take `clock=True`: isolation of
   clock nets, which is useful skew in one step and spends hold slack (docs/api.md has both).
 
+New for edits of your own (docs/api.md): `pin_net`, `pin_dir` and `master_size` of `d.edit()`, and `attar.netlist.buffer_pins`,
+which were private.
+
 New in `examples/`:
 - `examples/iccad2025/`: a flow for problem C of the ICCAD 2025 CAD contest (sizing, buffering, useful skew, relocation) on
   `attar.algo.opt`: a scorer with a changelist reader and writer, one stage tool, and a driver that keeps a step only when the

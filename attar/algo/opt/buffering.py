@@ -13,7 +13,7 @@ from typing import NamedTuple
 import numpy as np
 
 from ...io.distill import D_IN, D_OUT, N_CLOCK
-from ...netlist import _single_input, mark_clock_nets
+from ...netlist import buffer_pins, mark_clock_nets
 from .rowspace import RowSpace
 
 
@@ -95,17 +95,17 @@ def insert(d, plans, master=None, space=None, clock=False):
         for plan in plans:
             m = plan.master or master
             if m not in kinds:
-                pins = _single_input(d, m)
+                pins = buffer_pins(d, m)
                 if pins is None or pins[2]:
                     raise ValueError("%s is not a buffer of the design's library" % m)
-                kinds[m] = pins[:2] + tuple(float(v) for v in e._master_size(m))
+                kinds[m] = pins[:2] + tuple(float(v) for v in e.master_size(m))
                 if abs(kinds[m][3] - space.rh) > 1e-4:
                     raise ValueError('%s is not one row high' % m)
             a, z, w, h = kinds[m]
             loads = [e.pin(p) for p in plan.loads]
-            nets = {e._pin_net(p) for p in loads}
+            nets = {e.pin_net(p) for p in loads}
             if (len(nets) != 1 or (not clock and nets & e.clock_nets()) or not taken.isdisjoint(loads)
-                    or any(e._pin_dir(p) == D_OUT for p in loads)):
+                    or any(e.pin_dir(p) == D_OUT for p in loads)):
                 raise ValueError('not the loads of one signal net, or taken by another plan: %s' % plan.loads[:5])
             taken.update(loads)
             spot = space.find(plan.xy[0] - w / 2, plan.xy[1] - h / 2, w)

@@ -293,7 +293,7 @@ class InPlaceEditTest(unittest.TestCase):
             loads = [p for p in sorted(e._net_pins(k)) if d.raw['p_dir'][p] != 1]
             e.insert_buffer(k, loads[:max(1, len(loads) // 2)])
             for _ in range(30):                         # (the last buffer's input: the new load on k)
-                new_in = [p for p in e._net_pins(k) if p >= e.P0 and e._pin_dir(p) != 1]
+                new_in = [p for p in e._net_pins(k) if p >= e.P0 and e.pin_dir(p) != 1]
                 e.insert_buffer(k, new_in)
         self._check(d)
 
@@ -361,10 +361,10 @@ class InPlaceEditTest(unittest.TestCase):
         T = d._timer
         reg = int(T.k_fr[0])                            # a register clock pin: its cell's other pins are data
         c = int(d.raw['p_cell'][reg])
-        from attar.netlist import _single_input
+        from attar.netlist import buffer_pins
         with d.edit() as e:
             buf = e.default_buffer()
-            a_, y_, _ = _single_input(d, buf)
+            a_, y_, _ = buffer_pins(d, buf)
             nb = e.add_cell(buf, d.pos[c].tolist())
             n2 = e.add_net()
             e.connect(nb, a_, int(d.p_net[reg]))

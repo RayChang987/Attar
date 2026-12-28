@@ -30,7 +30,7 @@ import torch
 import attar
 from attar.algo.opt import measure
 from attar.io.distill import N_CLOCK
-from attar.netlist import D_OUT, _single_input, mark_clock_nets
+from attar.netlist import D_OUT, buffer_pins, mark_clock_nets
 
 DESIGNS = ['ac97_top', 'aes', 'aes_cipher_top', 'ariane', 'des', 'des3', 'fpu', 'mc_top', 'mempool_tile_wrap',
            'netcard_fast', 'NV_NVDLA_partition_c', 'pci_bridge32', 'tv80s']
@@ -74,16 +74,16 @@ def _insert(d, e, cmd):
     """One insert command into the edit e: (the net it splits, its new nets). ValueError, KeyError or IndexError when it is
     illegal."""
     kind, loads, master, cells, nets = cmd
-    pins, pair = _single_input(d, master), kind == 'inverter_pair'
+    pins, pair = buffer_pins(d, master), kind == 'inverter_pair'
     if pins is None or bool(pins[2]) != pair or len(cells) != 1 + pair or len(nets) not in ((0, 2) if pair else (1, )):
         raise ValueError('%s: not a command with this master' % kind)
     at = [e.pin(p) for p in loads]
-    on = {e._pin_net(p) for p in at}
-    if len(on) != 1 or any(e._pin_dir(p) == D_OUT for p in at):
+    on = {e.pin_net(p) for p in at}
+    if len(on) != 1 or any(e.pin_dir(p) == D_OUT for p in at):
         raise ValueError('not the loads of one net')
     source = net = on.pop()
     made = []
-    xy = (d.pin_pos()[torch.as_tensor(at, device=d.device)].mean(0) - e._master_size(master) / 2).tolist()
+    xy = (d.pin_pos()[torch.as_tensor(at, device=d.device)].mean(0) - e.master_size(master) / 2).tolist()
     for k, name in enumerate(cells):                                    # (the DEF places it later)
         c = e.add_cell(master, xy, name=name)
         new = e.add_net(nets[k] if nets else None)

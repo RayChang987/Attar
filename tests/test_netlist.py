@@ -113,6 +113,27 @@ class NetlistEditTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             e.add_net()                                                         # an applied edit is closed
 
+    def test_lookups_follow_the_edit(self):
+        """pin_net, pin_dir and master_size at a point of an edit, by index and by name; buffer_pins of a library master."""
+        d = need(MEDIUM).restore('reference')
+        buf, inv = d.buffers()[0], d.inverters()[0]
+        a, y, flips = netlist.buffer_pins(d, buf)
+        self.assertEqual((flips, netlist.buffer_pins(d, inv)[2]), (False, True))
+        flop = next(m for m in d.names['masters'] if m.startswith('DFF'))
+        self.assertIsNone(netlist.buffer_pins(d, flop))
+        e = d.edit()
+        k, drv, loads = _signal_net(d, e)
+        name = d.pin_names([loads[0]])[0]
+        self.assertEqual((e.pin_net(loads[0]), e.pin_net(name), e.pin_net(drv)), (k, k, k))
+        self.assertEqual((e.pin_dir(drv), e.pin_dir(loads[0])), (D_OUT, int(d.pin_dir[loads[0]])))
+        c, new = e.add_cell(buf, (0.0, 0.0)), e.add_net()
+        i, o = e.connect(c, a, k), e.connect(c, y, new)
+        e.move([loads[0]], new)
+        self.assertEqual([e.pin_net(p) for p in (loads[0], name, loads[1], i, o)], [new, new, k, k, new])
+        self.assertEqual((e.pin_dir(o), e.pin_dir(i) == D_OUT), (D_OUT, False))
+        size = d.raw['m_size'][int(d.raw['c_master'][0])] * d.scale
+        np.testing.assert_allclose(e.master_size(d.names['masters'][int(d.raw['c_master'][0])]).cpu().numpy(), size, rtol=1e-6)
+
     def test_library_functions_are_parsed_once(self):
         # insert_buffer used to parse the Liberty functions of the whole library on every call (0.1 s on jpeg)
         import attar.io.liberty as lib
@@ -180,7 +201,7 @@ class NetlistEditTest(unittest.TestCase):
                 b, n2 = e.insert_buffer(k, ['%s/%s' % _conn(d, p) for p in loads[:2]], name='nb\\[%d\\]' % i)
                 self.assertEqual(e.cell('nb\\[%d\\]' % i), b)
                 buf = e.default_buffer()
-                a_, y_, _ = netlist._single_input(d, buf)
+                a_, y_, _ = netlist.buffer_pins(d, buf)
                 with self.assertRaisesRegex(ValueError, 'connected already'):
                     e.connect(b, a_, n2)
             added.append(b)
@@ -313,11 +334,11 @@ def _source(snap, d, pin):
     return memo[k0]
 
 
-_KINDS = {}   # master name -> attar.netlist._single_input
+_KINDS = {}   # master name -> attar.netlist.buffer_pins
 
 
 def _trace(snap, d, k):
-    from attar.netlist import _single_input
+    from attar.netlist import buffer_pins
     net_of, drv = snap[0], snap[1]
     par, seen = 0, set()
     while k in drv and k not in seen:
@@ -326,7 +347,7 @@ def _trace(snap, d, k):
         mid = int(d.raw['c_master'][c])
         name = d.names['masters'][mid] if mid >= 0 else None
         if name not in _KINDS:
-            _KINDS[name] = _single_input(d, name) if name else None
+            _KINDS[name] = buffer_pins(d, name) if name else None
         s = _KINDS[name]
         if s is None or (c, int(d.raw['m_pin_ptr'][mid]) + d.names['master_pins'][mid].index(s[0])) not in net_of:
             return (c, m), par

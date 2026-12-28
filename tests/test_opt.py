@@ -206,8 +206,8 @@ class BufferingTest(unittest.TestCase):
         for m in ('INVx1_ASAP7_75t_SL', 'no_such_cell'):
             with self.assertRaises(ValueError):
                 insert_plans(d, [plan(a)], m)
-        tall = d.edit()._master_size(BUF) * torch.tensor([1.0, 2.0], device=d.device)
-        with mock.patch.object(netlist.Edit, '_master_size', return_value=tall), self.assertRaisesRegex(ValueError, 'one row'):
+        tall = d.edit().master_size(BUF) * torch.tensor([1.0, 2.0], device=d.device)
+        with mock.patch.object(netlist.Edit, 'master_size', return_value=tall), self.assertRaisesRegex(ValueError, 'one row'):
             insert_plans(d, [plan(a)], BUF)                      # two rows high: it would lie on the cells of the next row
         self.assertEqual(len(d.pos), len(need(DES).pos))
 

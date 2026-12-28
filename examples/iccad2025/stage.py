@@ -55,7 +55,7 @@ class Solution:
         """Every cell back to its master of the design as given, but for those that have no room for it any more (a buffer or a
         moved cell took the sites it gave up): the number of those."""
         space, e, now = RowSpace(self.d), self.d.edit(), masters(self.d)
-        change = [(float(e._master_size(m)[0]), c, m) for c, m in enumerate(self.original) if now[c] != m]
+        change = [(float(e.master_size(m)[0]), c, m) for c, m in enumerate(self.original) if now[c] != m]
         change.sort(key=lambda x: x[0] - space.width[x[1]])             # (the ones that shrink make room)
         back = []
         for w, c, m in change:

@@ -59,9 +59,9 @@ class ChangelistTest(unittest.TestCase):
         net = next(k for k in range(len(d.n_ptr) - 1) if 4 <= int(d.n_ptr[k + 1] - d.n_ptr[k]) <= 8
                    and k not in d.edit().clock_nets())
         e = d.edit()
-        loads = [n['pins'][p] if 'pins' in n else d.pin_names([p])[0] for p in e._net_pins(net) if e._pin_dir(p) != 1]
+        loads = [n['pins'][p] if 'pins' in n else d.pin_names([p])[0] for p in e._net_pins(net) if e.pin_dir(p) != 1]
         loads = [p for p in loads if '/' in p][:2]
-        wide = lambda m: float(e._master_size(m)[0])  # noqa: E731
+        wide = lambda m: float(e.master_size(m)[0])  # noqa: E731
         fits = lambda c: [m for m in d.equivalents(c) if m != first[c] and wide(m) <= wide(first[c])][:2]  # noqa: E731
         c = next(c for c in range(len(first)) if len(fits(c)) == 2)
         a, b = fits(c)
@@ -180,7 +180,7 @@ class StageTest(unittest.TestCase):
         s = stage.Solution('des', None, 'cpu')
         d, first = s.d, s.original
         space, e = RowSpace(d), d.edit()
-        width = lambda m: float(e._master_size(m)[0])  # noqa: E731
+        width = lambda m: float(e.master_size(m)[0])  # noqa: E731
         buf = min(d.buffers(), key=width)
         found = []                                                      # cells that touch their right neighbour and can shrink
         for c in torch.nonzero(d.movable).flatten().tolist():
@@ -232,7 +232,7 @@ class FlowTest(unittest.TestCase):
             width, rows, e = {}, {}, d.edit()
             for master, x, y in cells.values():
                 if master not in width:
-                    width[master] = round(float(e._master_size(master)[0]) * d.dbu)
+                    width[master] = round(float(e.master_size(master)[0]) * d.dbu)
                 rows.setdefault(y, []).append((x, x + width[master]))
             for row in rows.values():
                 row.sort()
