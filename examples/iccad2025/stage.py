@@ -112,8 +112,8 @@ def buffers(design, source, device, work, a, log):
         shares = (0.1, 0.25, 0.5, 1.0)
         k = max(1, n - n // 3 - len(shares))
         settings = [dict(c, clock=a.clock) for c in ISOLATE[::-1][:k][::-1]]
-        plans, st = choose_isolation(lambda: build().d, settings, shares=shares, objective=P,
-                                     log=lambda x: log('  ' + x))
+        plans, _ = choose_isolation(lambda: build().d, settings, shares=shares, objective=P,
+                                    log=lambda x: log('  ' + x))
         s = build()
         if plans:
             s.add(insert_plans(s.d, plans, clock=a.clock))
