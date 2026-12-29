@@ -126,6 +126,19 @@ class BufferingTest(unittest.TestCase):
         self.assertEqual(made, buffer_heavy_nets(d2, BUF, min_load=20.0, group=8))
         self.assertTrue(torch.equal(d.pos, d2.pos))
 
+    def test_heavy_clock_nets(self):
+        """clock=True: the clock nets are split too; every register stays on the clock."""
+        d = need(DES)
+        before, n0 = attar.Evaluator(d).legality(), len(d.pos)
+        clock = [int(k) for k in d.edit().clock_nets()]
+        largest = max(clock, key=lambda k: int(d.n_ptr[k + 1] - d.n_ptr[k]))
+        pins = int(d.n_ptr[largest + 1] - d.n_ptr[largest])
+        timed = {k for k, (setup, _) in d.timing().endpoint_slacks().items() if np.isfinite(setup)}
+        made = buffer_heavy_nets(d, BUF, min_load=5.0, group=8, clock=True)
+        self.check(d, made, n0, before)
+        self.assertLess(int(d.n_ptr[largest + 1] - d.n_ptr[largest]), pins)
+        self.assertEqual({k for k, (setup, _) in d.timing().endpoint_slacks().items() if np.isfinite(setup)}, timed)
+
     def test_isolation(self):
         d = need(DES)
         before, n0 = attar.Evaluator(d).legality(), len(d.pos)
@@ -143,6 +156,24 @@ class BufferingTest(unittest.TestCase):
         made = isolate_noncritical(d, BUF, margin=30.0, min_fanout=4, max_nets=5)
         self.assertEqual([b.loads for b in made], [pl.loads for ps in list(plans.values())[:5] for pl in ps])
         self.check(d, made, n0, before)
+
+    def test_isolation_of_clock_nets(self):
+        """clock=True: buffers on the clock nets, and only then; every register is still timed."""
+        d = need(DES)
+        before, n0 = attar.Evaluator(d).legality(), len(d.pos)
+        clock = {d.names['nets'][k] for k in d.edit().clock_nets()}
+        nets, p_net = list(d.names['nets']), d.p_net.cpu().numpy()
+        setting = dict(margin=20.0, group=12, min_fanout=4)
+        on = lambda c: {nets[p_net[int(d.pin_index([p])[0])]] for p in isolation_plans(d, d.timing(), clock=c, **setting)}  # noqa: E731
+        self.assertFalse(on(False) & clock)
+        self.assertTrue(on(True) & clock)
+        timed = {k for k, (setup, _) in d.timing().endpoint_slacks().items() if np.isfinite(setup)}
+        plans, stats = choose_isolation(lambda: need(DES), [dict(master=BUF, clock=True, **setting)])
+        self.assertGreater(stats['gain'], 0)
+        with self.assertRaises(ValueError):
+            insert_plans(d, plans)
+        self.check(d, insert_plans(d, plans, clock=True), n0, before)
+        self.assertEqual({k for k, (setup, _) in d.timing().endpoint_slacks().items() if np.isfinite(setup)}, timed)
 
     def test_heavy_nets_by_slack(self):
         d = need(DES)
@@ -175,8 +206,8 @@ class BufferingTest(unittest.TestCase):
         for m in ('INVx1_ASAP7_75t_SL', 'no_such_cell'):
             with self.assertRaises(ValueError):
                 insert_plans(d, [plan(a)], m)
-        tall = d.edit()._master_size(BUF) * torch.tensor([1.0, 2.0], device=d.device)
-        with mock.patch.object(netlist.Edit, '_master_size', return_value=tall), self.assertRaisesRegex(ValueError, 'one row'):
+        tall = d.edit().master_size(BUF) * torch.tensor([1.0, 2.0], device=d.device)
+        with mock.patch.object(netlist.Edit, 'master_size', return_value=tall), self.assertRaisesRegex(ValueError, 'one row'):
             insert_plans(d, [plan(a)], BUF)                      # two rows high: it would lie on the cells of the next row
         self.assertEqual(len(d.pos), len(need(DES).pos))
 

@@ -30,7 +30,7 @@ def rebuilt(name, src, made):
             loads = [e.pin(p) for p in b.loads]
             i = e.add_cell(b.master, src.pos[c].double().tolist(), orient=int(src.orient[c]), name=b.cell)
             n = e.add_net(b.net)
-            e.connect(i, 'A', e._pin_net(loads[0]))
+            e.connect(i, 'A', e.pin_net(loads[0]))
             e.connect(i, 'Y', n)
             e.move(loads, n)
     return d

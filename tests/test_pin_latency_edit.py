@@ -13,9 +13,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 def _clock_buffer(e, k, loads):
     """A buffer on clock net k in front of loads (insert_buffer leaves clock nets alone; as a changelist's would)."""
-    from attar.netlist import _single_input
+    from attar.netlist import buffer_pins
     m = e.default_buffer()
-    s = _single_input(e.d, m)
+    s = buffer_pins(e.d, m)
     xy = e.d.pin_pos()[loads].mean(0).tolist()
     c = e.add_cell(m, xy)
     n2 = e.add_net()
