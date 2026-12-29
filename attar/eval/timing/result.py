@@ -45,7 +45,7 @@ class TimingResult:
         self._gen = timer.__dict__.get('_gen', 0)
         self._run = timer._run_no
         self.setup, self.hold = setup, hold
-        self._pin_slack = None
+        self._pin_slack = self._pin_hold_slack = None
         ep = torch.isfinite(setup)
         self.endpoints = torch.nonzero(ep).flatten()
         s = setup[ep]
@@ -84,6 +84,19 @@ class TimingResult:
             self._pin_slack = s.view(T.P, 2).amin(1)
         return self._pin_slack
 
+    def pin_hold_slack(self):
+        """Hold slack of every pin (P,), ps; inf where no hold-checked path passes: the worst path through the pin,
+        earliest arrival less the hold required time (min analysis). An endpoint's is its hold slack; with propagated
+        clocks all are before the clock reconvergence credit, which only the result's `hold` has, so they can be below
+        OpenSTA's by up to the credit. No path passes a latch's D pin to its output in the min analysis. Computed on the
+        first call (Timer.required_hold); valid for the last run of this result's timer, as path()."""
+        if self._pin_hold_slack is None:
+            T = self.timer
+            r, through = T.required_hold()
+            s = torch.minimum((T.amin.reshape(T.P * 2, -1) - r).amin(1), through)
+            self._pin_hold_slack = s.view(T.P, 2).amin(1)
+        return self._pin_hold_slack
+
     def net_slack(self):
         """Setup slack of every net (E,), ps; inf where unconstrained: the worst slack of its pins, as OpenSTA's
         Sta::netSlack, by which OpenROAD's timing-driven placement weights nets."""
@@ -111,8 +124,9 @@ class TimingResult:
     @property
     def limitations(self):
         """The known gaps that affect this timing (a list of str, empty when none): SDC commands not applied, pin
-        latencies not modeled, nets with a lumped wire model, a benchmark's Early library not read (hold checks on Late
-        delays). Each but the last was also warned when the timer was built."""
+        latencies not modeled, CCS libraries (timed from their NLDM tables), nets with a lumped wire model, a
+        benchmark's Early library not read (hold checks on Late delays). Each but the last was also warned when the
+        timer was built."""
         return list(self._timer.__dict__.get('limitations', []))
 
     def summary(self):

@@ -69,6 +69,45 @@ def cumsum(x, dim):
     return x.movedim(-1, dim)
 
 
+class Rows:
+    """An index list (n,) for sums that repeat bit for bit on a GPU, where index_add_ adds floats in no fixed order:
+    add(out, v) is out.index_add_(0, index, v) in the order of the rows, take(x) is x[index] with that sum as its gradient.
+    Made once for many uses, on a GPU a sort; add_at(): for one. It can be used in a CUDA graph."""
+
+    def __init__(self, index):
+        self.index = index
+        if index.is_cuda:
+            self.order = torch.argsort(index, stable=True)
+            self.to, n = torch.unique(index, return_counts=True)
+            self.start = torch.cat([n.new_zeros(1), torch.cumsum(n, 0)])
+
+    def add(self, out, v):
+        if not self.index.is_cuda:
+            return out.index_add_(0, self.index, v)
+        if len(self.to):                                 # (each row once: no order to depend on)
+            out.index_add_(0, self.to, torch.segment_reduce(v[self.order], 'sum', offsets=self.start, axis=0))
+        return out
+
+    def take(self, x):
+        return _Take.apply(x, self)
+
+
+class _Take(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, rows):
+        ctx.shape, ctx.rows = x.shape, rows
+        return x[rows.index]
+
+    @staticmethod
+    def backward(ctx, g):
+        return ctx.rows.add(torch.zeros(ctx.shape, device=g.device, dtype=g.dtype), g), None
+
+
+def add_at(out, index, v):
+    """out.index_add_(0, index, v), the same bits on every run (Rows)."""
+    return Rows(index).add(out, v) if index.is_cuda else out.index_add_(0, index, v)
+
+
 class Grid:
     """A uniform bin grid: origin (x0, y0), bin size (bw, bh), nx x ny bins."""
 

@@ -20,6 +20,14 @@ def need(name):
         return attar.load(name, DEV, download=False)
     except FileNotFoundError as e:
         raise unittest.SkipTest(str(e)) from None
+
+
+def broken(d):
+    """The counts of the legality rules that fail."""
+    r = attar.Evaluator(d).legality()
+    return {k: v for k, v in r.items() if isinstance(v, int) and not isinstance(v, bool) and k != 'cells' and v}
+
+
 MACRO_DESIGNS = ['after_fp/orfs_asap7/riscv32i', 'after_fp/orfs_asap7/riscv32i-mock-sram', 'after_fp/orfs_asap7/coralnpu', 'after_fp/orfs_asap7/cva6']
 RUNS = os.path.join(os.path.dirname(__file__), '..', 'orfs_runs')
 

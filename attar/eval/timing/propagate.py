@@ -143,8 +143,7 @@ class PropagateMixin:
         """Setup and hold slack per pin (P,), inf where unchecked. crpr: an attar.eval.timing.crpr.Crpr of this run (register
         checks of propagated clocks less the clock reconvergence pessimism, per launch clock pin)."""
         dev, P = self.dev, self.P
-        amax, amin, smin = self.amax, self.amin, self.smin
-        lt = self.launch_t
+        amax, amin = self.amax, self.amin
         fin = lambda x: torch.where(torch.isnan(x) | ~torch.isfinite(x), torch.full_like(x, INF), x)
         sp = torch.full((P,), INF, device=dev); hp = torch.full((P,), INF, device=dev)
         A = amax.reshape(P * 2, -1)
@@ -153,23 +152,11 @@ class PropagateMixin:
             if crpr is not None and rf is not None:
                 v = crpr.setup(rf, req, v)
             sp.scatter_reduce_(0, rows // 2, v.amin(1), 'amin')
-        if len(self.k_lib):
-            lat = self._cap_lat(early=False)                    # hold: the capture clock's late arrival
-            cslew = self._cap_slew(self.smax)                   # (OCV: the check reads the opposite analysis's)
-            for rf in (0, 1):
-                ok = self.t_n[self.k_lib, rf, 0] > 0
-                cmin = self._lookup(self.k_lib + self.lmin, rf, smin[self.k_to, rf], cslew)   # hold: the min library
-                req_h = (lt[None] + self.rel_hold[:, self.k_ctag].T + lat + cmin[:, None] + self.unc_h[self.k_ck][:, None]
-                         - self.k_ctp_max[:, None])
-                h = fin(amin[self.k_to, rf] - req_h)
-                if crpr is not None:
-                    h = crpr.hold(rf, req_h, h)
-                h = h.amin(1)
-                hp.scatter_reduce_(0, self.k_to, torch.where(ok & ~self.k_setup, h, torch.full_like(h, INF)), 'amin')
-        p, rf, ct, off = self.op_ho
-        if len(p):
-            h = fin(amin[p, rf] - (lt[None] + self.rel_hold[:, ct].T + off[:, None])).amin(1)
-            hp.scatter_reduce_(0, p, h, 'amin')
+        for rows, req, rf in self._hold_required():              # hold: arrival less required time
+            v = fin(amin.reshape(P * 2, -1)[rows] - req)
+            if crpr is not None and rf is not None:
+                v = crpr.hold(rf, req, v)
+            hp.scatter_reduce_(0, rows // 2, v.amin(1), 'amin')
         return sp, hp
 
     def _cap_lat(self, early):
@@ -196,9 +183,10 @@ class PropagateMixin:
 
     def _setup_required(self):
         """Setup required times at the endpoints of the last run, per launch tag: [(rows pin * 2 + transition,
-        required (n, NT), the transition of register checks (rows k_to * 2 + rf) or None)], inf where a check does not apply. Register checks (setup time from the data and clock
-        slews), output delays, and path delay exceptions (their own tag). An endpoint's setup slack is its required
-        time less its arrival (_checks); every other pin's goes back from here (required)."""
+        required (n, NT), the transition of register checks (rows k_to * 2 + rf) or None)], inf where a check does not
+        apply. Register checks (setup time from the data and clock slews), output delays, and path delay exceptions
+        (their own tag). An endpoint's setup slack is its required time less its arrival (_checks); every other pin's
+        goes back from here (required)."""
         dev, smax, lt, NT = self.dev, self.smax, self.launch_t, self.NT
         out = []
         if len(self.k_lib):
@@ -238,19 +226,54 @@ class PropagateMixin:
             out.append(one_tag(p * 2 + rf, tg, rq))
         return out
 
-    # -- required times: pin and net slack (setup) ------------------------------------------------------------------------
+    def _hold_required(self):
+        """Hold required times at the endpoints of the last run, as _setup_required: [(rows, required (n, NT), transition
+        of register checks or None)], -inf where a check does not apply. Register checks (the capture clock's late
+        arrival, hold time from the data and clock slews) and output delays."""
+        lt = self.launch_t
+        out = []
+        if len(self.k_lib):
+            lat = self._cap_lat(early=False)
+            cslew = self._cap_slew(self.smax)                   # (OCV: the check reads the opposite analysis's)
+            for rf in (0, 1):
+                ok = self.t_n[self.k_lib, rf, 0] > 0
+                cmin = self._lookup(self.k_lib + self.lmin, rf, self.smin[self.k_to, rf], cslew)   # the min library
+                req = (lt[None] + self.rel_hold[:, self.k_ctag].T + lat + cmin[:, None] + self.unc_h[self.k_ck][:, None]
+                       - self.k_ctp_max[:, None])
+                out.append((self.k_to * 2 + rf,
+                            torch.where((ok & ~self.k_setup)[:, None], req, torch.full_like(req, -INF)), rf))
+        p, rf, ct, off = self.op_ho
+        if len(p):
+            out.append((p * 2 + rf, lt[None] + self.rel_hold[:, ct].T + off[:, None], None))
+        return out
+
+    # -- required times: pin and net slack --------------------------------------------------------------------------------
     def required(self):
         """Setup required times of the last run (OpenSTA's, max analysis): (r, through) with r (P * 2, NT) at every
-        net sink, cell input and input port (pin * 2 + transition, per launch tag), and through (P * 2,) at every
-        driver pin the worst slack of the paths through it (a load's wire delay is the largest over its driver's arcs,
-        as in the forward pass). A driver pin's paths leave over its net and over the arcs from it to another output of
-        its cell (a half adder's CON -> SN). Lazy: d.timing() only keeps the gate and wire delays it computed
-        (one float per arc and per load); this goes back through the levels with index reductions only."""
+        net sink, cell input and input port (pin * 2 + transition, per launch tag; inf: no check downstream), and
+        through (P * 2,) at every driver pin the worst slack of the paths through it (a load's wire delay is the
+        largest over its driver's arcs, as in the forward pass). A driver pin's paths leave over its net and over the
+        arcs from it to another output of its cell (a half adder's CON -> SN). Lazy: d.timing() only keeps the gate and
+        wire delays it computed (one float per arc and per load); this goes back through the levels with index
+        reductions only."""
+        return self._back(self._setup_required(), late=True)
+
+    def required_hold(self):
+        """Hold required times of the last run (min analysis): as required(), the earliest a pin may switch (-inf: no
+        check downstream) and the worst hold slack through every driver pin (a load's wire delay is the smallest over
+        its driver's arcs)."""
+        r, through = self._back(self._hold_required(), late=False)
+        return -r, through
+
+    def _back(self, ends, late):
+        """required(), or with late=False its min analysis with every time negated: the earliest arrival is then a
+        latest one, and the same reductions apply. ends: the endpoints' required times."""
+        sg = (lambda x: x) if late else torch.neg
         dev, P, NT = self.dev, self.P, self.NT
-        A = self.amax.reshape(P * 2, NT); S = self.smax.reshape(-1)
+        A = sg(self.amax if late else self.amin).reshape(P * 2, NT); S = (self.smax if late else self.smin).reshape(-1)
         r = torch.full((P * 2, NT), INF, device=dev)
-        for rows, req, _ in self._setup_required():
-            r.index_reduce_(0, rows, torch.where(torch.isnan(req), INF, req), 'amin')   # NaN: no relationship
+        for rows, req, _ in ends:
+            r.index_reduce_(0, rows, torch.where(torch.isnan(req), INF, sg(req)), 'amin')   # NaN: no relationship
         through = torch.full((P * 2,), INF, device=dev)
         levs = []                                   # as the forward pass ran them: launch arcs, then level by level
         if self.lc is not None:
@@ -267,16 +290,16 @@ class PropagateMixin:
             t_, orf, en = cat(2), cat(3), cat(7)
             off = np.cumsum([0] + [len(L[0]) for L in levs])
             ea = torch.cat([L[6] + int(o) for L, o in zip(levs, off)])
-            dmax = torch.cat([x[0] for x in self._rec])
+            delay = sg(torch.cat([x[0 if late else 2] for x in self._rec]))
             si = self.n_to[en] * 2 + orf[ea]
-            wx = self._wb[0][si]                                    # the loads' wire delays (_load_arr)
+            wire = sg(self._wb[0 if late else 1][si])                # the loads' wire delays (_load_arr)
             loff = np.searchsorted(ea.cpu().numpy(), off)          # the loads of each level (ea ascends)
             for i in range(len(levs) - 1, -1, -1):
                 a0, a1, l0, l1 = int(off[i]), int(off[i + 1]), int(loff[i]), int(loff[i + 1])
                 fi, launch = levs[i][1], levs[i][5]
-                d_ = dmax[a0:a1, None]
+                d_ = delay[a0:a1, None]
                 ra = torch.full((a1 - a0, NT), INF, device=dev)     # required at the driver, through each arc
-                ra.index_reduce_(0, ea[l0:l1] - a0, r[si[l0:l1]] - wx[l0:l1, None], 'amin')
+                ra.index_reduce_(0, ea[l0:l1] - a0, r[si[l0:l1]] - wire[l0:l1, None], 'amin')
                 ra = torch.minimum(ra, r[t_[a0:a1] * 2 + orf[a0:a1]])     # and over its arcs to other outputs (done)
                 if levs[i][8] is not None:                         # slew-only arcs carry no path
                     ra = torch.where(levs[i][8][:, None], ra, torch.full_like(ra, INF))
@@ -284,7 +307,7 @@ class PropagateMixin:
                     ax = A[fi] + d_
                 else:                                              # launch: one tag, the clock edge's arrival
                     tag, t0 = launch
-                    ax = torch.full_like(ra, -INF).scatter_(1, tag[:, None], (t0 + dmax[a0:a1])[:, None])
+                    ax = torch.full_like(ra, -INF).scatter_(1, tag[:, None], (sg(t0) + delay[a0:a1])[:, None])
                 through.scatter_reduce_(0, t_[a0:a1] * 2 + orf[a0:a1], (ra - ax).amin(1), 'amin')
                 if fi is not None:
                     r.index_reduce_(0, fi, ra - d_, 'amin')
@@ -293,8 +316,9 @@ class PropagateMixin:
             f, t_, w4 = self.n_fr[self.pa], self.n_to[self.pa], self._elm[self.pa]
             for rf in (0, 1):
                 lt = self.sink_thr[t_, rf]
-                wd, _ = dmp.input_port_load(S[f * 2 + rf], w4[:, rf], lt[:, 0], lt[:, 1], lt[:, 2], lt[:, 3])
-                r.index_reduce_(0, f * 2 + rf, r[t_ * 2 + rf] - wd[:, None], 'amin')
+                elm = w4[:, rf if late else 2 + rf]
+                wd, _ = dmp.input_port_load(S[f * 2 + rf], elm, lt[:, 0], lt[:, 1], lt[:, 2], lt[:, 3])
+                r.index_reduce_(0, f * 2 + rf, r[t_ * 2 + rf] - sg(wd)[:, None], 'amin')
         return r, through
 
     def path_prev(self):

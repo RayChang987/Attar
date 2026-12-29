@@ -17,7 +17,7 @@ A Library holds every cell of a set of Liberty files (the first definition of a 
                        classes (cells that can replace each other: same signal pins, same per-output logic, same
                        sequentials and statetable, as OpenSTA's equivCells; same height), buffers and inverters,
                        sequentials and statetables, pg pins per cell, `when` conditions of the leakage and internal
-                       power groups, sources (name + sha256), units.
+                       power groups, sources (name + sha256; ccs: the file has CCS timing groups), units.
 Designs reference a shared bundle per platform and corner (zoo/libraries/<name>) and keep the cells only they have
 (macros) in a local library in their own folder; design_arrays() looks a design's masters up along that chain and
 returns the per-master-pin and per-arc arrays the timer reads (attar.eval.timing.ir.attach writes the same arrays).
@@ -106,7 +106,9 @@ class Library:
         default_thr, units = None, None
         for i, p in enumerate(lib_paths):
             lib = liberty.read(p, power=power)
-            refs.append(source_ref(p) if source_ref else {'name': os.path.basename(p)})
+            refs.append(dict(source_ref(p) if source_ref else {'name': os.path.basename(p)}))
+            if lib['ccs']:
+                refs[-1]['ccs'] = True
             default_thr = default_thr or lib['thresholds']
             units = units or {'time_ps': lib['time_unit_ps'], 'cap_ff': lib['cap_unit_ff'],
                               'res_kohm': lib['res_unit_kohm']}

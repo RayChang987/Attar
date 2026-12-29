@@ -2,6 +2,7 @@
 import io
 import unittest
 
+import numpy as np
 import torch
 
 from common import SMALL, MEDIUM, need, attar
@@ -103,31 +104,32 @@ class SlackTest(unittest.TestCase):
         d.pos = d.pos + 0.0                                        # a new run: its own slacks
         self.assertIsNot(d.timing().pin_slack(), s)
 
-    def test_every_pin_against_its_longest_paths(self):
-        """Every pin's slack is that of the longest path through it, searched one edge at a time in double precision over
-        all arcs of the last run. riscv32i has half adders, whose paths to SN pass CON (an arc from output to output)."""
-        import numpy as np
-        d = need('after_fp/orfs_asap7/riscv32i').restore('reference')
-        r = d.timing()
-        g, st, rq = r.graph(), r.stages(), r.endpoint_required()
-        self.assertEqual(len(g.latch_arcs), 0)                      # (time borrowing: another rule)
+    def _search(self, d, r, late):
+        """Every pin's slack by a search over single edges, in double precision, over all arcs of the last run: the longest
+        paths (setup), or with late False the shortest (hold: every time negated, so also the longest)."""
+        g, st = r.graph(), r.stages()
+        sg = 1 if late else -1
         node = lambda p, rf: (p * 2 + rf).tolist()  # noqa: E731
         edge = {}                                                   # (from, to) -> the largest delay
         for s in st.stages:
+            delay, wire = (s.delay_max, s.wire_max) if late else (s.delay_min, s.wire_min)
             wires = zip(node(s.to_pin[s.load_entry], s.to_rf[s.load_entry]), node(s.sink, s.to_rf[s.load_entry]),
-                        s.wire_max.double().tolist())
-            cells = () if s.launch else (
-                x[:3] for x in zip(node(s.from_pin, s.from_rf), node(s.to_pin, s.to_rf), s.delay_max.double().tolist(),
-                                   s.searched.tolist()) if x[3])
-            for a, b, x in (*wires, *cells):
-                edge[a, b] = max(x, edge.get((a, b), -np.inf))
+                        (sg * wire.double()).tolist(), (~s.latch[s.load_entry]).tolist())
+            cells = () if s.launch else zip(node(s.from_pin, s.from_rf), node(s.to_pin, s.to_rf),
+                                            (sg * delay.double()).tolist(), (s.searched & ~s.latch).tolist())
+            for a, b, x, on in (*wires, *cells):
+                if on:
+                    edge[a, b] = max(x, edge.get((a, b), -np.inf))
         fanout = {}
         for (a, b), x in edge.items():
             fanout.setdefault(a, []).append((b, x))
+        T = r.timer
         ends = {}                                                   # endpoint -> the required time per launch tag
-        for a, q in zip(node(rq.pin, rq.rf), rq.required.double().cpu().numpy()):
-            ends[a] = np.minimum(np.where(np.isnan(q), np.inf, q), ends.get(a, np.inf))
-        arrival = r.arrivals(per_tag=True).max.double().cpu().numpy().reshape(len(d.p_net) * 2, -1)
+        for rows, req, _ in (T._setup_required() if late else T._hold_required()):
+            for a, q in zip(rows.tolist(), sg * req.double().cpu().numpy()):
+                ends[a] = np.minimum(np.where(np.isnan(q), np.inf, q), ends.get(a, np.inf))
+        arr = r.arrivals(per_tag=True)
+        arrival = sg * (arr.max if late else arr.min).double().cpu().numpy().reshape(len(d.p_net) * 2, -1)
         need_by = {}
 
         def required(a):                                            # depth first from a, without recursion
@@ -143,15 +145,46 @@ class SlackTest(unittest.TestCase):
                 stack.pop()
             return need_by[a]
         ref = np.array([(required(a) - arrival[a]).min() for a in range(len(arrival))]).reshape(-1, 2).min(1)
-        ours = r.pin_slack().double().cpu().numpy()
         ports = {int(p) for p in g.n_from[st.port_net_arcs]}        # (their wires are in no stage)
-        some = np.array([p not in ports for p in range(len(ours))])
+        return ref, np.array([p not in ports for p in range(len(ref))])
+
+    def _against_the_search(self, late):
+        """riscv32i: it has half adders, whose paths to SN pass CON (an arc from output to output)."""
+        d = need('after_fp/orfs_asap7/riscv32i').restore('reference')
+        r = d.timing()
+        g = r.graph()
+        self.assertEqual(len(g.latch_arcs), 0)                      # (time borrowing: another rule)
+        ref, some = self._search(d, r, late)
+        ours = (r.pin_slack() if late else r.pin_hold_slack()).double().cpu().numpy()
         self.assertTrue(np.array_equal(np.isfinite(ref[some]), np.isfinite(ours[some])))
         fin = some & np.isfinite(ref)
+        self.assertGreater(int(fin.sum()), 10000)
         self.assertLess(np.abs(ref[fin] - ours[fin]).max(), 0.01)
         out = d.pin_dir == 1
         inner = out[g.c_from] & out[g.c_to] & g.c_searched
         self.assertGreater(int(inner.sum()), 100)                   # (the case is there)
+
+    def test_every_pin_against_its_longest_paths(self):
+        self._against_the_search(late=True)
+
+    def test_every_pin_against_its_shortest_paths(self):
+        self._against_the_search(late=False)
+
+    def test_hold_endpoints(self):
+        """An endpoint's hold slack is the result's own, no pin's is below the worst, and the pins of a path have one."""
+        d = need(SMALL)
+        s = d.timing_settings()
+        for c in s['clocks'].values():
+            c['uncertainty_hold'] = 100.0                           # (violations)
+        d.set_timing(clocks=s['clocks'])
+        r = d.timing()
+        self.assertGreater(r.hold_violations, 0)
+        h, ep = r.pin_hold_slack(), torch.isfinite(r.hold)
+        ends = ep & (d.pin_dir != 1)                                # (an output port is an endpoint alone, too)
+        self.assertLess(float((h[ends] - r.hold[ends]).abs().max()), 1e-3)
+        self.assertAlmostEqual(float(h.min()), float(r.hold.min()), places=3)
+        self.assertGreater(int((torch.isfinite(h) & ~ep).sum()), int(ep.sum()))
+        d.reset_timing()
 
 
 class DelayCalcTest(unittest.TestCase):
@@ -191,7 +224,6 @@ class PinLocationTest(unittest.TestCase):
         self.assertAlmostEqual(m.pin_loc['A'][1], 0.725)
 
     def test_timer_pins_are_openroads(self):
-        import numpy as np
         d = need(SMALL).restore('reference')
         d.timing()
         t = d._timer

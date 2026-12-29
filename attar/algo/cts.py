@@ -35,7 +35,7 @@ import time
 import numpy as np
 import torch
 
-from ..io.distill import N_CLOCK
+from ..netlist import mark_clock_nets
 
 
 def _bisect(xy, idx, cap, max_span=float('inf')):
@@ -337,12 +337,7 @@ def cts(d, leaf_size=20, fanout=8, target_slew=None, buffers=None, balance_round
                 tree.append((cid[i], lev, [cid[j] for j in kids[1]] if kids[0] == 'nodes' else [], ck, kind))
             if kind == 'seq':
                 domains.append((cid[root], [cid[i] for i, nd in enumerate(nodes) if nd[0] == 0], ck, k))
-    # the new nets are clock nets (USE CLOCK: OpenROAD's estimate_parasitics gives the non-leaf ones clock RC)
-    na = names.setdefault('net_attrs', {'default': '', 'except': {}})
-    for n in new_nets:
-        a['n_flags'][n] |= N_CLOCK
-        na['except'][str(n)] = ' + USE CLOCK'
-    d.n_flags[torch.as_tensor(new_nets, device=d.device)] |= N_CLOCK
+    mark_clock_nets(d, new_nets)
     # buffer centers -> lower-left, then legalize the new buffers only
     nc = torch.as_tensor(new_cells, device=d.device)
     pos = d.pos.clone()
@@ -597,11 +592,7 @@ def _pad(d, domains, table, pad, target_slew, stats, passes=3):
                     del ch[k:]
                     e.move([p_in], ch[-1][1] if ch else orig[root])
         if new_nets:
-            na = names.setdefault('net_attrs', {'default': '', 'except': {}})
-            for n in new_nets:
-                d.raw['n_flags'][n] |= N_CLOCK
-                na['except'][str(n)] = ' + USE CLOCK'
-            d.n_flags[torch.as_tensor(new_nets, device=d.device)] |= N_CLOCK
+            mark_clock_nets(d, new_nets)
             nc = torch.as_tensor(new_cells, device=d.device)
             pos = d.pos.clone()
             pos[nc] = pos[nc] - d.size[nc] / 2

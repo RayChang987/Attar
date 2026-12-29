@@ -8,13 +8,13 @@ from unittest import mock
 import numpy as np
 import torch
 
-from common import BOOKSHELF, DEV, MACRO_DESIGNS, SMALL, attar, need
+from common import BOOKSHELF, DEV, MACRO_DESIGNS, SMALL, attar, broken, need
 from attar import algo, netlist
-from attar.algo.opt import (GreedySizer, LRSizer, Plan, RowSpace, buffer_heavy_nets, improvement,
+from attar.algo.opt import (GreedySizer, LRSizer, Plan, RowSpace, buffer_heavy_nets, choose_isolation, improvement,
                             insert_plans, isolate_noncritical, isolation_plans, measure, place_cells, tns_multipliers)
 from attar.facts import MissingFacts
 
-DES = 'after_fp/iccad2025/des'                                # placed, legal, with a clock tree
+DES = 'after_fp/iccad2025/des'                                # placed, legal
 BUF = 'BUFx2_ASAP7_75t_SL'
 
 
@@ -22,12 +22,6 @@ def legal(name):
     d = need(name).restore('reference')
     algo.legalize(d, verbose=False)
     return d
-
-
-def broken(d):
-    """The counts of the legality rules that fail."""
-    r = attar.Evaluator(d).legality()
-    return {k: v for k, v in r.items() if isinstance(v, int) and not isinstance(v, bool) and k != 'cells' and v}
 
 
 def same(a, b):
@@ -187,6 +181,51 @@ class BufferingTest(unittest.TestCase):
         self.assertEqual(len(d.pos), len(need(DES).pos))
 
 
+class ChooseIsolationTest(unittest.TestCase):
+    SETTINGS = [dict(master=BUF, margin=30.0, min_fanout=4), dict(master=BUF, margin=80.0, group=20, min_fanout=4)]
+
+    def test_plans_are_what_was_measured(self):
+        """The plans of the best share give its metrics again, legally; plans of two settings go into one edit."""
+        plans, st = choose_isolation(lambda: need(DES), self.SETTINGS, objective=lambda m, base: m['hpwl'] - base['hpwl'])
+        self.assertGreater(len(plans), 0)                        # (an objective that any buffer raises)
+        self.assertEqual(st['gain'], max(g for _, g, _ in st['trials']))
+        d = need(DES)
+        n0 = len(d.pos)
+        made = insert_plans(d, plans)
+        self.assertEqual([b.master for b in made], [p.master for p in plans][:len(made)])
+        self.assertEqual(len(d.pos), n0 + len(made))
+        self.assertTrue(same(measure(d)[2], st['final']))
+        self.assertEqual(netlist.check(d), [])
+        self.assertEqual(broken(d), {})
+        again, st2 = choose_isolation(lambda: need(DES), self.SETTINGS, objective=lambda m, base: m['hpwl'] - base['hpwl'])
+        if DEV == 'cpu':
+            self.assertEqual((plans, st), (again, st2))
+
+    def test_nothing_when_nothing_helps(self):
+        plans, st = choose_isolation(lambda: need(DES), self.SETTINGS[:1], shares=(1.0, ), objective=lambda m, base: 0.0)
+        self.assertEqual((plans, st['gain'], st['final']), ([], 0.0, st['base']))
+        self.assertEqual(choose_isolation(lambda: need(DES), [dict(master=BUF, margin=1e6)])[0], [])
+
+    def test_a_setting_without_nets_or_room(self):
+        """A setting that finds no net leaves the others as they are; so does one whose buffers find no free spot."""
+        score = lambda m, base: m['hpwl'] - base['hpwl']  # noqa: E731
+        none = dict(master=BUF, margin=1e6)
+        plans, st = choose_isolation(lambda: need(DES), [self.SETTINGS[0]], objective=score)
+        more, st2 = choose_isolation(lambda: need(DES), [none, self.SETTINGS[0]], objective=score)
+        self.assertEqual(st2['trials'][0], (0, 0.0, st2['base']))
+        if DEV == 'cpu':
+            self.assertEqual((plans, st['trials']), (more, st2['trials'][1:]))
+        with mock.patch.object(RowSpace, 'find', return_value=None):
+            plans, st = choose_isolation(lambda: need(DES), self.SETTINGS, objective=score)
+        self.assertEqual((plans, st['gain']), ([], 0.0))
+
+    def test_a_plan_needs_a_master(self):
+        d = need(DES)
+        drv = isolation_plans(d, d.timing(), margin=30.0, min_fanout=4)
+        with self.assertRaises(ValueError):
+            insert_plans(d, next(iter(drv.values())))
+
+
 class LRSizerTest(unittest.TestCase):
     def test_a_batch_undone_as_a_whole(self):
         """Every move of a batch lies next to a new violation: all are undone, the design is as before, the run goes on."""
@@ -245,10 +284,9 @@ class LRSizerTest(unittest.TestCase):
         d2 = need(DES)
         d2.resize([c for c, _ in ch], [m for _, m in ch])                               # (check: in their classes)
         self.assertTrue(same(measure(d2)[2], st['final']))
-        if DEV == 'cpu':
-            s2 = LRSizer(need(DES))
-            s2.run(iters=8)
-            self.assertEqual(ch, s2.changes())
+        s2 = LRSizer(need(DES))
+        s2.run(iters=8)
+        self.assertEqual(ch, s2.changes())
 
     def test_frozen_and_excluded(self):
         d = need(DES)
@@ -287,10 +325,9 @@ class GreedySizerTest(unittest.TestCase):
         self.assertTrue(same(m0, st['base']))
         self.assertTrue(same(m, st['final']))
         self.assertEqual(improvement(m, m0), st['gain'])
-        if DEV == 'cpu':                                                               # the contract is the CPU's
-            s2 = GreedySizer(need(DES))
-            s2.run(**self.RUN)
-            self.assertEqual(ch, s2.changes())
+        s2 = GreedySizer(need(DES))
+        s2.run(**self.RUN)
+        self.assertEqual(ch, s2.changes())
 
     def test_frozen_and_excluded(self):
         d = need(DES)

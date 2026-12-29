@@ -105,9 +105,15 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
             self.limitations.append(msg)
             warnings.warn('attar.eval.timing.sta: ' + msg, stacklevel=3)
 
+    def _finish_replay(self):
+        """Wait for the last replay of the CUDA graph, before the graph and its memory pool are freed."""
+        if self.__dict__.get('_graph') is not None:
+            torch.cuda.synchronize(self.dev)
+
     def release(self, why):
         """Drop everything the timer holds (tables, buffers, CUDA graphs: their GPU memory goes back before the next
         timer is built). The timer can no longer run; anything that still holds it (a TimingResult) gets `why`."""
+        self._finish_replay()
         self.__dict__.clear()
         self._stale = why
 
@@ -236,6 +242,7 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         pos, timed = self.__dict__.get('_last_pos'), self.__dict__.get('_timed', False)
         if pos is not None and len(pos) < len(d.pos):      # (a netlist edit since added cells: theirs from the design)
             pos = torch.cat([pos, d.pos[len(pos):].to(pos)])
+        self._finish_replay()
         self.__dict__.clear()
         self.__init__(d, **args)
         self.__dict__.update(keep)
@@ -277,6 +284,11 @@ class Timer(GraphMixin, WiresMixin, PrepareMixin, PropagateMixin):
         libs = [x.get('name', '') for x in (info.get('sources') or {}).get('lib') or []]
         if libs and all('_late' in x.lower() for x in libs) and tmin is None:
             self.limitations.append('hold checks use the Late library (the benchmark\'s Early library is not read)')
+        ccs = [x.get('name', '') for x in (info.get('sources') or {}).get('lib') or []
+               if x.get('ccs') or '_ccs_' in x.get('name', '').lower()]       # (the name: attached before 1.2.4)
+        if ccs:
+            self._limit('CCS libraries are timed from their NLDM tables: no CCS delay model (%s%s)' % (
+                ', '.join(ccs[:3]), ', ... %d in all' % len(ccs) if len(ccs) > 3 else ''))
         a = d.raw
         T = lambda x, dt=None: torch.as_tensor(np.asarray(x), device=dev, dtype=dt)
         p_cell = a['p_cell'].astype(np.int64); p_mpin = a['p_mpin'].astype(np.int64)

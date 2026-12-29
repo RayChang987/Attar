@@ -1,9 +1,62 @@
 # Changelog
 
+## 1.2.6
+
+New in `attar.algo.opt`:
+- `useful_skew`: registers whose data arrive late get their clock later, by delay buffers on the clock tree as built; a
+  buffer stays only when it is measured to pay. Hold slack is what this spends, so the rule is explicit: neither the total nor
+  the worst negative hold slack gets more than `hold_loss` ps worse, 0 by default. `schedule_skew`: the shifts alone.
+- `relocate_critical`: critical cells to the free spots nearby that are measured best. The clock network, registers, fixed
+  cells and macros stay.
+- `choose_isolation`: tries settings of `isolate_noncritical` and picks among them, for the design or net by net, by
+  measured effect. A `Plan` can name its master; `insert_plans(d, plans)` then needs none.
+- `netlist.mark_clock_nets`: nets marked USE CLOCK; `algo.cts` and `useful_skew` (behind marked nets) use it.
+- `RowSpace`: `spots()`, `release()`, and `occupy()` for a cell of the design.
+- Tests: `tests/test_skew_relocate.py`, `ChooseIsolationTest` (`tests/test_opt.py`).
+
+## 1.2.5
+
+New in `attar.algo.opt`:
+- `DiffSizer`: gate sizing by the gradient of a smooth timing and power model, all cells together, with the objective and the
+  acceptance of `GreedySizer`. The highest gain of the sizers on seven of eight designs, the eighth about even; best run
+  before `GreedySizer` (docs/api.md compares them). `clock=True` sizes clock buffers too, for setup.
+- `DiffSTA`: the smooth timing below it, for objectives of your own: arrivals, slews, endpoint slacks and TNS over weights of
+  the masters each cell may take, with gradients. It equals the timer at the present masters.
+- `repair_drv`: max slew and capacitance violations repaired by gate sizes, back to earlier masters or to wider drivers.
+- `GreedySizer`, `LRSizer`: two runs on a GPU give the same netlist, as on the CPU before. Results on the CPU are unchanged.
+- `d.power()` keeps the parsed functions and the library's data for the next call: 2 to 20 %
+  less time for the power after a resize. Same values.
+- Tests: `tests/test_diff_sizing.py`, `test_caches_change_nothing` (`tests/test_drv_power.py`).
+
+## 1.2.4
+
+New
+- `TimingResult.pin_hold_slack()`: the hold slack of every pin, not only of the endpoints (`Timer.required_hold`).
+
+Fixes
+- a CCS Liberty (`output_current_*`, `receiver_capacitance*` groups) is timed from its NLDM tables, and nothing said so
+  (#2). It is now a limitation: warned, listed in `TimingResult.limitations`, `summary()['exact']` False. The numbers do
+  not change. Designs whose timing was attached before 1.2.4 are recognized by `_ccs_` in the library's file name.
+- `d.export` after an edit that moved a port to a new net (a buffer in front of an output port): the port's old net kept
+  the port's name, and a flow that goes through Verilog, where a port is the net of its name, merged the two. The new
+  net is now written with the port's name and the old one with the new net's; `d.names` does not change, and
+  `route.read_segments` reads routes of the written DEF by its names. Designs without such an edit are written as before.
+- propagated clocks: the lists that the clock reconvergence credit keeps between timing runs are cut to their length, and
+  the last run's go before the next: 535 instead of 915 MB kept on ORFS asap7 swerv, a peak of 5.5 instead of 6.6 GB
+  over two runs on the CPU; ariane's peak does not change (5.8 GB). Same results.
+- power: cells that an edit removed (`d.debuffer()`, `e.remove_cell`) still counted with their leakage: 10 % too much
+  leakage on ICCAD 2025 aes after `debuffer`, 13 % on des, 0.03 to 0.05 % of the total power. Designs without removed
+  cells: the same power, bit for bit.
+- the GPU timer waits for its last run before it frees that run's CUDA graph and memory (a precaution: no failure was
+  traced to it).
+- Tests: `tests/test_ccs.py`, `test_every_pin_against_its_shortest_paths` and `test_hold_endpoints`
+  (`tests/test_reports.py`), four on port nets and `test_removed_cells_use_no_power` (`tests/test_netlist.py`),
+  `test_the_last_replay_ends_before_its_graph_is_freed` (`tests/test_incremental.py`).
+
 ## 1.2.3
 
 New in `attar.algo.opt`:
-- `LRSizer`: gate sizing by Lagrangian relaxation, with the arguments and the acceptance of `GreedySizer`; it moves many
+- `LRSizer`: gate sizing by Lagrangian relaxation, with the objective and the acceptance of `GreedySizer`; it moves many
   cells per timing run. 3 to 100 times faster on eight designs, with a higher gain on four of them; best run before
   `GreedySizer` (docs/api.md compares the two). `tns_multipliers`: what a delay costs in TNS, per pin and arc.
 
@@ -30,7 +83,7 @@ Fixes
   with such cells.
 - a netlist edit that only removes cells stopped with an error where a port has a `set_load`.
 - Tests: `test_every_pin_against_its_longest_paths` (`tests/test_reports.py`), `test_an_edit_that_only_removes_cells`
-  (`tests/test_incremental.py`).
+  (`tests/test_incremental.py`), `test_shapes_read_from_the_libraries_are_those_of_the_fact`.
 
 Documentation
 - `global_route(timing=True)`: its tables are measured again with this version. The old ones came from the code before the
@@ -60,7 +113,7 @@ Fixes
   | ami33, 0.85 | 0 of 20 | 16 |
 
   It takes longer where nothing fits, by a bounded number of moves: n100 at 0.90 0.7 to 3.7 s, n300 at 0.93 20 to 30 s.
-- Tests: `test_same_inputs_as_with_the_fact`, `test_shapes_read_from_the_libraries_are_those_of_the_fact`,
+- Tests: `test_same_inputs_as_with_the_fact`,
   `test_lp_search_goes_on_where_no_single_move_lowers_the_overflow`; the LP
   legalizer's test on n50 starts from a deterministic GP.
 
