@@ -163,7 +163,7 @@ def _groups(d, pins, shift, min_shift, bin_width, group):
 
 def _widths(d, masters):
     e = d.edit()
-    return {m: float(e._master_size(m)[0]) for m in masters}
+    return {m: float(e.master_size(m)[0]) for m in masters}
 
 
 class _Trials:

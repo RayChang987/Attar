@@ -62,12 +62,12 @@ def _buffer_table(d, masters):
     """Per buffer master: (input pin, output pin, input capacitance, max capacitance, (slew, load) -> worst output
     transition, (slews, loads) -> rise delays, (slews, loads) -> worst output transitions) from the library chain's
     Liberty tables."""
-    from ..netlist import _single_input
+    from ..netlist import buffer_pins
     from ..eval.timing.sizing import lib_cell
     from ..eval.timing.sta import nldm
     out = {}
     for m in masters:
-        s = _single_input(d, m)
+        s = buffer_pins(d, m)
         if s is None or s[2]:
             continue
         L, c = lib_cell(d, m)

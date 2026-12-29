@@ -5,14 +5,15 @@ behind one new buffer, and where; insert_plans() puts plans into the netlist.
   isolate_noncritical   nets with a critical driver: only their sinks with slack to spare, so that the critical ones see
                         less load
 
-Clock nets are left alone (algo.cts builds clock trees), and so are nets with several drivers. An output port stays on
+Clock nets are left alone (algo.cts builds clock trees) unless clock=True says otherwise, and so are nets with
+several drivers. An output port stays on
 its net. A buffer costs power and delay, and nothing here is undone: measure() before and after."""
 from typing import NamedTuple
 
 import numpy as np
 
 from ...io.distill import D_IN, D_OUT, N_CLOCK
-from ...netlist import _single_input, mark_clock_nets
+from ...netlist import buffer_pins, mark_clock_nets
 from .rowspace import RowSpace
 
 
@@ -35,7 +36,7 @@ class Buffer(NamedTuple):
 class _Nets:
     """What the plans read of a timed design: per driver pin its net's sinks, load and slack."""
 
-    def __init__(self, d, res):
+    def __init__(self, d, res, clock=False):
         self.d = d
         a = d.raw
         self.n_ptr = d.n_ptr.cpu().numpy(); self.p_net = d.p_net.cpu().numpy(); self.p_dir = a['p_dir']
@@ -44,8 +45,9 @@ class _Nets:
         self.slack = res.pin_slack().cpu().numpy()
         self.load = res.arrivals().load.amax(1).cpu().numpy()
         out = self.p_dir == D_OUT
-        clock = (res.graph().clock_of.cpu().numpy() >= 0) | ((a['n_flags'][self.p_net] & N_CLOCK) != 0)
-        self.drives = out & ~clock & (np.bincount(self.p_net[out], minlength=len(self.n_ptr) - 1)[self.p_net] == 1)
+        if not clock:
+            out = out & ~((res.graph().clock_of.cpu().numpy() >= 0) | ((a['n_flags'][self.p_net] & N_CLOCK) != 0))
+        self.drives = out & (np.bincount(self.p_net[out], minlength=len(self.n_ptr) - 1)[self.p_net] == 1)
 
     def sinks(self, p):
         """The input pins of cells on driver pin p's net."""
@@ -93,17 +95,17 @@ def insert(d, plans, master=None, space=None, clock=False):
         for plan in plans:
             m = plan.master or master
             if m not in kinds:
-                pins = _single_input(d, m)
+                pins = buffer_pins(d, m)
                 if pins is None or pins[2]:
                     raise ValueError("%s is not a buffer of the design's library" % m)
-                kinds[m] = pins[:2] + tuple(float(v) for v in e._master_size(m))
+                kinds[m] = pins[:2] + tuple(float(v) for v in e.master_size(m))
                 if abs(kinds[m][3] - space.rh) > 1e-4:
                     raise ValueError('%s is not one row high' % m)
             a, z, w, h = kinds[m]
             loads = [e.pin(p) for p in plan.loads]
-            nets = {e._pin_net(p) for p in loads}
+            nets = {e.pin_net(p) for p in loads}
             if (len(nets) != 1 or (not clock and nets & e.clock_nets()) or not taken.isdisjoint(loads)
-                    or any(e._pin_dir(p) == D_OUT for p in loads)):
+                    or any(e.pin_dir(p) == D_OUT for p in loads)):
                 raise ValueError('not the loads of one signal net, or taken by another plan: %s' % plan.loads[:5])
             taken.update(loads)
             spot = space.find(plan.xy[0] - w / 2, plan.xy[1] - h / 2, w)
@@ -124,24 +126,25 @@ def insert(d, plans, master=None, space=None, clock=False):
     return e, made
 
 
-def insert_plans(d, plans, master=None):
+def insert_plans(d, plans, master=None, clock=False):
     """Insert one buffer per Plan, in order, on the free spot nearest to its point, in one netlist edit; a plan with no
     room near it is left out. master: for the plans that name none (d.buffers() lists the library's). ValueError, and no
-    edit, when the buffer is not one row high, or a plan's loads are not input pins on one net, or that is a clock net; no
-    two plans may share a load. Returns [Buffer].
+    edit, when the buffer is not one row high, or a plan's loads are not input pins on one net, or that is a clock net
+    (clock=True allows those); no two plans may share a load. Returns [Buffer].
     Time: a RowSpace, then a search of the rows near each point: 0.07 s for 48 buffers on ICCAD 2025 fpu (22k cells), 0.2 s
     for 15 on ariane (106k), on a CPU with 2 threads."""
-    _, made = insert(d, plans, master)
+    made = insert(d, plans, master, clock=clock)[1]
     return [Buffer(d.names['cells'][c], d.names['nets'][n], p.master or master, p.loads) for c, n, p in made]
 
 
-def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None):
+def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None, clock=False):
     """Split the nets whose driver sees more than min_load (fF, wire included) and that have more than `group` sinks, heaviest
     first: all their sinks go behind buffers, one per cluster of about `group` (k-means on the positions), each at its
     cluster's centroid. With fewer sinks there is one cluster, the same load behind one buffer: left as it is. A round times
     the design and starts again on what is still heavy, so a very large net becomes a tree. max_slack (ps): only nets
-    whose driver has less slack, or drives more than its max capacitance. max_nets: at most that many a round. Returns
-    [Buffer].
+    whose driver has less slack, or drives more than its max capacitance. max_nets: at most that many a round. clock:
+    clock nets too. That is a repair of a clock net that nobody has built a tree for (every register on one driver), not a
+    balanced tree: measure hold as well. Returns [Buffer].
 
     group: of 10, 20, 40 and 80 on nine small ICCAD 2025 designs (ASAP7) with their buffers removed, 20 and 40 gave the best
     mean improvement() (0.32, at a min_load of 15 and 30 fF). A netlist that is buffered already gains little or nothing.
@@ -150,7 +153,7 @@ def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, m
     out = []
     for rnd in range(rounds):
         res = d.timing()
-        N = _Nets(d, res)
+        N = _Nets(d, res, clock)
         heavy = N.drives & (N.load > min_load)
         if max_slack is not None:
             heavy &= (N.slack < max_slack) | (res.drv().cap_slack.cpu().numpy() < 0)
@@ -161,22 +164,24 @@ def buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, m
             sinks = N.sinks(p)
             if len(sinks) > group:                                       # (one cluster: the same load behind a buffer)
                 plans += N.plans(sinks, group, seed=rnd)
-        new = insert_plans(d, plans, master)
+        new = insert_plans(d, plans, master, clock=clock)
         if not new:
             break
         out += new
     return out
 
 
-def isolation_plans(d, res, margin=150.0, group=40, min_fanout=16):
+def isolation_plans(d, res, margin=150.0, group=40, min_fanout=16, clock=False):
     """{driver pin name: [Plan]}, the most critical driver first: on each net of at least min_fanout sinks whose driver
     has negative setup slack in res (d.timing()), the sinks with more than `margin` ps of slack above the driver's, in
     clusters of about `group` and at least two. The other sinks stay on the driver; a net where none would stays as it is.
 
     margin and min_fanout gave the best mean improvement() of margins 20 to 300 ps and fanouts 4 to 32 on nine small
     ICCAD 2025 designs (ASAP7): fpu +0.43, the other eight 0 to -0.02, so measure. At 20 ps and 4 sinks all nine lost: a
-    buffer costs its sinks 25 ps or so. In another technology start from a few buffer delays."""
-    N = _Nets(d, res)
+    buffer costs its sinks 25 ps or so. In another technology start from a few buffer delays.
+    clock: clock nets too. There it is useful skew in one step: the registers that launch paths with slack to spare get their
+    clock later, by whatever the buffer takes. It spends hold slack, which is not looked at."""
+    N = _Nets(d, res, clock)
     drv = np.nonzero(N.drives & (N.slack < 0))[0]
     out = {}
     for p in drv[np.argsort(N.slack[drv], kind='stable')]:
@@ -190,9 +195,9 @@ def isolation_plans(d, res, margin=150.0, group=40, min_fanout=16):
     return out
 
 
-def isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None):
+def isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None, clock=False):
     """Put the isolation_plans of the design as it stands into the netlist, those of the max_nets most critical drivers
     (default: all), as the simplest form of OpenROAD's rebuffering. Returns [Buffer]."""
     d.require('netlist_edit')
-    plans = list(isolation_plans(d, d.timing(), margin, group, min_fanout).values())[:max_nets]
-    return insert_plans(d, [p for ps in plans for p in ps], master)
+    plans = list(isolation_plans(d, d.timing(), margin, group, min_fanout, clock).values())[:max_nets]
+    return insert_plans(d, [p for ps in plans for p in ps], master, clock)

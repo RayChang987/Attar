@@ -64,7 +64,7 @@ def _signal_pins(d, master):
     return sum(1 for j in range(len(L.pins[c])) if L.a['lp_lef'][ptr + j] and L.a['lp_use'][ptr + j] == 0)
 
 
-def _single_input(d, master):
+def buffer_pins(d, master):
     """(input pin, output pin, inverting) when master is a one-input, one-output cell (two signal pins: not a
     tri-state buffer with its enable) that passes its input (a buffer) or inverts it (an inverter); None otherwise.
     Worked out once per library and master."""
@@ -115,7 +115,7 @@ def library_cells(d, inverting):
             if name in seen or name in skip or L.a['lc_file'][c] < 0 or not L.a['lc_lef'][c]:
                 continue
             seen.add(name)
-            s = _single_input(d, name)
+            s = buffer_pins(d, name)
             if s is not None and s[2] == inverting:
                 w, h = L.a['lc_size'][c]
                 out.append((float(w) * float(h), name))
@@ -213,7 +213,9 @@ class Edit:
             return int(hit[0])
         return int(p)
 
-    def _pin_net(self, p):
+    def pin_net(self, p):
+        """The net of a pin (as pin takes it) at this point of the edit."""
+        p = self.pin(p)
         if p in self.moves:
             return self.moves[p]
         if p >= self.P0:
@@ -241,7 +243,9 @@ class Edit:
             raise ValueError('cell %s was removed' % self.d.names['cells'][c] if c < self.N0 else c)
         return c
 
-    def _pin_dir(self, p):
+    def pin_dir(self, p):
+        """The direction of a pin (as pin takes it): D_IN, D_OUT or D_INOUT of attar.io.distill."""
+        p = self.pin(p)
         return self.pins[p - self.P0][2] if p >= self.P0 else int(self.d.raw['p_dir'][p])
 
     def clock_nets(self):
@@ -411,21 +415,21 @@ class Edit:
                              % self._net_name(k))
         on = self._net_pins(k)
         if loads is None:
-            loads = [p for p in on if self._pin_dir(p) != D_OUT]
+            loads = [p for p in on if self.pin_dir(p) != D_OUT]
         else:
             loads = [self.pin(p) for p in ([loads] if isinstance(loads, (int, np.integer, str)) else loads)]
         if not loads:
             raise ValueError('no loads to buffer on net %s' % self._net_name(k))
-        bad = [p for p in loads if p not in on or self._pin_dir(p) == D_OUT]
+        bad = [p for p in loads if p not in on or self.pin_dir(p) == D_OUT]
         if bad:
             raise ValueError('pins %s are not loads of net %s' % (bad[:5], self._net_name(k)))
         master = master or self.default_buffer()
         if master is None:
             raise ValueError('the design\'s library has no buffer')
-        s = _single_input(d, master)
+        s = buffer_pins(d, master)
         if s is None or s[2]:
             raise ValueError('%s is not a buffer (one input passed to one output)' % master)
-        size = self._master_size(master)
+        size = self.master_size(master)
         if xy is None:
             pp = d.pin_pos()[torch.as_tensor([p for p in loads if p < self.P0] or [0], device=d.device)]
             xy = (pp.mean(0) - size / 2).tolist()
@@ -448,15 +452,15 @@ class Edit:
             raise ValueError('clone() takes a cell of before the edit')
         a = d.raw
         pins = self.cell_pins(c0)
-        outs = [p for p in pins if self._pin_dir(p) == D_OUT]
+        outs = [p for p in pins if self.pin_dir(p) == D_OUT]
         if len(outs) != 1:
             raise ValueError('%s has %d outputs; clone() takes one-output cells' % (d.names['cells'][c0], len(outs)))
-        k = self._pin_net(outs[0])
+        k = self.pin_net(outs[0])
         if k in self.clock_nets():
             raise ValueError('%s drives a clock net: clone() leaves clock nets alone' % d.names['cells'][c0])
         loads = [self.pin(p) for p in ([loads] if isinstance(loads, (int, np.integer, str)) else loads)]
         on = self._net_pins(k)
-        bad = [p for p in loads if p not in on or self._pin_dir(p) == D_OUT]
+        bad = [p for p in loads if p not in on or self.pin_dir(p) == D_OUT]
         if not loads or bad:
             raise ValueError('pins %s are not loads of the output net of %s' % (bad[:5] or '[]', d.names['cells'][c0]))
         m = int(a['c_master'][c0])
@@ -468,7 +472,7 @@ class Edit:
         n2 = self.add_net()
         for p in pins:
             pn = mp[int(a['p_mpin'][p]) - base]
-            self.connect(c, pn, n2 if p == outs[0] else self._pin_net(p))
+            self.connect(c, pn, n2 if p == outs[0] else self.pin_net(p))
         self.move(loads, n2)
         return c, n2
 
@@ -487,9 +491,10 @@ class Edit:
             on = {p for p in range(a, b) if self.moves.get(p, k) == k and p not in self.dropped}
         else:
             on = set()
-        return on | {p for p in self._joined.get(k, ()) if self._pin_net(p) == k and p not in self.dropped}
+        return on | {p for p in self._joined.get(k, ()) if self.pin_net(p) == k and p not in self.dropped}
 
-    def _master_size(self, master):
+    def master_size(self, master):
+        """(width, height) of a master of the design or its library, in the design's length unit."""
         from .eval.timing.sizing import lib_cell
         d = self.d
         ms = d.names['masters']
@@ -752,7 +757,7 @@ def debuffer(d, buffers=True, inverters=True):
     # per master: (inverting, input pin, output pin) of buffers / inverters
     kind = {}
     for m, name in enumerate(d.names['masters']):
-        s = _single_input(d, name)
+        s = buffer_pins(d, name)
         if s is not None and (inverters if s[2] else buffers):
             mp = d.names['master_pins'][m]
             if s[0] in mp and s[1] in mp:

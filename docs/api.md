@@ -43,7 +43,7 @@ environment variables.
 | `timing_settings()`, `set_timing(**settings)`, `reset_timing()`, `ideal_clocks(clocks=None)` | edit the timing constraints in memory (the files stay), e.g. `s = d.timing_settings(); s['clocks']['clk']['period'] = 300; d.set_timing(clocks=s['clocks'])` |
 | `propagate_clocks(clocks=None)` | time clocks through their trees (`set_propagated_clock`), with CRPR |
 | `equivalents(cell, dont_use=False)`, `resize(cells, masters, check=True)`, `library()` | gate sizing within a master's equivalence class (unordered list of master names); the timer's cell library |
-| `edit()` | a `with` block of netlist edits: `insert_buffer`, `clone`, `add_cell`, `add_net`, `connect`, `move`, `remove_cell`; no cell or net index moves; the timer follows the edit in place and the next `timing()` re-times the edited nets' cone (bit for bit a new timer; edits on clock networks, constant nets, nets an input port drives, latches, pin clock latencies, combinational loops or global-routing parasitics rebuild it: `d._timer_edit` says why) |
+| `edit()` | a `with` block of netlist edits: `insert_buffer`, `clone`, `add_cell`, `add_net`, `connect`, `move`, `remove_cell`; lookups at that point of the edit: `cell(name)`, `net(name)`, `pin(name)`, `pin_net(pin)`, `pin_dir(pin)`, `master_size(master)`; no cell or net index moves; the timer follows the edit in place and the next `timing()` re-times the edited nets' cone (bit for bit a new timer; edits on clock networks, constant nets, nets an input port drives, latches, pin clock latencies, combinational loops or global-routing parasitics rebuild it: `d._timer_edit` says why) |
 | `debuffer(buffers=True, inverters=True)` | remove buffers and double inversions, as OpenROAD `remove_buffers`; returns counts |
 | `buffers()`, `inverters()` | the library's buffer and inverter cells, smallest first |
 | `macro_grid(mac)`, `tracks()` | positions that put macro pins on tracks; `{(axis, layer): (start, step)}` |
@@ -267,15 +267,16 @@ looked at by `useful_skew` and `schedule_skew` only.
 | `DiffSTA(d, res=None, exclude=(), dont_use=False, frozen=None, clock=False, tables=None, space=None)` | the smooth timing model below it, for objectives of your own: `.start` (cells, candidates) one-hot weights of the present masters, `.allowed`; `.forward(W, tau=0)` -> arrival, slew, change of load; `.slack(arrival, slew)`, `.tns(arrival, slew, tau=0)`; `.value_and_grad(W, f, tau=0)` with `f(W, arrival, slew, load)` in torch; `.one_hot(choice)`. It equals the timer at the present masters and predicts the change elsewhere |
 | `repair_drv(d, start=None, known=None, exclude=(), dont_use=False, frozen=None, trials=60, log=None)` | max slew and capacitance violations repaired by gate sizes: a cell goes back to its master in `start` (a copy of `d.raw['c_master']`) or the driver takes a wider one; a batch stays only when the violations get fewer, or as many with less excess. Does not look at slack or power. Returns `{'before', 'after', 'restored', 'upsized', 'trials'}` |
 | `tns_multipliers(res, tau=3.0, sigma=1.5, margin=3.0, split=True, graph=None, delay=None)` | what a ps of delay costs in TNS, from a timing result: `Multipliers(pin, cell_arc, launch_arc)`, by pin and by arc of `res.graph()` |
-| `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`, the second `None` with `power=False`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations), `hpwl` (um), `power`, `leakage` (W) |
+| `measure(d, power=True)` | `(TimingResult, PowerResult, metrics)`, the second `None` with `power=False`; metrics: `tns`, `wns` (ps), `drv` (max slew + capacitance violations: the engines let no step raise this sum, but one kind can be traded for the other), `hpwl` (um), `power`, `leakage` (W) |
 | `improvement(m, base, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0)` | the default objective: the weighted sum of the relative improvements |
-| `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
-| `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
-| `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16)`, `insert_plans(d, plans, master=None)` | the plans of the latter, `{driver pin: [Plan(loads, xy, master)]}`; any plans put into the netlist, one buffer each; `master`: for plans that name none |
-| `choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, log=None)` | tries settings of `isolate_noncritical` on designs from `build()`, each on all its nets and then net by net, and returns `(plans, stats)` of what measured best; `[]` when nothing helps |
+| `buffer_heavy_nets(d, master, min_load, group=40, rounds=3, max_slack=None, max_nets=None, clock=False)` | nets with a load over `min_load` fF: their sinks in clusters of about `group`, each behind a buffer `master`; again on what is still heavy |
+| `isolate_noncritical(d, master, margin=150.0, group=40, min_fanout=16, max_nets=None, clock=False)` | on nets with a critical driver, the sinks with more than `margin` ps of slack above the driver's go behind buffers |
+| `isolation_plans(d, res, margin=150.0, group=40, min_fanout=16, clock=False)`, `insert_plans(d, plans, master=None, clock=False)` | the plans of the latter, `{driver pin: [Plan(loads, xy, master)]}`; any plans put into the netlist, one buffer each; `master`: for plans that name none |
+| `choose_isolation(build, settings, shares=(0.1, 0.25, 0.5, 1.0), tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, log=None)` | tries settings of `isolate_noncritical` on designs from `build()`, each on all its nets and then net by net, and returns `(plans, stats)` of what measured best; `[]` when nothing helps. Insert them with `insert_plans(d, plans)`, and with `clock=True` there too when a setting has it |
 | `useful_skew(d, masters=None, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, hold_loss=0.0, bound=100.0, min_shift=3.0, bin_width=6.0, group=8, rounds=2, base=None, time_limit=None, log=None)` | delay buffers on the clock pins of late registers, on a clock tree timed as built; `([Buffer], stats)`. Each stays only when it is measured to pay; hold gets at most `hold_loss` ps worse (`None`: hold is not looked at) |
 | `schedule_skew(d, bound=100.0, step=5.0, iters=150, min_step=0.5, hold_loss=0.0, log=None)` | how much later each register's clock should come: `(clock pins, shifts in ps, stats)`; the design does not change |
 | `relocate_critical(d, tns_weight=1.0, power_weight=1.0, hpwl_weight=1.0, objective=None, displacement_weight=0.0, origin=None, frozen=None, max_cells=200, rounds=2, max_rows=2, verify=2, base=None, time_limit=None, log=None)` | critical cells one by one to the free spot that is measured best; clock network, registers, fixed cells and macros stay |
+| `attar.netlist.buffer_pins(d, master)` | `(input pin, output pin, inverting)` of a buffer or an inverter, `None` for any other master |
 | `attar.netlist.mark_clock_nets(d, nets)` | mark nets USE CLOCK, as `useful_skew` and `algo.cts` do with theirs: edits leave them alone, `d.export` writes it; the next `timing()` builds the timer again |
 | `RowSpace(d, skip=())` | the rows' free space: `room`, `fits(c, w)`, `resize(c, w)`, `find(x, y, w, max_rows=40)`, `spots(x, y, w, max_rows=2, per_row=2)`, `occupy(r, x, w, cell=-1)`, `release(cell)`; `c`: a cell, `w`: a width, `r`: a row |
 | `place_cells(d, cells, targets=None, max_rows=40)` | cells one row high onto the nearest free sites; no other cell moves |
@@ -329,6 +330,32 @@ stay, so the time is the number of trials (200 to 1,100) times a time that grows
 `time_limit` ends it early with the best design so far. The buffer functions time the design once a round:
 `isolate_noncritical` takes 2.7 s on ariane and 0.6 s on iccad2025/fpu (22k), `buffer_heavy_nets` 14 s for 2402 buffers on
 ariane (`min_load=30`). Clustering also grows with the square of the sinks of one net.
+
+`buffer_heavy_nets(clock=True)` splits clock nets too. It is for a clock net that has no tree at all, as in
+iccad2025/netcard_fast, where one driver has 84,025 registers and nearly every pin breaks its max slew. There 858 buffers
+(`BUFx4_ASAP7_75t_SL`, `min_load=150`, `group=100`) take TNS from -345.6 us to 0, total power from 1.67 to 0.067 W, and max slew
+violations from 84,028 to 191, in 50 s on a CPU with 2 threads. Total negative hold slack goes from -1,513 us to -0.79 us and the worst from -36.5 to -0.44 ns:
+better, but 13,746 of 84,733 endpoints still fail hold. It balances nothing, so measure hold on your design; `algo.cts` builds a
+tree.
+
+`isolate_noncritical(clock=True)`, or `clock=True` in a setting of `choose_isolation`, does the same for isolation. On a clock net
+it is useful skew in one step: registers that launch paths with slack to spare get their clock later. It spends hold slack
+without looking at it, where `useful_skew` has a limit. Its time grows with the square of the clock net's sinks: on `netcard_fast`
+(84,025 sinks on one net) 72 s on a CPU with 2 threads, against 14 s without clock nets, and `choose_isolation` pays that for each such setting. Below, the `buffers` stage of
+[examples/iccad2025](../examples/iccad2025/) on the designs as given (settings by trial, then sizing, at most 15 min), with and
+without clock nets; total negative hold slack in ns:
+
+| design | gain, data nets only | hold | gain, clock nets too | hold |
+| --- | --- | --- | --- | --- |
+| des | 0.073 | -1.7 -> -2.6 | 0.727 | -1.7 -> -6.9 |
+| des3 | 0.120 | 0.0 -> 0.0 | 0.138 | 0.0 -> -2.1 |
+| aes | 0.917 | -6.6 -> -2.2 | 1.111 | -6.6 -> -8.7 |
+| mc_top | 0.668 | -32.6 -> -10.0 | 1.020 | -32.6 -> -36.5 |
+| ac97_top | 1.202 | -138.6 -> -11.9 | 1.398 | -138.6 -> -35.7 |
+| pci_bridge32 | 1.696 | -911.3 -> -32.4 | 1.713 | -911.3 -> -60.0 |
+| aes_cipher_top | 0.828 | -19.2 -> -8.6 | 0.854 | -19.2 -> -14.6 |
+| fpu | 0.751 | 0.0 -> 0.0 | 0.835 | 0.0 -> 0.0 |
+| tv80s | 0.237 | -0.3 -> -0.5 | 0.237 | -0.3 -> -0.5 |
 
 `DiffSizer` takes 100 steps a round, up to 8 rounds, and at most 8 timings after each. A step is one pass forward and one back
 over the timing stages: its time grows with cells x candidates, and on a GPU with the number of stages too. On a DGX Spark

@@ -259,6 +259,38 @@ class InPlaceEditTest(unittest.TestCase):
                 e.move([p for p in e._net_pins(o) if p not in set(ps.tolist())], i)
             self._check(d)
 
+    def test_two_edits_with_no_timing_between(self):
+        """The nets of the first edit are timed again too, not only those of the last one."""
+        for dev in ('cpu', 'cuda') if torch.cuda.is_available() else ('cpu', ):
+            try:
+                d = attar.load(SMALL, dev, download=False).restore('reference')
+            except FileNotFoundError as e:
+                raise unittest.SkipTest(str(e)) from None
+            d.timing(); d.timing()
+            rng = np.random.default_rng(3)
+
+            def insert(n):
+                nets = []
+                with d.edit() as e:
+                    while len(nets) < n:
+                        k = _data_net(d, e, rng)
+                        if k not in nets:
+                            nets.append(k)
+                    return [e.insert_buffer(k)[0] for k in nets]
+            made = insert(8)
+            d.timing()
+            pn, ends = d.p_net.cpu().numpy(), []
+            with d.edit() as e:                              # the buffers' loads back to their input nets
+                for b in made:
+                    ps = e.cell_pins(b)
+                    i, o = (int(pn[next(p for p in ps if (d.raw['p_dir'][p] == 1) == out)]) for out in (False, True))
+                    ends.append((b, i, [p for p in e._net_pins(o) if p not in set(ps.tolist())]))
+                for b, i, loads in ends:
+                    e.remove_cell(b)
+                    e.move(loads, i)
+            insert(3)
+            self._check(d)
+
     def test_the_last_replay_ends_before_its_graph_is_freed(self):
         if not torch.cuda.is_available():
             self.skipTest('no GPU')
@@ -293,7 +325,7 @@ class InPlaceEditTest(unittest.TestCase):
             loads = [p for p in sorted(e._net_pins(k)) if d.raw['p_dir'][p] != 1]
             e.insert_buffer(k, loads[:max(1, len(loads) // 2)])
             for _ in range(30):                         # (the last buffer's input: the new load on k)
-                new_in = [p for p in e._net_pins(k) if p >= e.P0 and e._pin_dir(p) != 1]
+                new_in = [p for p in e._net_pins(k) if p >= e.P0 and e.pin_dir(p) != 1]
                 e.insert_buffer(k, new_in)
         self._check(d)
 
@@ -361,10 +393,10 @@ class InPlaceEditTest(unittest.TestCase):
         T = d._timer
         reg = int(T.k_fr[0])                            # a register clock pin: its cell's other pins are data
         c = int(d.raw['p_cell'][reg])
-        from attar.netlist import _single_input
+        from attar.netlist import buffer_pins
         with d.edit() as e:
             buf = e.default_buffer()
-            a_, y_, _ = _single_input(d, buf)
+            a_, y_, _ = buffer_pins(d, buf)
             nb = e.add_cell(buf, d.pos[c].tolist())
             n2 = e.add_net()
             e.connect(nb, a_, int(d.p_net[reg]))

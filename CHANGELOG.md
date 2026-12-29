@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.7
+
+New in `attar.algo.opt`, both off by default:
+- `buffer_heavy_nets(clock=True)`: clock nets too, for one that has no tree yet.
+- `isolate_noncritical`, `isolation_plans`, `insert_plans` and the settings of `choose_isolation` take `clock=True`: isolation of
+  clock nets, which is useful skew in one step and spends hold slack (docs/api.md has both).
+
+New for edits of your own (docs/api.md): `pin_net`, `pin_dir` and `master_size` of `d.edit()`, and `attar.netlist.buffer_pins`,
+which were private.
+
+New in `examples/`:
+- `examples/iccad2025/`: a flow for problem C of the ICCAD 2025 CAD contest (sizing, buffering, useful skew, relocation) on
+  `attar.algo.opt`: a scorer with a changelist reader and writer, one stage tool, and a driver that keeps a step only when the
+  score read from its files rises and no more cells are illegal than in the design as given. Hold slack is reported, and
+  protected with `--hold-loss 0`.
+- `examples/colab/iccad2025_eco_on_attar.ipynb`: the flow on one small design, step by step.
+- Tests: `tests/test_iccad2025_flow.py`.
+
+Fixed: on a GPU, two netlist edits with no timing between them (say, buffers taken out and others put in) left the nets of the first
+one with their old delays in the next `d.timing()`. Both edits' nets are now timed again.
+
 ## 1.2.6
 
 New in `attar.algo.opt`:
