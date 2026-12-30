@@ -8,7 +8,8 @@
 # Needs: the repository secret DEEPSEEK_API_KEY. Optional repository variables: LLM_MODEL (default deepseek-flash),
 # LLM_BASE_URL (default https://api.deepseek.com; any OpenAI-compatible endpoint), LLM_MAX_TOKENS (output limit
 # including the model's reasoning, default 65536).
-# PRs from forks are not reviewed. The script reads the PR through the API and never checks out or runs the PR's code.
+# PRs from forks are not reviewed automatically, only when a member comments `/ai-review`. The script reads the PR
+# through the API and never checks out or runs the PR's code.
 # The review is advisory: it is not a required check.
 name: ai-review
 
