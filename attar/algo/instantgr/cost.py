@@ -23,9 +23,12 @@ def _f(c, d):
 
 
 def _inc(c, d, a, short):
-    """The overflow cost demand a more adds (per layer weights short (L,)), at most 1e12."""
+    """The overflow cost demand a more adds (per layer weights short (L,)), at most 1e12; where the exponential
+    overflows (both terms inf, whose difference is NaN) the increment is taken as inf, so the cap."""
     c, d = c.double(), d.double()
-    return ((_f(c, d + a) - _f(c, d)) * short[:, None, None]).clamp(max=1e12)
+    inc = torch.nan_to_num(_f(c, d + a) - _f(c, d), nan=float('inf'))
+    w = short[:, None, None]
+    return torch.where(w > 0, inc * w, torch.zeros_like(inc)).clamp(max=1e12)
 
 
 class Grid(_Grid3D):

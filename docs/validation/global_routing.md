@@ -782,6 +782,41 @@ Per design:
 - **Time.** Faster than `cugr` on 73 designs (geometric mean of the ratio 0.55; 0.65 over the 43 designs of 100k
   nets or more), slower than `pattern` on 53 (1.18; 1.80 on the large ones).
 
+**GPU memory.** The peak of the whole `global_route` call (`torch.cuda.max_memory_allocated`, the design's tensors
+included), in the same runs: instantgr's median is 0.20 GB (`cugr` 0.17, `pattern` 0.13), but it reaches 15.5 GB where
+`cugr` stays at 3.5 GB at most. On CUDA the DAG stage holds one DAG for all the ripped nets (and the stage's
+footprints), so the memory grows with the nets ripped up (correlation 0.87 over the 93 designs): the 84 designs with
+fewer than 20k ripped nets stay at 4.7 GB at most; above 8 GB are three congested ones:
+
+| design | nets | ripped nets | peak GB: instantgr / cugr / pattern |
+| --- | --- | --- | --- |
+| ispd2015 mgc_superblue16_a | 697,303 | 103,253 | 15.52 / 1.81 / 1.07 |
+| ispd2015 mgc_superblue14 | 619,697 | 78,368 | 10.70 / 1.70 / 0.98 |
+| orfs_asap7 jpeg_x20 | 1,036,124 | 101,439 | 8.24 / 1.97 / 1.10 |
+| ispd2015 mgc_superblue19 | 511,606 | 60,361 | 6.44 / 1.43 / 0.81 |
+| ispd2019 test10 | 895,253 | 3,971 | 4.68 / 3.44 / 1.79 |
+| ispd2024 bsg_chip | 768,239 | 7,437 | 2.28 / 1.99 / 1.12 |
+
+With `cost='ispd24'`, which rips up more, superblue16_a takes 17.5 GB. On a GPU of 16 GB or less, such congested
+designs can run out of memory; building the DAG in parts would bound it, at some speed (not done).
+
+**`cost='ispd24'` against `cost='cugr'`.** The same 93 designs with the paper's cost (`cost='ispd24'`, the same
+runs otherwise) against the default (`cost='cugr'`), both instantgr ([instantgr: Cost model](../instantgr.md#cost-model)):
+2,926,904 overflow 3D in all (3 designs at 0) against 978,022 (38 at 0), 75.4 million vias against 90.1 million, 0.6%
+less wire. On nine of them:
+
+| design | instantgr overflow 3D: `cost='ispd24'` / `cost='cugr'` | instantgr vias: `cost='ispd24'` / `cost='cugr'` |
+| --- | --- | --- |
+| ispd2015 mgc_des_perf_a | 32,303 / 27,272 | 424,062 / 450,825 |
+| ispd2015 mgc_fft_b | 29,624 / 24,933 | 134,419 / 149,529 |
+| ispd2018 test10 | 49,189 / 9 | 1,461,031 / 1,779,089 |
+| ispd2019 test4 | 225,792 / 154,523 | 223,707 / 391,371 |
+| iccad2025 ariane | 28,221 / 2,997 | 769,512 / 1,016,478 |
+| ispd2024 nvdla | 11,288 / 9,707 | 1,002,433 / 1,054,708 |
+| ispd2024 bsg_chip | 11,394 / 3,303 | 4,246,879 / 4,396,807 |
+| orfs_asap7 aes | 1,332 / 0 | 66,118 / 82,645 |
+| orfs_nangate45 jpeg | 5,611 / 134 | 229,119 / 294,443 |
+
 **Against the paper.** With `cost='ispd24'`, on the four ISPD 2024 designs of the zoo that are in the paper's Table I,
 scored with its equation 1 (each term in the score's units; the paper: InstantGR 2.0 in its Tables III and IV):
 

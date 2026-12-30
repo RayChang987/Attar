@@ -131,24 +131,11 @@ more wire on a full edge at `5 (e^0.5 - 1)`, about 3.2, less than one gcell of w
 gcells of 10 to 15 pitches): with `cost='ispd24'` the router overflows an edge rather than detour by a gcell, and the
 exponential stays near 0 until an edge is full, so the pattern stage does not spread wires ahead of congestion. CUGR
 2.0's short weight is tens to hundreds of times larger, and its logistic rises before an edge is full. The two costs
-compared here are both instantgr's (the same engine, `cost='ispd24'` against `cost='cugr'`), not the `cugr` engine;
-for the engines, see [instantgr on the zoo](validation/global_routing.md#instantgr-on-the-zoo). On the 93 designs of the results,
-instantgr with `cost='ispd24'` left 2,926,904 overflow in all (3 designs at 0) against 978,022 (38 at 0) with
-`cost='cugr'`, with 75.4 million vias against 90.1 million and 0.6% less wire. On nine of them:
-
-| design | instantgr overflow 3D: `cost='ispd24'` / `cost='cugr'` | instantgr vias: `cost='ispd24'` / `cost='cugr'` |
-| --- | --- | --- |
-| ispd2015 mgc_des_perf_a | 32,303 / 27,272 | 424,062 / 450,825 |
-| ispd2015 mgc_fft_b | 29,624 / 24,933 | 134,419 / 149,529 |
-| ispd2018 test10 | 49,189 / 9 | 1,461,031 / 1,779,089 |
-| ispd2019 test4 | 225,792 / 154,523 | 223,707 / 391,371 |
-| iccad2025 ariane | 28,221 / 2,997 | 769,512 / 1,016,478 |
-| ispd2024 nvdla | 11,288 / 9,707 | 1,002,433 / 1,054,708 |
-| ispd2024 bsg_chip | 11,394 / 3,303 | 4,246,879 / 4,396,807 |
-| orfs_asap7 aes | 1,332 / 0 | 66,118 / 82,645 |
-| orfs_nangate45 jpeg | 5,611 / 134 | 229,119 / 294,443 |
-
-Hence the default is `cost='cugr'`; `cost='ispd24'` is the paper's trade-off, for its fewer vias and less wire.
+compared here are both instantgr's (the same engine, `cost='ispd24'` against `cost='cugr'`), not the `cugr` engine.
+On the 93 designs of the results, `cost='ispd24'` leaves about three times the overflow of `cost='cugr'` and 3 designs
+at 0 against 38, for 16% fewer vias and 0.6% less wire (the totals and nine designs:
+[instantgr on the zoo](validation/global_routing.md#instantgr-on-the-zoo)). Hence the default is `cost='cugr'`;
+`cost='ispd24'` is the paper's trade-off, for its fewer vias and less wire.
 
 Neither cost adds demand for vias: a via's cost reads the congestion of the edges beside it (`cost='cugr'`: their
 logistic term, weighted by `via_area`; `cost='ispd24'`: the overflow cost of half a wire on each), but only wires use
@@ -208,7 +195,9 @@ validation pages: [instantgr on the zoo](validation/global_routing.md#instantgr-
 between them: in about half `cugr`'s time it leaves no overflow on 38 designs to `pattern`'s 6, and less overflow
 than `pattern` on most designs that are not heavily congested. It suits fast routing on 3D layers when `cugr` is
 too slow and `pattern`'s overflow too high, and InstantGR 2.0's flow itself (its batches, subnets and flexible layer
-transitions) for study or as a base for other GPU routers. For the least overflow, use `cugr`.
+transitions) for study or as a base for other GPU routers. For the least overflow, use `cugr`. Its GPU memory grows
+with the nets ripped up: up to 15.5 GB on the most congested designs (`cugr`: 3.5 GB at most), so on a GPU of 16 GB or
+less these may need `cugr` instead.
 
 ## Implementation
 

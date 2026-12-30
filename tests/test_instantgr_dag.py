@@ -508,6 +508,21 @@ class ISPD24CostTest(unittest.TestCase):
         V = G.vias(torch.tensor([0]), torch.tensor([2]))[0]
         self.assertAlmostEqual(float(V[2] - V[1]), v0, places=6)
 
+    def test_overflowing_exponential(self):
+        """Where the exponential overflows to inf (a large demand on an edge of no capacity, or far above one), the
+        increment is the cap 1e12, not NaN; a layer of weight 0 costs nothing."""
+        from attar.algo.instantgr import cost as IC
+        c = torch.tensor([0.0, 0.0, 2.0, 2.0, 2.0]).view(1, 1, 5).expand(3, 1, 5)
+        d = torch.tensor([600.0, 3.0, 2000.0, 1.0, 1500.0]).view(1, 1, 5).expand(3, 1, 5)
+        got = IC._inc(c, d, 1.0, torch.tensor([0.0, 1.0, 5.0], dtype=torch.float64))
+        self.assertFalse(bool(torch.isnan(got).any()))
+        self.assertTrue(bool((got[0] == 0).all()))
+        for l in (1, 2):
+            self.assertEqual(float(got[l, 0, 0]), 1e12)
+            self.assertEqual(float(got[l, 0, 2]), 1e12)
+            self.assertEqual(float(got[l, 0, 4]), 1e12)
+        self.assertAlmostEqual(float(got[2, 0, 3]), 5.0 * (np.exp(0.0) - np.exp(-0.5)), places=9)
+
 
 class InstantGRRouteTest(unittest.TestCase):
     def test_route_a_design(self):
