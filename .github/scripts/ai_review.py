@@ -8,7 +8,7 @@ not merge, with the reason. Findings on diff lines become inline comments.
 The model sees the review rules (.github/review-guide.md, docs/concepts.md) as they are on the PR's base commit (a PR
 cannot loosen the rules it is reviewed by), the PR title and description, the diff with line numbers, and as much of
 the changed files' new content as fits. Everything comes from the GitHub API: the PR's code is never checked out or
-run. PRs from forks are skipped.
+run. A PR from a fork is reviewed only when a member asks for it with `/ai-review` (FORCE).
 
 Environment:
   LLM_API_KEY       API key (required)
@@ -17,7 +17,8 @@ Environment:
   GITHUB_TOKEN      token with pull-requests: write, checks: read (required)
   GITHUB_REPOSITORY (required)
   PR_NUMBER or HEAD_SHA  the PR, or the head commit whose CI just passed (its open PR is looked up)
-  FORCE=1           review even if this head commit was already reviewed (the `/ai-review` comment)
+  FORCE=1           a member asked (the `/ai-review` comment): review a PR from a fork too, and a head commit that
+                    was already reviewed
   CI_CHECKS         check runs that must have passed, default "lint,test"
   LLM_MAX_TOKENS    output limit incl. reasoning, default 65536
   MAX_PROMPT_CHARS  prompt budget, default 300000 (diff first, then whole files)
@@ -371,16 +372,18 @@ def main():
         log(f"{sha} is not the head of an open PR any more: not reviewed")
         return
     prn, sha = pr["number"], pr["head"]["sha"]
-    if (pr["head"].get("repo") or {}).get("full_name") != repo:
-        log(f"PR #{prn} comes from a fork: not reviewed")
+    fork = (pr["head"].get("repo") or {}).get("full_name") != repo
+    if fork and not os.environ.get("FORCE"):
+        log(f"PR #{prn} comes from a fork: reviewed only when a member comments /ai-review")
         return
     state = ci_state(repo, sha, tok, checks)
     if any(v != "success" for v in state.values()):
         log(f"PR #{prn} head {sha[:7]}: CI has not passed ({state}): not reviewed")
         if os.environ.get("FORCE") and not dry:   # someone asked with /ai-review: tell them why nothing happens
             msg = ", ".join(f"`{k}`: {v}" for k, v in state.items())
+            then = "Comment `/ai-review` again once CI passes." if fork else "It reviews automatically once CI passes."
             http("POST", f"{GH}/repos/{repo}/issues/{prn}/comments", tok,
-                 {"body": f"AI review runs only after CI passed. CI on {sha[:7]}: {msg}. It reviews automatically once CI passes."})
+                 {"body": f"AI review runs only after CI passed. CI on {sha[:7]}: {msg}. {then}"})
         return
     if not os.environ.get("FORCE") and already_reviewed(repo, prn, sha, tok):
         log(f"PR #{prn} head {sha[:7]} was already reviewed (comment /ai-review to review it again)")
