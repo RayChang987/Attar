@@ -134,7 +134,7 @@ def _dag_level(s, NODES, VC, PH, PV, okh, okv, X, Y, FL, FH, NPTR, NSLOT, SPTR, 
 
 @triton.jit(do_not_specialize=['s', 'nx', 'ny'])
 def _dag_trace(s, SLOTS, SPAR, PICK, PARO, LAY, SLO, SHI, SMC, SARG, BK, A1, A2, FA1, FA2, ECH, X, Y, L1, L2, F1, F2,
-               CT, CM, nx, ny, L: tl.constexpr, LP: tl.constexpr, DT: tl.constexpr, FLT: tl.constexpr):
+               CT, CM, nx, ny, L: tl.constexpr, LP: tl.constexpr, FLT: tl.constexpr):
     sl = tl.load(SLOTS + s + tl.program_id(0))
     p = tl.load(SPAR + sl)
     if tl.load(PICK + p) != 0:
@@ -263,7 +263,7 @@ class DagRun:
                 _dag_trace[(e - a,)](a, self.os, self.spar, self.picked, self.par, self.lay, self.slo, self.shi,
                                      self.SMC, self.SARG, self.BK, self.A1, self.A2, self.FA1, self.FA2, self.ech,
                                      self.X, self.Y, self.l1, self.l2, self.f1, self.f2, self.ctyp, self.cmid, nx, ny,
-                                     L=L, LP=LP, DT=DT, FLT=self.flt, num_warps=1)
+                                     L=L, LP=LP, FLT=self.flt, num_warps=1)
         idx = self.oh[hb[b * Hm]:hb[(b + 1) * Hm]]
         chg = None
         if self.flt:                # the batch's links that change a layer: their change points

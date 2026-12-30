@@ -219,7 +219,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     iterm, drv = grt_pin_roles(d)
     e, enet, n_flute = _net_branches(gp, p_net, deg, E, nx, ny, play=play, iterm=iterm, drv=drv, check=True,
                                      alpha=GRT_ALPHA if alpha is None else alpha)
-    T, pnode = _trees(e, enet, gp, play, p_net, ok, drv, E, nx, ny, L)
+    T, _ = _trees(e, enet, gp, play, p_net, ok, drv, E, nx, ny, L)
     E0 = E
     if split:
         T, owner, E = _split(T, E0, int(split))     # (from here on the pieces are the nets; owner: their nets)

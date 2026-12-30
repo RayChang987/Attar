@@ -288,6 +288,15 @@ class Dag:
         sh_ = self.h[self.slot_par]
         os_ = torch.argsort(sh_, stable=True)
         sb = torch.searchsorted(sh_[os_], torch.arange(hmax + 2, device=dev)).tolist()
+        # each slot's rank among its node's slots (by index, as the Triton kernel sums them): the sums of a node's
+        # range minima added rank by rank, no two slots of one node at once, so in a fixed order
+        op = torch.argsort(self.slot_par, stable=True)
+        pp = torch.zeros(N + 1, dtype=torch.long, device=dev)
+        pp[1:] = torch.cumsum(torch.bincount(self.slot_par, minlength=N), 0)
+        srank = torch.empty(S_n, dtype=torch.long, device=dev)
+        srank[op] = torch.arange(S_n, device=dev) - pp[self.slot_par[op]]
+        rmax = (torch.zeros(hmax + 1, dtype=torch.long, device=dev).scatter_reduce(0, sh_, srank, 'amax')
+                .tolist() if S_n else [])
         eh = self.h[self.e_child]
         oe = torch.argsort(eh, stable=True)
         eb = torch.searchsorted(eh[oe], torch.arange(hmax + 2, device=dev)).tolist()
@@ -302,7 +311,10 @@ class Dag:
                     cm, ca = torch.cummin(Mc[:, lo:], 1)
                     RM[:, lo, lo:] = cm
                     RMa[Sl, lo, lo:] = (ca + lo).to(torch.uint8)
-                Ssum.index_add_(0, self.slot_par[Sl], RM)
+                rk, ps = srank[Sl], self.slot_par[Sl]
+                for r in range(rmax[H] + 1):
+                    q = rk == r
+                    Ssum[ps[q]] += RM[q]
             # 2. the nodes: via stack spans covering their pins' layers
             I = oh[hb[H]:hb[H + 1]]
             if len(I):
