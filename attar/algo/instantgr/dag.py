@@ -346,7 +346,11 @@ class Dag:
                 hit = (Mc == new[s]) & (Mc < smc[s])
                 smc = new
                 ii, ll = torch.nonzero(hit, as_tuple=True)
-                sarg[s[ii], ll] = J[ii]
+                if len(ii):                 # ties of one (slot, layer): the least edge, as the Triton kernel's
+                    key = s[ii] * L + ll
+                    flat = sarg.view(-1)
+                    flat.index_fill_(0, key, E_n)
+                    flat.scatter_reduce_(0, key, J[ii], 'amin', include_self=True)
         # traceback, from the roots down by height
         picked = torch.zeros(N, dtype=torch.bool, device=dev)
         par = torch.full((N,), -1, dtype=torch.long, device=dev)

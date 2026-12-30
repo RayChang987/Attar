@@ -23,6 +23,14 @@ vias + the exponential overflow cost, unit overflow weight 5), in units of one g
    flexible layer transition, attar.algo.instantgr.flt; flt=False: off), a change becoming a tree node. On CUDA one
    DAG of all the ripped nets (it depends on their trees and the congestion view only), its DP batch by batch in
    Triton kernels (attar.algo.instantgr.kernels) without a host sync.
+
+Time and defaults (docs/validation/global_routing.md, "instantgr on the zoo"). The time grows about as nets^1.1 (93
+zoo designs, the 68 of more than 20k nets): ispd2018 test10 (182k nets) 3.4 s and ispd2024 bsg_chip (768k) 6.2 s on
+an RTX PRO 6000 Blackwell, 49 and 269 s on 16 CPU threads (the torch path); on the 93 designs 0.55x cugr's time and
+1.18x the evaluation router's (geometric means). The default cost='cugr' was chosen over the paper's cost='ispd24' on
+those 93 designs: 978,022 overflow in all and 38 designs at 0 against 2,926,904 and 3, for 20% more vias; the
+ISPD 2024 score prices one more wire on a full edge below a gcell of wire, so it overflows rather than detour.
+split=12 is InstantGR 2.0's, ratio=0.15 and tracks=9 InstantGR's.
 """
 import time
 from types import SimpleNamespace
@@ -173,8 +181,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     tile, and 5 / that = 10 x p2 / the tile; 'default': the ISPD 2024 benchmarks' values, 0.8 / 1.0, as on their
     gcells of 10 pitches).
     alpha: as cugr's.
-    detour: the DAG
-    routing's trunk detours (False: the ripped up nets on their trees again); ratio / tracks: InstantGR's (the stems'
+    detour: the DAG routing's trunk detours (False: the ripped up nets on their trees again); ratio / tracks: InstantGR's (the stems'
     growth at most ratio x the trunk's length; about `tracks` shifts per region); dag: the DAG routing stage at all.
     max_batches: batches per stage at most (the last takes the nets left).
     hotspot: when overflow remains, repair its hotspots afterwards (attar.algo.hotspot.after_routing, as cugr's

@@ -10,7 +10,8 @@ New
   flexible layer transitions along the DAG's edges; no maze stage. Triton kernels on a GPU, torch elsewhere. Cost:
   CUGR 2.0's by default, the paper's (the ISPD 2024 score) as `cost='ispd24'`; `hotspot=True` as with the other
   engines. On 93 zoo designs, overflow 0 on 38 (`cugr` 78, `pattern` 6), in 0.55x `cugr`'s time and 1.18x `pattern`'s
-  (geometric means); `cugr` leaves less overflow on 55 and the same on the others ([instantgr](docs/instantgr.md)).
+  (geometric means); `cugr` leaves less overflow on 55 and the same on the others ([instantgr](docs/instantgr.md),
+  measured in [docs/validation/global_routing.md](docs/validation/global_routing.md#instantgr-on-the-zoo)).
   Opt-in: the other engines are unchanged.
 - Tests: `tests/test_instantgr_dag.py` (the DAG DP and the flexible layer transitions against brute force, the batches,
   the subnets, the cost, `hotspot=True`, routes on a design).
