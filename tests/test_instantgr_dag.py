@@ -559,6 +559,15 @@ class InstantGRRouteTest(unittest.TestCase):
         self.assertTrue((c[rt.routed()] == 1).all())
         self.assertEqual(st['overflow_3d'], 0)
 
+    def test_arguments_of_other_engines(self):
+        """timing= (the cugr engine's) and previous= (the evaluation router's) are errors, not ignored."""
+        d = need(GCD)
+        d.load_reference()
+        for kw, msg in (({'timing': True}, 'cugr engine'), ({'timing': {}}, "cugr engine's"),
+                        ({'previous': object()}, 'incrementally')):
+            with self.subTest(**kw), self.assertRaisesRegex(ValueError, msg):
+                d.global_route(engine='instantgr', verbose=False, **kw)
+
     def test_route_congested(self):
         """With less capacity (overflow, so the DAG routing, its layer changes and the subnets all run): every net
         in one connected piece, every pin reached."""

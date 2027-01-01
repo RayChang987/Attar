@@ -101,7 +101,7 @@ router: aligned with OpenROAD's grt so that its overflow, wirelength and slacks 
 `engine='cugr'` runs the global routing engine `attar.algo.global_route` instead (below), to change the routes
 rather than score them; `previous=` is the evaluation router's only (a ValueError with `engine='cugr'`).
 `engine='instantgr'` runs `attar.algo.instantgr.global_route`, InstantGR 2.0's flow ([instantgr](instantgr.md)); no
-`previous=` either.
+`previous=` either, and no `timing=` (a ValueError with either).
 `timing=True` runs the timing-driven cugr engine (`attar.algo.tdgr.route`, below); it implies `engine='cugr'`, and
 `engine='pattern'` with it is a ValueError.
 
