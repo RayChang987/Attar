@@ -195,9 +195,8 @@ validation pages: [instantgr on the zoo](validation/global_routing.md#instantgr-
 between them: in about half `cugr`'s time it leaves no overflow on 38 designs to `pattern`'s 6, and less overflow
 than `pattern` on most designs that are not heavily congested. It suits fast routing on 3D layers when `cugr` is
 too slow and `pattern`'s overflow too high, and InstantGR 2.0's flow itself (its batches, subnets and flexible layer
-transitions) for study or as a base for other GPU routers. For the least overflow, use `cugr`. Its GPU memory grows
-with the nets ripped up: up to 15.5 GB on the most congested designs (`cugr`: 3.5 GB at most), so on a GPU of 16 GB or
-less these may need `cugr` instead.
+transitions) for study or as a base for other GPU routers. For the least overflow, use `cugr`. Its GPU memory
+stays within 5.1 GB on the 93 designs (`cugr`: 3.5 GB), and within 5.9 GB with `cost='ispd24'`.
 
 ## Implementation
 

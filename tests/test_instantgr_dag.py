@@ -419,6 +419,23 @@ class BatchesTest(unittest.TestCase):
         want |= {(2, H(x, y)) for x in (1, 2, 3) for y in (1, 2)} | {(2, V(x, y)) for x in (1, 3) for y in (1, 2)}
         self.assertEqual(got, want)
 
+    def test_footprints_in_groups(self):
+        """instantgr._footprints: the distinct pairs of _footprint, whatever the size of the groups it works in; no
+        edges: none."""
+        from attar.algo.instantgr.flow import _footprint, _footprints
+        nx, ny, n, m = 14, 9, 12, 200
+        g = torch.Generator().manual_seed(3)
+        x = torch.randint(0, nx, (2, m), generator=g); y = torch.randint(0, ny, (2, m), generator=g)
+        net = torch.randint(0, n, (m,), generator=g)
+        fn, fk = _footprint(x[0], y[0], x[1], y[1], net, nx, ny)
+        want = sorted(set(zip(fn.tolist(), fk.tolist())))
+        self.assertLess(len(want), len(fn))                         # (there are repeats to drop)
+        for chunk in (1, 300, 1 << 25):
+            a, b = _footprints(x[0], y[0], x[1], y[1], net, n, nx, ny, chunk)
+            self.assertEqual(sorted(zip(a.tolist(), b.tolist())), want)
+        e = net[:0]
+        self.assertEqual([len(v) for v in _footprints(e, e, e, e, e, n, nx, ny)], [0, 0])
+
 
 class SplitTest(unittest.TestCase):
     def test_pieces(self):

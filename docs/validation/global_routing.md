@@ -783,22 +783,22 @@ Per design:
   nets or more), slower than `pattern` on 53 (1.18; 1.80 on the large ones).
 
 **GPU memory.** The peak of the whole `global_route` call (`torch.cuda.max_memory_allocated`, the design's tensors
-included), in the same runs: instantgr's median is 0.20 GB (`cugr` 0.17, `pattern` 0.13), but it reaches 15.5 GB where
-`cugr` stays at 3.5 GB at most. On CUDA the DAG stage holds one DAG for all the ripped nets (and the stage's
-footprints), so the memory grows with the nets ripped up (correlation 0.87 over the 93 designs): the 84 designs with
-fewer than 20k ripped nets stay at 4.7 GB at most; above 8 GB are three congested ones:
+included): instantgr's median is 0.20 GB (`cugr` 0.17, `pattern` 0.13) and its maximum 5.1 GB (`cugr` 3.5 GB). Its six
+largest:
 
 | design | nets | ripped nets | peak GB: instantgr / cugr / pattern |
 | --- | --- | --- | --- |
-| ispd2015 mgc_superblue16_a | 697,303 | 103,253 | 15.52 / 1.81 / 1.07 |
-| ispd2015 mgc_superblue14 | 619,697 | 78,368 | 10.70 / 1.70 / 0.98 |
-| orfs_asap7 jpeg_x20 | 1,036,124 | 101,439 | 8.24 / 1.97 / 1.10 |
-| ispd2015 mgc_superblue19 | 511,606 | 60,361 | 6.44 / 1.43 / 0.81 |
-| ispd2019 test10 | 895,253 | 3,971 | 4.68 / 3.44 / 1.79 |
-| ispd2024 bsg_chip | 768,239 | 7,437 | 2.28 / 1.99 / 1.12 |
+| ispd2015 mgc_superblue16_a | 697,303 | 103,253 | 5.07 / 1.81 / 1.07 |
+| orfs_asap7 jpeg_x20 | 1,036,124 | 101,439 | 4.11 / 1.97 / 1.10 |
+| ispd2019 test10 | 895,253 | 3,971 | 3.94 / 3.44 / 1.79 |
+| ispd2019 test9 | 895,252 | 133 | 3.88 / 3.45 / 1.79 |
+| ispd2015 mgc_superblue14 | 619,697 | 78,368 | 3.85 / 1.70 / 0.98 |
+| ispd2015 mgc_superblue19 | 511,606 | 60,361 | 2.90 / 1.43 / 0.81 |
 
-With `cost='ispd24'`, which rips up more, superblue16_a takes 17.5 GB. On a GPU of 16 GB or less, such congested
-designs can run out of memory; building the DAG in parts would bound it, at some speed (not done).
+With `cost='ispd24'`, which rips up more, the maximum is 5.9 GB (jpeg_x20, 379,131 ripped nets). On congested designs
+the peak is in the making of the batches: the nets' footprints, the gcells their routing DAGs cover. Many edges of a
+DAG cover the same gcells, so the repeats are dropped a group of nets at a time; kept for all the nets at once they
+took 15.5 GB on superblue16_a (17.5 GB with `cost='ispd24'`), for the same routes.
 
 **`cost='ispd24'` against `cost='cugr'`.** The same 93 designs with the paper's cost (`cost='ispd24'`, the same
 runs otherwise) against the default (`cost='cugr'`), both instantgr ([instantgr: Cost model](../instantgr.md#cost-model)):

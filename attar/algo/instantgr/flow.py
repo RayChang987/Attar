@@ -30,8 +30,8 @@ an RTX PRO 6000 Blackwell, 49 and 269 s on 16 CPU threads (the torch path); on t
 1.18x the evaluation router's (geometric means). The default cost='cugr' was chosen over the paper's cost='ispd24' on
 those 93 designs: 978,022 overflow in all and 38 designs at 0 against 2,926,904 and 3, for 20% more vias; the
 ISPD 2024 score prices one more wire on a full edge below a gcell of wire, so it overflows rather than detour.
-GPU memory grows with the nets ripped up (one DAG for all of them): at most 4.7 GB on the 84 designs with fewer than
-20k, 15.5 GB on ispd2015 mgc_superblue16_a (103k ripped; cugr 1.8 GB). split=12 is InstantGR 2.0's, ratio=0.15 and
+GPU memory: at most 5.1 GB on the 93 designs (ispd2015 mgc_superblue16_a, 103k nets ripped up; cugr 1.8 GB), 5.9 GB with
+cost='ispd24' (orfs_asap7 jpeg_x20, 379k ripped up). split=12 is InstantGR 2.0's, ratio=0.15 and
 tracks=9 InstantGR's.
 """
 import time
@@ -67,52 +67,75 @@ def _footprint(cx, cy, px, py, cnet, nx, ny):
     return torch.cat(out_n), torch.cat(out_k)
 
 
+def _footprints(cx, cy, px, py, cnet, n, nx, ny, chunk=1 << 25):
+    """The distinct (net, key) pairs of the edges' footprints (_footprint; nets 0..n-1). Many edges of a net's routing
+    DAG cover the same gcells, so the footprints are made and their repeats dropped a group of nets at a time, of
+    about chunk entries: the memory follows the distinct pairs, not the edges' lengths."""
+    dx, dy = (cx - px).abs(), (cy - py).abs()
+    hs, vs = (dx > 0).long(), (dy > 0).long()
+    size = torch.zeros(n, dtype=torch.long, device=cx.device).index_add_(
+        0, cnet, hs * (dx + 1) * (1 + vs) + vs * (dy + 1) * (1 + hs))
+    group = ((torch.cumsum(size, 0) - size) // chunk)[cnet]      # (a net's edges in one group)
+    order = torch.argsort(group)
+    out_n, out_k = [], []
+    for i in order.split(torch.bincount(group, minlength=1).tolist()):
+        fn, fk = _footprint(cx[i], cy[i], px[i], py[i], cnet[i], nx, ny)
+        u = torch.unique(fk * n + fn)
+        del fn, fk
+        out_n.append((u % n).int())                              # (int32: half the memory of the longest lists)
+        out_k.append((u // n).int())
+    return torch.cat(out_n), torch.cat(out_k)
+
+
 def _batches(fp_net, fp_key, rank, max_batches):
     """Conflict-free batches of nets 0..len(rank)-1 (rank: lower first; a permutation; fp_net, fp_key: the nets'
-    footprints): each net into the first batch with no net of the same key (InstantGR's batch generation, first fit
-    in rank order), at most max_batches batches (the last takes the nets left). Returns per net its batch and the
-    number of batches. A batch at a time by InstantGR 2.0's commit-check rounds: the nets left commit their keys, a
-    key to its lowest rank; a net holding all its keys joins the batch, a net sharing a key with one that joined is
-    out of it; until no net is left for the batch (the same batches as first fit)."""
+    footprints, distinct pairs): each net into the first batch with no net of the same key (InstantGR's batch
+    generation, first fit in rank order), at most max_batches batches (the last takes the nets left). Returns per net
+    its batch and the number of batches. A batch at a time by InstantGR 2.0's commit-check rounds: the nets left
+    commit their keys, a key to its lowest rank; a net holding all its keys joins the batch, a net sharing a key with
+    one that joined is out of it; until no net is left for the batch (the same batches as first fit)."""
     dev = rank.device
     n = len(rank)
     batch = torch.full((n,), -1, dtype=torch.long, device=dev)
     if not n:
         return batch, 0
-    u = torch.unique(fp_key.long() * n + fp_net)                   # (key, net) pairs, distinct
-    key, net = torch.unique(u // n, return_inverse=True)[1], u % n
-    C = int(key.max()) + 1 if len(key) else 0
-    r = rank[net]
+    key, r, C = fp_key, rank.int().index_select(0, fp_net), 0    # (a net by its rank from here on)
+    if len(key):                                                 # the keys that occur, numbered 0..C-1
+        seen = torch.zeros(int(key.max()) + 1, dtype=torch.int32, device=dev)
+        seen[key.long()] = 1
+        seen = torch.cumsum(seen, 0, dtype=torch.int32)
+        C = int(seen[-1])
+        key = seen.index_select(0, key) - 1
     left = torch.ones(n, dtype=torch.bool, device=dev)
     nb = 0
     while bool(left.any()):
         if nb == max_batches - 1:
             batch[left] = nb
-            return batch, nb + 1
-        m = left[net]
-        k_, v_, r_ = key[m], net[m], r[m]                            # the entries of the nets left
-        key, net, r = k_, v_, r_
+            nb += 1
+            break
+        m = left.index_select(0, r)
+        key, r = key[m], r[m]                                    # the entries of the nets left
         cand = left.clone()
         used = torch.zeros(C, dtype=torch.bool, device=dev)
-        ck, cv, cr = k_, v_, r_
+        ck, cr = key, r
         while True:
-            head = torch.full((C,), n, dtype=torch.long, device=dev).scatter_reduce(0, ck, cr, 'amin')
+            head = torch.full((C,), n, dtype=torch.int32, device=dev).scatter_reduce_(0, ck.long(), cr, 'amin')
             lose = torch.zeros(n, dtype=torch.bool, device=dev)
-            lose[cv[head[ck] != cr]] = True
+            lose[cr[head.index_select(0, ck) != cr].long()] = True
             win = cand & ~lose
             batch[win] = nb
             left &= ~win
             cand &= ~win
-            used[ck[win[cv]]] = True
+            used[ck[win.index_select(0, cr)].long()] = True
             out = torch.zeros(n, dtype=torch.bool, device=dev)
-            out[cv[used[ck]]] = True
+            out[cr[used.index_select(0, ck)].long()] = True
             cand &= ~out
             if not bool(cand.any()):
                 break
-            m = cand[cv]
-            ck, cv, cr = ck[m], cv[m], cr[m]
+            m = cand.index_select(0, cr)
+            ck, cr = ck[m], cr[m]
         nb += 1
-    return batch, nb
+    return batch[rank], nb
 
 
 def _split(T, E, k):
@@ -171,7 +194,8 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
                  hotspot_params=None):
     """Route every net of d at pos (default: its placement) with InstantGR's flow (see the module docstring). Returns
     (GlobalRoutes, stats) as attar.algo.cugr's: overflow_initial the 3D overflow after the pattern routing,
-    overflow_dag (= overflow_3d) after the DAG routing, seconds_2d the pattern routing, seconds_rrr the DAG routing;
+    overflow_dag (= overflow_3d) after the DAG routing, seconds_2d the pattern routing, seconds_rrr the DAG routing,
+    seconds_layers the DAG routing and the overflow count after it (no layer assignment of its own: about seconds_rrr);
     subnets (the routed pieces of nets), batches_pattern / batches_dag, nets_ripped (subnets), dag_regions /
     dag_shifts / dag_nets_shifted, flt_changes (legs changing a layer).
     split: the pins per subnet (nets of more than split pins cut into pieces; 0 or None: off; InstantGR 2.0's 12).
@@ -341,8 +365,7 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
             c, p = nodes[m], par[m]
             edges = (T['x_t'][c], T['y_t'][c], T['x_t'][p], T['y_t'][p], T['net_t'][c])
         cx_, cy_, px_, py_, en = edges
-        fn, fk = _footprint(cx_, cy_, px_, py_, r_of[en], nx, ny)
-        b, nb = _batches(fn, fk, rank, max_batches)
+        b, nb = _batches(*_footprints(cx_, cy_, px_, py_, r_of[en], len(sel), nx, ny), rank, max_batches)
         b = _d2h(b)
         o = np.argsort(b, kind='stable')
         ptr = np.searchsorted(b[o], np.arange(nb + 1))
