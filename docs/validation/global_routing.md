@@ -776,8 +776,9 @@ Per design:
 
 - **Overflow.** instantgr never leaves less than `cugr`: more on 55 designs, the same on 38 (all at 0). Against
   `pattern` it leaves less on 53 designs, the same on 6 and more on 34, but more in all (978,022 against 609,214):
-  it is ahead on ISPD 2018 (10 of 10), ICCAD 2025 (11 of 13), NS3K (11 of 14), ISPD 2024 (4 of 5) and ORFS asap7 (9
-  of 15), behind on ISPD 2015 (17 of 18) and ORFS nangate45 (6 of 8).
+  it is ahead on most designs of ISPD 2018 (less / the same / more: 10 / 0 / 0), ICCAD 2025 (11 / 0 / 2), NS3K (11 / 2
+  / 1), ISPD 2024 (4 / 0 / 1), ISPD 2019 (6 / 1 / 3) and ORFS asap7 (9 / 2 / 4), behind on most of ISPD 2015 (1 / 0 /
+  17) and ORFS nangate45 (1 / 1 / 6).
 - **Vias.** More than `cugr` on 91 designs, more than `pattern` on 67.
 - **Time.** Faster than `cugr` on 73 designs (geometric mean of the ratio 0.55; 0.65 over the 43 designs of 100k
   nets or more), slower than `pattern` on 53 (1.18; 1.80 on the large ones).

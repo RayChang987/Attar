@@ -594,7 +594,7 @@ class InstantGRRouteTest(unittest.TestCase):
         self.assertGreater(st['overflow_initial'], 0)
         self.assertGreater(st['nets_ripped'][0], 0)
         self.assertGreater(st['flt_changes'], 0)
-        self.assertGreater(st['subnets'], st['nets_routed'] - 50)
+        self.assertGreater(st['subnets'], st['nets_routed'])         # (gcd has nets of more than 12 pins)
         n = d.raw['n_ptr']
         net = grpar.build(d, rt, json.load(open(os.path.join(d.path, 'timing.json')))['rc'])
         self.assertEqual(net['pins_missing'], 0)
