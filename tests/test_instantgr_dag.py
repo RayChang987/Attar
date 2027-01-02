@@ -568,6 +568,21 @@ class InstantGRRouteTest(unittest.TestCase):
             with self.subTest(**kw), self.assertRaisesRegex(ValueError, msg):
                 d.global_route(engine='instantgr', verbose=False, **kw)
 
+    def test_cost_weights_as_arrays(self):
+        """short_cost as one value per layer (an array or a list) and via_cost as a numpy scalar or 0-d array: the
+        routes of the same numbers, with both costs."""
+        from attar.eval.rules import routing
+        d = need(GCD)
+        d.load_reference()
+        L = routing.capacity(d)[0]['layers'][1] + 1
+        for cost in ('cugr', 'ispd24'):
+            kw = dict(engine='instantgr', verbose=False, adjustment=0.7, cost=cost)
+            want = d.global_route(short_cost=3.0, via_cost=2.0, **kw)[0]
+            for short, via in ((np.full(L, 3.0), np.float32(2.0)), ([3.0] * L, np.array(2.0))):
+                with self.subTest(cost=cost, short_cost=type(short).__name__):
+                    rt = d.global_route(short_cost=short, via_cost=via, **kw)[0]
+                    self.assertTrue(np.array_equal(rt.seg_net, want.seg_net) and np.array_equal(rt.seg, want.seg))
+
     def test_route_congested(self):
         """With less capacity (overflow, so the DAG routing, its layer changes and the subnets all run): every net
         in one connected piece, every pin reached."""

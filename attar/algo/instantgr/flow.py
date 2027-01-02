@@ -226,21 +226,23 @@ def global_route(d, pos=None, adjustment=None, layers=None, device=None, verbose
     L = hi0 + 1
     pitch = np.asarray(g.get('pitch', np.ones(L)), np.float64)
     p2 = float(pitch[lo0]) if pitch[lo0] > 0 else 1.0
+    short_default = isinstance(short_cost, str) and short_cost == 'default'     # (an array compares per element)
     if cost == 'ispd24':
         from . import cost as icost
         gw = 0.5 * tile / p2                            # one gcell of wire in the score's units
         via_cost = icost.ISPD24_VIA if via_cost == 'default' else icost.VIA / gw if via_cost is None else via_cost
-        short_cost = (icost.ISPD24_SHORT if short_cost == 'default' else icost.SHORT / gw if short_cost is None
+        short_cost = (icost.ISPD24_SHORT if short_default else icost.SHORT / gw if short_cost is None
                       else short_cost)
     elif cost == 'cugr':
         via_cost = 1.5 if via_cost == 'default' else via_cost
-        short_cost = 5.0 if short_cost == 'default' else short_cost
+        short_cost = 5.0 if short_default else short_cost
         if via_cost is None:
             via_cost = 8.0 * p2 / tile
         if short_cost is None:
             short_cost = 500.0 * pitch[:L] / p2
     else:
         raise ValueError("instantgr: cost is 'ispd24' or 'cugr', not %r" % (cost,))
+    via_cost = float(via_cost)
     short_cost = np.broadcast_to(np.asarray(short_cost, np.float64), (L,)).copy()
     t_cap = time.time() - t0
     iterm, drv = grt_pin_roles(d)
