@@ -710,6 +710,130 @@ limit (`time_limit=20` s), so on a loaded machine a result can be a little weake
 rounds alone reach 206142 in the budget, capped from the first round (it re-solves over 10000 nets) 109413; with no budget, or a budget the first round's pace
 fits, it is not used (results as uncapped, bit for bit).
 
+### instantgr on the zoo
+
+`d.global_route(engine='instantgr')` (`attar.algo.instantgr`, [instantgr](../instantgr.md)): InstantGR 2.0's flow
+(Xiao et al., IEEE TCAD 2026) on the evaluation router's grid, capacities, pins and trees, against `cugr` and the
+evaluation router ("pattern"), and against the paper's own results.
+
+`engine='instantgr'` with default arguments on 93 zoo designs (`after_fp`), and `cugr` and `pattern` on the same
+placements. The placement is the design's own where it has one (ICCAD 2025, ISPD 2018 / 2019 / 2024), the ORFS
+reference placement (ORFS asap7, nangate45), else `d.place()` with its defaults (ISPD 2015, NS3K). NVIDIA RTX PRO
+6000 Blackwell; time is the whole `global_route` call (capacities and trees included), the second of two runs for
+designs under 400k nets; in parentheses instantgr's pattern and DAG stages. Overflow is the 3D overflow after the
+pattern routing and at the end (after the DAG routing).
+
+| suite | designs | nets | overflow 0 | overflow 3D, after pattern -> end | vias | WL um | time total s (pattern / DAG) |
+|---|---|---|---|---|---|---|---|
+| ispd2015 | 18 | 3,260,531 | 0 | 1,841,630 -> 600,220 (-67.4%) | 19,393,854 | 117,597,950 | 90.2 (13.2 / 55.4) |
+| iccad2025 | 13 | 844,773 | 8 | 224,716 -> 32,419 (-85.6%) | 7,576,337 | 9,858,792 | 20.4 (3.7 / 10.7) |
+| ispd2018 | 10 | 1,049,772 | 8 | 57,697 -> 10 (-99.9%) | 9,568,721 | 45,913,354 | 26.9 (6.2 / 5.0) |
+| ispd2019 | 10 | 3,132,209 | 5 | 436,737 -> 240,548 (-44.9%) | 26,667,844 | 124,562,450 | 73.1 (11.2 / 7.8) |
+| ispd2024 | 5 | 1,336,622 | 1 | 284,666 -> 13,059 (-95.4%) | 7,622,503 | 51,139,557 | 15.5 (3.2 / 2.6) |
+| ns3k | 14 | 1,059,554 | 5 | 29,583 -> 2,364 (-92.0%) | 5,774,428 | 13,888,560 | 15.0 (4.7 / 5.9) |
+| orfs_asap7 | 15 | 1,699,220 | 9 | 146,098 -> 70,779 (-51.6%) | 11,259,140 | 13,282,480 | 41.0 (4.3 / 16.5) |
+| orfs_nangate45 | 8 | 421,995 | 2 | 27,770 -> 18,623 (-32.9%) | 2,272,001 | 7,603,056 | 6.0 (1.5 / 3.0) |
+| **all** | 93 | 12,804,676 | 38 | 3,048,897 -> 978,022 (-67.9%) | 90,134,828 | 383,846,199 | 288.0 (48.0 / 106.8) |
+
+- **Overflow.** The DAG stage lowers the overflow after pattern routing by 68% in total and raises it on no design;
+  21 designs have none after pattern routing, 38 end at 0. With one pass and no maze stage, overflow is left on the
+  congested designs, above all ISPD 2015 and ISPD 2019.
+- **Time.** 288 s for the 93 designs (12.8M nets): the DAG stage 37%, the pattern stage 17%, the rest the
+  capacities, the trees and the routes' output. Over the 68 designs of more than 20k nets the time grows about as
+  nets^1.1 (a least squares fit of log time on log nets). Single designs, and the CPU: below.
+- **Layer changes.** The DAG stage's flexible layer transitions change the layer of 884,634 legs in all.
+
+**Time.** instantgr with default arguments on four designs of growing size, on the GPU above (the second of two
+runs) and on the CPU (an AMD Ryzen 9 7950X, 16 torch threads, one run); in parentheses the pattern and DAG stages:
+
+| design | nets | GPU s (pattern / DAG) | CPU s (pattern / DAG) | CPU / GPU |
+| --- | --- | --- | --- | --- |
+| ispd2018 test1 | 3,153 | 0.17 (0.11 / 0.00) | 0.53 (0.46 / 0.00) | 3x |
+| ispd2018 test5 | 72,394 | 1.89 (0.51 / 0.16) | 17.1 (10.8 / 5.0) | 9x |
+| ispd2018 test10 | 182,000 | 3.43 (0.87 / 1.11) | 48.8 (19.7 / 25.9) | 14x |
+| ispd2024 bsg_chip | 768,239 | 6.15 (1.29 / 0.95) | 268.9 (150.2 / 105.6) | 44x |
+
+From test5 to bsg_chip (10.6x the nets) the time grows 3.2x on the GPU and 15.8x on the CPU. test1 and test5 have no
+overflow after the pattern stage, so their DAG stage has little or nothing to do. The CPU runs the torch path (no
+Triton): on test10 it ends at 11 overflow and 1,779,029 vias against the GPU's 9 and 1,779,089 (see
+[instantgr: Implementation](../instantgr.md#implementation)).
+
+**Against `cugr` and `pattern`.** The same runs, per suite: instantgr / `cugr` / `pattern`.
+
+| suite | overflow 3D: instantgr / cugr / pattern | designs at 0 | vias (M) | WL (M um) | time s |
+|---|---|---|---|---|---|
+| ispd2015 | 600,220 / 121,859 / 373,619 | 0 / 8 / 0 | 19.39 / 16.96 / 20.11 | 117.6 / 121.1 / 120.1 | 90.2 / 408.3 / 48.9 |
+| iccad2025 | 32,419 / 21 / 21,251 | 8 / 11 / 0 | 7.58 / 5.95 / 6.88 | 9.9 / 9.9 / 10.0 | 20.4 / 55.7 / 11.2 |
+| ispd2018 | 10 / 0 / 5,073 | 8 / 10 / 0 | 9.57 / 8.40 / 9.18 | 45.9 / 45.9 / 46.2 | 26.9 / 22.6 / 17.4 |
+| ispd2019 | 240,548 / 553 / 166,791 | 5 / 7 / 1 | 26.67 / 25.07 / 27.01 | 124.6 / 125.2 / 125.4 | 73.1 / 103.4 / 52.4 |
+| ispd2024 | 13,059 / 0 / 10,560 | 1 / 5 / 0 | 7.62 / 7.33 / 7.81 | 51.1 / 51.1 / 51.4 | 15.5 / 15.3 / 15.2 |
+| ns3k | 2,364 / 0 / 7,514 | 5 / 14 / 2 | 5.77 / 5.19 / 5.66 | 13.9 / 14.0 / 14.0 | 15.0 / 17.1 / 8.8 |
+| orfs_asap7 | 70,779 / 0 / 21,481 | 9 / 15 / 2 | 11.26 / 9.08 / 9.96 | 13.3 / 13.5 / 13.4 | 41.0 / 78.1 / 25.2 |
+| orfs_nangate45 | 18,623 / 0 / 2,925 | 2 / 8 / 1 | 2.27 / 1.82 / 1.97 | 7.6 / 7.6 / 7.6 | 6.0 / 11.0 / 4.4 |
+| **all** | 978,022 / 122,433 / 609,214 | 38 / 78 / 6 | 90.13 / 79.80 / 88.59 | 383.8 / 388.4 / 388.1 | 288.0 / 711.5 / 183.6 |
+
+Per design:
+
+- **Overflow.** instantgr never leaves less than `cugr`: more on 55 designs, the same on 38 (all at 0). Against
+  `pattern` it leaves less on 53 designs, the same on 6 and more on 34, but more in all (978,022 against 609,214):
+  it is ahead on most designs of ISPD 2018 (less / the same / more: 10 / 0 / 0), ICCAD 2025 (11 / 0 / 2), NS3K (11 / 2
+  / 1), ISPD 2024 (4 / 0 / 1), ISPD 2019 (6 / 1 / 3) and ORFS asap7 (9 / 2 / 4), behind on most of ISPD 2015 (1 / 0 /
+  17) and ORFS nangate45 (1 / 1 / 6).
+- **Vias.** More than `cugr` on 91 designs, more than `pattern` on 67.
+- **Time.** Faster than `cugr` on 73 designs (geometric mean of the ratio 0.55; 0.65 over the 43 designs of 100k
+  nets or more), slower than `pattern` on 53 (1.18; 1.80 on the large ones).
+
+**GPU memory.** The peak of the whole `global_route` call (`torch.cuda.max_memory_allocated`, the design's tensors
+included): instantgr's median is 0.20 GB (`cugr` 0.17, `pattern` 0.13) and its maximum 5.1 GB (`cugr` 3.5 GB). Its six
+largest:
+
+| design | nets | ripped nets | peak GB: instantgr / cugr / pattern |
+| --- | --- | --- | --- |
+| ispd2015 mgc_superblue16_a | 697,303 | 103,253 | 5.07 / 1.81 / 1.07 |
+| orfs_asap7 jpeg_x20 | 1,036,124 | 101,439 | 4.11 / 1.97 / 1.10 |
+| ispd2019 test10 | 895,253 | 3,971 | 3.94 / 3.44 / 1.79 |
+| ispd2019 test9 | 895,252 | 133 | 3.88 / 3.45 / 1.79 |
+| ispd2015 mgc_superblue14 | 619,697 | 78,368 | 3.85 / 1.70 / 0.98 |
+| ispd2015 mgc_superblue19 | 511,606 | 60,361 | 2.90 / 1.43 / 0.81 |
+
+With `cost='ispd24'`, which rips up more, the maximum is 5.9 GB (jpeg_x20, 379,131 ripped nets). On congested designs
+the peak is in the making of the batches: the nets' footprints, the gcells their routing DAGs cover. Many edges of a
+DAG cover the same gcells, so the repeats are dropped a group of nets at a time; kept for all the nets at once they
+took 15.5 GB on superblue16_a (17.5 GB with `cost='ispd24'`), for the same routes.
+
+**`cost='ispd24'` against `cost='cugr'`.** The same 93 designs with the paper's cost (`cost='ispd24'`, the same
+runs otherwise) against the default (`cost='cugr'`), both instantgr ([instantgr: Cost model](../instantgr.md#cost-model)):
+2,926,904 overflow 3D in all (3 designs at 0) against 978,022 (38 at 0), 75.4 million vias against 90.1 million, 0.6%
+less wire. On nine of them:
+
+| design | instantgr overflow 3D: `cost='ispd24'` / `cost='cugr'` | instantgr vias: `cost='ispd24'` / `cost='cugr'` |
+| --- | --- | --- |
+| ispd2015 mgc_des_perf_a | 32,303 / 27,272 | 424,062 / 450,825 |
+| ispd2015 mgc_fft_b | 29,624 / 24,933 | 134,419 / 149,529 |
+| ispd2018 test10 | 49,189 / 9 | 1,461,031 / 1,779,089 |
+| ispd2019 test4 | 225,792 / 154,523 | 223,707 / 391,371 |
+| iccad2025 ariane | 28,221 / 2,997 | 769,512 / 1,016,478 |
+| ispd2024 nvdla | 11,288 / 9,707 | 1,002,433 / 1,054,708 |
+| ispd2024 bsg_chip | 11,394 / 3,303 | 4,246,879 / 4,396,807 |
+| orfs_asap7 aes | 1,332 / 0 | 66,118 / 82,645 |
+| orfs_nangate45 jpeg | 5,611 / 134 | 229,119 / 294,443 |
+
+**Against the paper.** With `cost='ispd24'`, on the four ISPD 2024 designs of the zoo that are in the paper's Table I,
+scored with its equation 1 (each term in the score's units; the paper: InstantGR 2.0 in its Tables III and IV):
+
+| design (the paper's) | wirelength: instantgr / paper | vias: instantgr / paper | overflow: instantgr / paper | seconds: instantgr / paper |
+| --- | --- | --- | --- | --- |
+| ariane133_51 (Ariane) | 9,393,772 / 9,337,717 (+0.6%) | 2,633,324 / 2,757,792 (-4.5%) | 2,056,093 / 7,559,556 | 2.6 / 1.53 |
+| mempool_tile (MemPool-Tile) | 8,500,440 / 8,332,314 (+2.0%) | 2,909,560 / 3,241,368 (-10.2%) | 696,755 / 3,521,025 | 3.5 / 1.36 |
+| nvdla (NVDLA) | 21,514,162 / 21,248,818 (+1.2%) | 4,009,732 / 4,292,424 (-6.6%) | 4,610,357 / 22,396,977 | 7.5 / 2.75 |
+| bsg_chip (BlackParrot) | 58,838,760 / 57,957,368 (+1.5%) | 16,987,516 / 18,901,508 (-10.1%) | 7,105,324 / 35,291,106 | 23.2 / 6.23 |
+
+The wirelength is within 2% of the paper's and the vias within 5% to 10%. The overflow terms (and so the totals) do
+not compare: the contest's gcells and capacities are its own (Ariane: 844 x 1144 gcells against Attar's 561 x 561),
+and its vias use wire capacity. The overflow is a large part of the paper's own scores (23% to 47%): InstantGR leaves
+overflow by design. The paper's times are CUDA C++ on an A800; ours include Attar's capacities and trees (RTX PRO
+6000 Blackwell).
+
 ## 3. Ranking placements as OpenROAD's router does
 
 `tools/rank_router.py`: 7 placements of the same netlist per design: ORFS's global placement, the same with 10% of
